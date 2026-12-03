@@ -828,47 +828,10 @@ export function buildProductPerformanceQuery(
   };
 }
 
-export function buildProductPerformanceLegacyQuery(
-  startDate: string,
-  endDate: string,
-  limit = 1000
-): GoogleAdsNamedQuery {
-  return {
-    name: "product_performance_legacy",
-    family: "product_core",
-    resource: "shopping_product_view",
-    mergeKey: "segments.product_item_id",
-    metrics: [
-      "impressions",
-      "clicks",
-      "cost_micros",
-      "conversions",
-      "conversions_value",
-    ],
-    query: buildGoogleAdsQuery({
-      select: [
-        "segments.product_item_id",
-        "segments.product_title",
-        "metrics.impressions",
-        "metrics.clicks",
-        "metrics.cost_micros",
-        "metrics.conversions",
-        "metrics.conversions_value",
-      ],
-      from: "shopping_product_view",
-      where: [buildDateWhereClause(startDate, endDate)],
-      orderBy: ["metrics.cost_micros DESC"],
-      limit,
-    }),
-  };
-}
-
 /**
  * Merchant Center per-item state, read through the Google Ads API.
  *
- * `shopping_performance_view` and `shopping_product_view` answer "what did this
- * item do", and neither carries an approval, availability or item-issue field —
- * which is why the design's Feed status column had no source. `shopping_product`
+ * `shopping_performance_view` reports historical activity. `shopping_product`
  * answers "what state is this item in", and it does it under the `adwords`
  * scope the business has already granted, so no Merchant Center re-consent and
  * no second OAuth client is involved.

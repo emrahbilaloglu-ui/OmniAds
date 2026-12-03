@@ -119,6 +119,7 @@ export function classifyFailureCategory(input: {
     return "auth_permission_context";
   }
   if (
+    input.apiErrorCode === "BAD_RESOURCE_TYPE_IN_FROM_CLAUSE" ||
     text.includes("PROHIBITED") ||
     text.includes("UNSUPPORTED") ||
     text.includes("CANNOT SELECT") ||

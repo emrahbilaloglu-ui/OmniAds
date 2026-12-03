@@ -1,5 +1,5 @@
 {
-  "manifestHash": "f2f03a9f41a630854d59d1cb46b23dcc29ef0cbb32edb21c5e5d9818b0b0202c",
+  "manifestHash": "ff94cd64119228a8b77d15515ae46694fb0b3c50ec945c608c37ea5fccb6dc8a",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -40,7 +40,7 @@
     },
     {
       "path": ".github/workflows/ci.yml",
-      "sha256": "41327abaf901b6f37ece22a98523719ef74fbf225e2eff6417b085c4b5bbbbba"
+      "sha256": "0ff88574ab3b3becac0e351b6962f52dc2b471b31fc25dea5684f3e7cac81175"
     },
     {
       "path": ".github/workflows/post-deploy-verify.yml",
@@ -1948,7 +1948,19 @@
     },
     {
       "path": "lib/google-ads/query-builders.ts",
-      "sha256": "05786f459407722ac89f99c190a0bb7d7162a0d3a30ee98521fa07c509ff8481"
+      "sha256": "b60ff53852911763aacdab18f3698defcaae476f81144837e88c34d8073f49d3"
+    },
+    {
+      "path": "lib/google-ads/reporting-core.ts",
+      "sha256": "de879f072ee07782742dc34371872bd671aa69c75cc75ff4c74c46d973b09ff4"
+    },
+    {
+      "path": "lib/google-ads/reporting.test.ts",
+      "sha256": "defdf821ea5fd4549e6f9e96d11d409b2f5181d86ae29883f1191457744cf2fe"
+    },
+    {
+      "path": "lib/google-ads/reporting.ts",
+      "sha256": "82f6b54580ade7092eb9b9502146f2a82f50eddc3ed0d39eb93acaa54c764bef"
     },
     {
       "path": "lib/launchpad/meta-store.ts",
@@ -2856,11 +2868,19 @@
     },
     {
       "path": "lib/sync/google-ads-error-classification.test.ts",
-      "sha256": "4fffb7ee9fa0eb0de5595746107c619ffbff370f22b90db4ba60629e1b26811c"
+      "sha256": "714ac3587717e76ed9321c58986d38dfed7064fa04e7b574e739cff44197d0a7"
     },
     {
       "path": "lib/sync/google-ads-error-classification.ts",
-      "sha256": "21aaad9b20dcbde6df6a5f4af4195b884f237ad951d9afef60b1f05bc73a8772"
+      "sha256": "90284b573dfc0340f9157ae717c955162aa900042fde296f91efb2429fbf6057"
+    },
+    {
+      "path": "lib/sync/google-ads-sync.test.ts",
+      "sha256": "b49d6292eff0e74f20953db231929a8fcfb0a72d2998fd7b7d4311c7f205a705"
+    },
+    {
+      "path": "lib/sync/google-ads-sync.ts",
+      "sha256": "d2201ec6bc65f568df45011bb39cbd4002f677fe7a1e4b0d9baf10f951caf4b6"
     },
     {
       "path": "lib/sync/legacy-cleanup-planner.ts",

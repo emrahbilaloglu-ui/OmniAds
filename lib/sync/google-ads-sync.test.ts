@@ -536,18 +536,15 @@ describe("getGoogleAdsWarehouseFetchFailureReason", () => {
     });
   });
 
-  it("allows product fallback when the legacy product query completed", () => {
+  it.each([{ rows: [] }, { rows: [{ productId: "sku-1" }] }])("blocks a failed canonical product query with $rows", ({ rows }) => {
     expect(
       getGoogleAdsWarehouseFetchFailureReason({
         scope: "product_daily",
         report: {
-          rows: [],
+          rows,
           meta: {
-            query_names: ["product_performance", "product_performance_legacy"],
-            row_counts: {
-              product_performance: 0,
-              product_performance_legacy: 0,
-            },
+            query_names: ["product_performance"],
+            row_counts: { product_performance: rows.length },
             failed_queries: [
               {
                 query: "product_performance",
@@ -561,7 +558,21 @@ describe("getGoogleAdsWarehouseFetchFailureReason", () => {
           },
         },
       }),
-    ).toBeNull();
+    ).toContain("google_ads_product_daily_fetch_failed: query=product_performance");
+  });
+
+  it("accepts successful zero-row product coverage", () => {
+    expect(getGoogleAdsWarehouseFetchFailureReason({
+      scope: "product_daily",
+      report: {
+        rows: [],
+        meta: {
+          query_names: ["product_performance"],
+          row_counts: { product_performance: 0 },
+          failed_queries: [],
+        },
+      },
+    })).toBeNull();
   });
 
   it("does not block optional metric failures when canonical rows were fetched", () => {

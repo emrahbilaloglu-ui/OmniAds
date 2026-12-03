@@ -64,7 +64,7 @@ jobs:
 
   test-shard:
     name: test-shard-${{ matrix.shard }}-of-${{ matrix.total }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # PR #272 proved that one clean Linux runner cannot complete the growing
     # suite inside a useful bounded release gate. Split files deterministically
     # across four runners: every test still runs exactly once and assertions
@@ -94,6 +94,12 @@ jobs:
 
       - name: Install
         run: npm ci
+
+      - name: Install PostgreSQL 16 for database-backed Vitest cases
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-16
+          echo "EPHEMERAL_PG_BIN_DIR=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
 
       - name: Test
         run: |

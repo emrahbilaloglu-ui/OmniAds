@@ -5,6 +5,16 @@ import {
 } from "@/lib/sync/google-ads-error-classification";
 
 describe("classifyGoogleAdsSyncFailure", () => {
+  it("treats a structured invalid FROM resource as an application query error", () => {
+    const enumName = "BAD_RESOURCE_TYPE_IN_FROM_CLAUSE";
+    expect(classifyGoogleAdsSyncFailure({
+      message: `apiStatus=INVALID_ARGUMENT: apiErrorCode=${enumName}`,
+    })).toMatchObject({ terminal: true, errorClass: "payload", actionRequired: false });
+    expect(classifyGoogleAdsSyncFailure({
+      message: `Request failed with ${enumName}`,
+    })).toMatchObject({ terminal: false, actionRequired: false });
+  });
+
   it("keeps a structured invalid query payload separate from account permission and retries", () => {
     const result = classifyGoogleAdsSyncFailure({ errorClass: "transient",
       message: "google_ads_asset_daily_fetch_failed: apiStatus=INVALID_ARGUMENT: apiErrorCode=UNRECOGNIZED_FIELD: message=Request contains an invalid argument." });

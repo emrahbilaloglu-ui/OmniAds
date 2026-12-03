@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ImageOff, X } from "lucide-react";
-import type { GalleryRange } from "@/lib/creative-client-gallery-dates";
+import { DatePicker } from "@/components/date-range/DateRangePicker";
+import { resolveGalleryRange, type GalleryRange } from "@/lib/creative-client-gallery-dates";
 import type { CreativeClientPerformance } from "@/lib/creative-client-performance";
 
 type Creative = CreativeClientPerformance["creatives"][number];
@@ -18,6 +19,7 @@ const COPY = {
     start: "Start date",
     end: "End date",
     apply: "Apply",
+    invalidDates: "The start date must be on or before the end date.",
     coverage: "Verified creative days · {covered}/{total}",
     accountCoverage: "Finalized Meta account days · {covered}/{total}",
     broken: "Preview unavailable",
@@ -51,6 +53,7 @@ const COPY = {
     start: "Başlangıç tarihi",
     end: "Bitiş tarihi",
     apply: "Uygula",
+    invalidDates: "Başlangıç tarihi bitiş tarihinden sonra olamaz.",
     coverage: "Doğrulanmış kreatif günü · {covered}/{total}",
     accountCoverage: "Kesinleşmiş Meta hesap günü · {covered}/{total}",
     broken: "Önizleme yok",
@@ -214,6 +217,8 @@ export default function CreativeClientGallery({
   locale: Locale;
 }) {
   const [selection, setSelection] = useState<string[]>([]);
+  const [customStart, setCustomStart] = useState<string | null>(range.start);
+  const [customEnd, setCustomEnd] = useState<string | null>(range.end);
   const comparison = useRef<HTMLElement>(null);
   const compareTrigger = useRef<HTMLButtonElement>(null);
   const t = COPY[locale];
@@ -224,7 +229,9 @@ export default function CreativeClientGallery({
     if (selection.length === 2) comparison.current?.focus();
   }, [selection.length]);
 
-  const minStart = new Date(Date.parse(lastClosedDate) - 364 * 86_400_000).toISOString().slice(0, 10);
+  const minStart = resolveGalleryRange({ period: "365" }, lastClosedDate).range.start;
+  const customDatesValid = customStart !== null && customEnd !== null &&
+    !resolveGalleryRange({ start: customStart, end: customEnd }, lastClosedDate).invalid;
   const toggleComparison = (id: string) => {
     setSelection((current) => current.includes(id)
       ? current.filter((selectedId) => selectedId !== id)
@@ -281,16 +288,39 @@ export default function CreativeClientGallery({
             <summary className="w-fit cursor-pointer rounded text-sm font-medium text-sky-800 focus-visible:outline-2 focus-visible:outline-offset-2">
               {t.custom}
             </summary>
-            <form method="get" className="mt-3 flex flex-wrap items-end gap-3">
-              <label className="grid gap-1 text-xs font-medium">
-                {t.start}
-                <input className={control} name="start" type="date" required min={minStart} max={lastClosedDate} defaultValue={range.start} />
-              </label>
-              <label className="grid gap-1 text-xs font-medium">
-                {t.end}
-                <input className={control} name="end" type="date" required min={minStart} max={lastClosedDate} defaultValue={range.end} />
-              </label>
-              <button className={control} type="submit">{t.apply}</button>
+            <form
+              method="get"
+              className="mt-3 flex flex-wrap items-end gap-3"
+              onSubmit={(event) => {
+                if (!customDatesValid) event.preventDefault();
+              }}
+            >
+              <DatePicker
+                className="w-full sm:w-auto"
+                label={t.start}
+                value={customStart}
+                onChange={setCustomStart}
+                locale={locale}
+                referenceDate={lastClosedDate}
+                minDate={minStart}
+                maxDate={lastClosedDate}
+                allowClear={false}
+              />
+              <DatePicker
+                className="w-full sm:w-auto"
+                label={t.end}
+                value={customEnd}
+                onChange={setCustomEnd}
+                locale={locale}
+                referenceDate={lastClosedDate}
+                minDate={minStart}
+                maxDate={lastClosedDate}
+                allowClear={false}
+              />
+              <input type="hidden" name="start" value={customStart ?? ""} />
+              <input type="hidden" name="end" value={customEnd ?? ""} />
+              <button className={control} type="submit" disabled={!customDatesValid}>{t.apply}</button>
+              {!customDatesValid && <span className="w-full text-sm text-amber-950" role="status">{t.invalidDates}</span>}
             </form>
           </details>
         </section>

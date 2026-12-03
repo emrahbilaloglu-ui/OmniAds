@@ -375,6 +375,8 @@ export function buildCreativeDayRepairPlan(input: {
       linkClicks, outboundClicks, payloadJson: payload, parentComplete,
       effectiveStatus: null,
     };
+    // The physical outbound_clicks column is non-null. Its default zero is
+    // storage only: the payload and measurement evidence retain absence.
     const comparableOld = old && {
       businessRefId: old.businessRefId ?? null,
       providerAccountRefId: old.providerAccountRefId ?? null,
@@ -385,7 +387,7 @@ export function buildCreativeDayRepairPlan(input: {
       reach: old.reach, frequency: old.frequency,
       conversions: old.conversions, revenue: old.revenue,
       roas: old.roas, cpa: old.cpa, ctr: old.ctr, cpc: old.cpc,
-      linkClicks: old.linkClicks ?? null, outboundClicks: old.outboundClicks ?? null,
+      linkClicks: old.linkClicks ?? null, outboundClicks: old.outboundClicks ?? 0,
       payloadJson: old.payloadJson,
       parentComplete: record(old.payloadJson).source_parent_grain_complete === true,
       effectiveStatus: old.effectiveStatus,
@@ -398,7 +400,7 @@ export function buildCreativeDayRepairPlan(input: {
     ].some((value) => value != null);
     return { creativeId, members, old, next,
       needsWrite: !old || configNeedsClear || old.effectiveStatus != null ||
-        hash(comparableOld) !== hash(next) };
+        hash(comparableOld) !== hash({ ...next, outboundClicks: next.outboundClicks ?? 0 }) };
   });
   const stale = oldRows.filter((row) => !groupsById.has(row.creativeId) &&
     decisionBearing(row)).sort((a, b) => a.creativeId.localeCompare(b.creativeId));
@@ -477,7 +479,7 @@ export function assertCreativeDayRepairReadback(rows: MetaCreativeDailyRow[], pl
       !matchesNullableNumber(actual.ctr, next.ctr) ||
       !matchesNullableNumber(actual.cpc, next.cpc) ||
       actual.linkClicks !== next.linkClicks ||
-      actual.outboundClicks !== next.outboundClicks ||
+      actual.outboundClicks !== (next.outboundClicks ?? 0) ||
       actual.effectiveStatus != null ||
       (!next.parentComplete && CONFIG_PROPERTIES.some((property) => actual[property] != null)) ||
       hash(actual.payloadJson) !== hash(next.payloadJson)) {
@@ -615,7 +617,7 @@ async function applyPlan(input: {
           [options.businessId, options.accountId, options.day, group.creativeId,
             next.campaignId, next.adsetId, next.adId, next.spend, next.impressions,
             next.clicks, next.reach, next.conversions, next.revenue, next.roas,
-            next.cpa, next.ctr, next.cpc, next.linkClicks, next.outboundClicks,
+            next.cpa, next.ctr, next.cpc, next.linkClicks, next.outboundClicks ?? 0,
             JSON.stringify(next.payloadJson), next.accountTimezone,
             next.accountCurrency, next.frequency, refs.businessRefId,
             refs.providerAccountRefId],
@@ -635,7 +637,7 @@ async function applyPlan(input: {
             next.accountTimezone, next.accountCurrency,
             next.campaignId, next.adsetId, next.adId, next.spend, next.impressions,
             next.clicks, next.reach, next.conversions, next.revenue, next.roas,
-            next.cpa, next.ctr, next.cpc, next.linkClicks, next.outboundClicks,
+            next.cpa, next.ctr, next.cpc, next.linkClicks, next.outboundClicks ?? 0,
             JSON.stringify(next.payloadJson), next.frequency,
             refs.businessRefId, refs.providerAccountRefId],
         );

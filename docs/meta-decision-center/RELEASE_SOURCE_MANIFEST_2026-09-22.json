@@ -1,5 +1,5 @@
 {
-  "manifestHash": "51512cf79ba0ec01dc07fb530459804f792e085ac6a44a47c1ca36f29ff0f3cb",
+  "manifestHash": "e31af268fda7d6096275246e4e72c1928d64bc5bca3cd7ce1479451e95a99140",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -676,11 +676,11 @@
     },
     {
       "path": "components/creatives/CreativeClientGallery.test.tsx",
-      "sha256": "b173c5c496311ed13c9bb308e7bc8282a0b1eccb04b0b870ae1c69e1c66b1d72"
+      "sha256": "765954dbfe489ac91eeafc4c60eb33f0061d3e87fd0a02ecfd40f53cc0bb3a8f"
     },
     {
       "path": "components/creatives/CreativeClientGallery.tsx",
-      "sha256": "8aa722c75afede0023a8958dae7efbde1016fe2893decf5d147423fc1c8553d5"
+      "sha256": "330e8d4f87756df324f23465e48708562730d271278510764ec17bdefaa28536"
     },
     {
       "path": "components/creatives/CreativeEngineV3EvidenceSection.test.tsx",
@@ -749,6 +749,10 @@
     {
       "path": "components/creatives/shareCreativeTypes.ts",
       "sha256": "e0b16f9f6951197d0c30aa3886d0595e08a90b0ac756563f3a6d791970cea30d"
+    },
+    {
+      "path": "components/date-range/DateRangePicker.tsx",
+      "sha256": "92ed4248cef97579d32d7da3d551420a924c246596b937fbdc7a1cd55aaa64c1"
     },
     {
       "path": "components/integrations/integrations-exact-adapter.test.ts",
@@ -3828,11 +3832,11 @@
     },
     {
       "path": "scripts/meta/creative-day-membership-repair.test.ts",
-      "sha256": "71059ff7e8805a767e076aa3afc45446c6468a1c1f1c655a32f3a0978e5f82cc"
+      "sha256": "80b9ac535e4899acdc778e7ecb17454467678e14f86c30b1c607333a450a5d68"
     },
     {
       "path": "scripts/meta/creative-day-membership-repair.ts",
-      "sha256": "080b1de4562a21b8fb09c598f46fda3ad31f733cfbe6f2285bca8e19ad2c798f"
+      "sha256": "55964f0371c51dab1241663d19d7b6e6752450d9e38104c20b6aa95b7cee3c76"
     },
     {
       "path": "scripts/meta/creative-day-source-evidence-repair.db.test.ts",

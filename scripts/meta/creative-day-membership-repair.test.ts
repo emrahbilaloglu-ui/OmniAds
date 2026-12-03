@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { assertCreativeDayRepairReadback, buildCreativeDayRepairPlan } from "./creative-day-membership-repair";
 import type { MetaAdDailyRow, MetaCreativeDailyRow } from "@/lib/meta/warehouse-types";
 import type { MetaInsightRecord } from "@/lib/meta/creatives-types";
+import { readMetaCreativeDayStageValue } from "@/lib/meta/creative-day-metric-evidence";
 
 const day = "2026-09-21";
 const cutoff = "2026-09-24T00:00:00.000Z";
@@ -301,5 +302,30 @@ describe("creative-day historical membership repair", () => {
     expect(() => assertCreativeDayRepairReadback([repaired,
       old("concurrent-positive-creative", 1)], second))
       .toThrow("creative_day_repair_unexpected_positive_row:concurrent-positive-creative");
+  });
+
+  it("reads the physical outbound default back without manufacturing a measured zero", () => {
+    const sources = {
+      adRows: [{ ...ad("ad-1", 23.61), outboundClicks: null }],
+      providerRows: [insight("ad-1", 23.61)],
+      identities: [["ad-1", "creative-1"]] as [string, string][],
+    };
+    const initial = plan(sources);
+    expect(initial.status).toBe("ready");
+    if (initial.status !== "ready") return;
+    const next = initial.groups[0]!.next;
+    expect(next.outboundClicks).toBeNull();
+    expect(next.payloadJson.outbound_clicks).toBeNull();
+    expect(readMetaCreativeDayStageValue(next.payloadJson, "outbound_click")).toBeNull();
+
+    const stored: MetaCreativeDailyRow = {
+      ...old("creative-1", 23.61), ...next, outboundClicks: 0,
+    };
+    expect(() => assertCreativeDayRepairReadback([stored], initial)).not.toThrow();
+    expect(() => assertCreativeDayRepairReadback([{
+      ...stored, payloadJson: { ...next.payloadJson, outbound_clicks: 0 },
+    }], initial)).toThrow("creative_day_repair_readback_mismatch:creative-1");
+    const rerun = plan({ ...sources, oldRows: [stored] });
+    expect(rerun.status === "ready" && rerun.manifest.changes).toEqual([]);
   });
 });

@@ -337,9 +337,9 @@ function formatShortDate(iso: string): string {
   }).format(new Date(`${iso}T00:00:00`));
 }
 
-function formatLongDate(iso: string): string {
+function formatLongDate(iso: string, locale: "en" | "tr" = "en"): string {
   if (!iso) return "";
-  return new Intl.DateTimeFormat("en-US", {
+  return new Intl.DateTimeFormat(locale === "tr" ? "tr-TR" : "en-US", {
     month: "long",
     day: "numeric",
     year: "numeric",
@@ -405,6 +405,13 @@ const MONTH_NAMES = [
   "November",
   "December",
 ];
+
+function calendarMonthLabel(year: number, month: number, locale: "en" | "tr"): string {
+  return locale === "tr"
+    ? new Intl.DateTimeFormat("tr-TR", { month: "long", year: "numeric", timeZone: "UTC" })
+        .format(new Date(Date.UTC(year, month, 1)))
+    : `${MONTH_NAMES[month]} ${year}`;
+}
 
 function buildMonthGrid(year: number, month: number): Array<string | null> {
   const firstDay = new Date(Date.UTC(year, month, 1)).getUTCDay();
@@ -527,6 +534,7 @@ function CalendarMonth({
   todayIso,
   minDate,
   maxDate,
+  locale = "en",
 }: {
   year: number;
   month: number;
@@ -540,23 +548,26 @@ function CalendarMonth({
   todayIso: string;
   minDate?: string;
   maxDate?: string;
+  locale?: "en" | "tr";
 }) {
   const cells = buildMonthGrid(year, month);
+  const monthLabel = calendarMonthLabel(year, month, locale);
+  const dayLabels = locale === "tr" ? ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"] : DAYS_SHORT;
   const effectiveEnd =
     interactive && pickStep === "end" && hoverDate && rangeStart && hoverDate > rangeStart ? hoverDate : rangeEnd;
 
   return (
     <section
-      aria-label={`${MONTH_NAMES[month]} ${year} calendar`}
+      aria-label={locale === "tr" ? `${monthLabel} takvimi` : `${monthLabel} calendar`}
       className="rounded-[18px] border border-slate-200/80 bg-white/92 p-3 shadow-[0_8px_20px_rgba(15,23,42,0.05)]"
     >
       <div className="mb-1.5 grid grid-cols-7 gap-y-0.5">
-        {DAYS_SHORT.map((label) => (
+        {dayLabels.map((label, index) => (
           <div
             key={label}
             className={cn(
               "flex h-7 items-center justify-center text-[12px] font-semibold uppercase tracking-[0.16em]",
-              label === "Sa" ? "text-slate-900" : "text-slate-400"
+              index === 6 ? "text-slate-900" : "text-slate-400"
             )}
           >
             {label}
@@ -579,7 +590,7 @@ function CalendarMonth({
               <button
                 type="button"
                 disabled={isDisabled}
-                aria-label={formatLongDate(date)}
+                aria-label={formatLongDate(date, locale)}
                 aria-pressed={isStart || isEnd}
                 aria-current={isToday ? "date" : undefined}
                 onClick={() => interactive && !isDisabled && onDateClick(date)}
@@ -612,12 +623,14 @@ function CompactPanelHeader({
   chips,
   onPrev,
   onNext,
+  locale = "en",
 }: {
   title: string;
   summary?: string;
   chips: string[];
   onPrev?: () => void;
   onNext?: () => void;
+  locale?: "en" | "tr";
 }) {
   return (
     <div className="rounded-[18px] border border-slate-200/80 bg-white/92 p-3 shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
@@ -626,7 +639,7 @@ function CompactPanelHeader({
           type="button"
           onClick={onPrev}
           disabled={!onPrev}
-          aria-label="Previous month"
+          aria-label={locale === "tr" ? "Önceki ay" : "Previous month"}
           className={cn(
             "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition-colors",
             onPrev ? "hover:border-slate-300 hover:bg-slate-50" : "pointer-events-none opacity-0"
@@ -644,7 +657,7 @@ function CompactPanelHeader({
           type="button"
           onClick={onNext}
           disabled={!onNext}
-          aria-label="Next month"
+          aria-label={locale === "tr" ? "Sonraki ay" : "Next month"}
           className={cn(
             "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition-colors",
             onNext ? "hover:border-slate-300 hover:bg-slate-50" : "pointer-events-none opacity-0"
@@ -1569,6 +1582,7 @@ export interface DatePickerProps {
   minDate?: string;
   maxDate?: string | null;
   allowClear?: boolean;
+  locale?: "en" | "tr";
   disabled?: boolean;
   align?: "start" | "center" | "end";
 }
@@ -1584,6 +1598,7 @@ export function DatePicker({
   minDate,
   maxDate,
   allowClear = true,
+  locale = "en",
   disabled = false,
   align = "start",
 }: DatePickerProps) {
@@ -1632,7 +1647,7 @@ export function DatePicker({
                 {label}
               </span>
               <span className={cn("block truncate text-xs font-semibold", value ? "text-slate-900" : "text-slate-500")}>
-                {value ? formatLongDate(value) : placeholder}
+                {value ? formatLongDate(value, locale) : placeholder}
               </span>
             </span>
             <ChevronDownIcon className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-data-[state=open]:rotate-180" />
@@ -1661,8 +1676,9 @@ export function DatePicker({
             >
               <div className="p-3">
                 <CompactPanelHeader
-                  title={`${MONTH_NAMES[visibleMonth]} ${visibleYear}`}
+                  title={calendarMonthLabel(visibleYear, visibleMonth, locale)}
                   chips={[]}
+                  locale={locale}
                   onPrev={
                     canMovePrevious
                       ? () => setVisibleMonthDate((current) => addMonths(current, -1))
@@ -1691,6 +1707,7 @@ export function DatePicker({
                     todayIso={todayIso}
                     minDate={minDate}
                     maxDate={maxDate ?? undefined}
+                    locale={locale}
                   />
                 </div>
               </div>
@@ -1704,7 +1721,7 @@ export function DatePicker({
                       setOpen(false);
                     }}
                   >
-                    Clear date
+                    {locale === "tr" ? "Tarihi temizle" : "Clear date"}
                   </button>
                 </div>
               ) : null}

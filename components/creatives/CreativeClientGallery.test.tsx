@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { GalleryRange } from "@/lib/creative-client-gallery-dates";
 import type { CreativeClientPerformance } from "@/lib/creative-client-performance";
@@ -57,8 +57,6 @@ describe("Creative Client Gallery coverage", () => {
     const year = screen.getByRole("link", { name: "365 gün" });
     expect(year).toHaveAttribute("href", "?period=365");
     expect(year).toHaveAttribute("aria-current", "true");
-    expect(screen.getByLabelText("Başlangıç tarihi")).toHaveAttribute("min", range.start);
-    expect(screen.getByLabelText("Bitiş tarihi")).toHaveAttribute("max", range.end);
   });
 
   it("keeps a zero account-day count distinct from the creative evidence count", () => {
@@ -67,5 +65,62 @@ describe("Creative Client Gallery coverage", () => {
     expect(screen.getByText("Verified creative days · 2/365")).toBeInTheDocument();
     expect(screen.getByText(/First verified delivery in this period/)).toBeInTheDocument();
     expect(screen.getByText("Finalized Meta account days · 0/365")).toBeInTheDocument();
+  });
+});
+
+describe("Creative Client Gallery custom dates", () => {
+  it("uses Turkish shared calendars that respect the exact closed-day bounds and submit only start and end", () => {
+    render(
+      <CreativeClientGallery
+        data={data}
+        range={range}
+        referenceRange={{ preset: "custom", start: "2026-11-29", end: "2026-12-02" }}
+        lastClosedDate={range.end}
+        locale="tr"
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: "Hedef dönemi" })).toHaveAttribute(
+      "href", "?start=2026-11-29&end=2026-12-02",
+    );
+    fireEvent.click(screen.getByText("Özel tarihler"));
+    fireEvent.click(screen.getByRole("button", { name: "Başlangıç tarihi" }));
+    expect(screen.getByRole("region", { name: "Aralık 2025 takvimi" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2 Aralık 2025" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Tarihi temizle" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "4 Aralık 2025" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Bitiş tarihi" }));
+    expect(screen.getByRole("button", { name: "3 Aralık 2026" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "1 Aralık 2026" }));
+
+    const apply = screen.getByRole("button", { name: "Uygula" });
+    const form = apply.closest("form")!;
+    expect(apply).toBeEnabled();
+    expect(form).toHaveAttribute("method", "get");
+    expect([...new window.FormData(form).entries()]).toEqual([
+      ["start", "2025-12-04"], ["end", "2026-12-01"],
+    ]);
+  });
+
+  it("prevents a reversed custom range from submitting", () => {
+    render(
+      <CreativeClientGallery
+        data={data}
+        range={{ preset: "custom", start: "2026-12-01", end: "2026-12-02" }}
+        referenceRange={null}
+        lastClosedDate={range.end}
+        locale="en"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Start date" }));
+    fireEvent.click(screen.getByRole("button", { name: "December 2, 2026" }));
+    fireEvent.click(screen.getByRole("button", { name: "End date" }));
+    fireEvent.click(screen.getByRole("button", { name: "December 1, 2026" }));
+
+    const apply = screen.getByRole("button", { name: "Apply" });
+    expect(apply).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("The start date must be on or before the end date.");
+    expect(fireEvent.submit(apply.closest("form")!)).toBe(false);
   });
 });

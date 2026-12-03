@@ -955,6 +955,7 @@ export async function runSyncGateRetentionPass(input?: {
   maxBatches?: number;
   forceExecute?: boolean;
   env?: Readonly<Record<string, string | undefined>>;
+  cursor?: SyncGateRetentionCursor | null;
 }): Promise<{
   mode: "execute" | "dry_run";
   batches: number;
@@ -966,7 +967,7 @@ export async function runSyncGateRetentionPass(input?: {
   laneReason: string;
 }> {
   const maxBatches = Math.max(1, Math.min(1_000, input?.maxBatches ?? 20));
-  let cursor: SyncGateRetentionCursor | null = null;
+  let cursor = input?.cursor ?? null;
   let batches = 0;
   let examined = 0;
   let candidates = 0;
@@ -988,25 +989,21 @@ export async function runSyncGateRetentionPass(input?: {
     candidates += batch.candidates;
     deleted += batch.deleted;
 
-    // In EXECUTE mode a deleted batch shrinks the head of the table, so the
-    // cursor is deliberately not advanced past rows that are now gone: the next
-    // scan starts from the same place and finds what moved into it. In dry-run
-    // nothing is removed, so the cursor is the only thing that can make
-    // progress — which is exactly the starvation case.
-    const advance = batch.mode === "execute" && batch.deleted > 0 ? null : batch.nextCursor;
-    if (advance == null) {
+    // The cursor names the last examined key, which orders the remaining rows
+    // even when that row was deleted. Advance after an executing batch too.
+    cursor = batch.nextCursor;
+    if (cursor == null) {
       return {
         mode,
         batches: batches + 1,
         examined,
         candidates,
         deleted,
-        completed: batch.nextCursor == null,
+        completed: true,
         nextCursor: null,
         laneReason,
       };
     }
-    cursor = advance;
   }
 
   return {

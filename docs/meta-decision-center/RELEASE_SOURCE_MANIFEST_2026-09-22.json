@@ -1,5 +1,5 @@
 {
-  "manifestHash": "cd9e424fa2c75b3812f751c29831cf6feedca09121c8e6cfa5c352aecc2b16ee",
+  "manifestHash": "ded4a2ab43e0e5ec0e3cb583ca7aa7d5529bbcaea7bf75948a45dbdca3059e1a",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -40,7 +40,7 @@
     },
     {
       "path": ".github/workflows/ci.yml",
-      "sha256": "3f5f8310b74b521b59b51a9b8670200cef903a51f20782ab619ed382bad21c05"
+      "sha256": "41327abaf901b6f37ece22a98523719ef74fbf225e2eff6417b085c4b5bbbbba"
     },
     {
       "path": ".github/workflows/post-deploy-verify.yml",
@@ -924,7 +924,7 @@
     },
     {
       "path": "docs/architecture/raw-payload-reader-ledger.json",
-      "sha256": "f3a0b7348e1c71b70381d6db229731399079bf81c877b809a71060b7b1548d2a"
+      "sha256": "fbd29bf4be5b4c9f952f33e50457a14e061afd1d8e630991ac94566f94fa90fa"
     },
     {
       "path": "docs/architecture/sync-cron-call-lifecycle.md",
@@ -2803,8 +2803,12 @@
       "sha256": "4e459e663df35cf090aad70d0b0e6c96ff8b2561adbb372f1d88dff558fb1263"
     },
     {
+      "path": "lib/shopify/warehouse-payload-archives.test.ts",
+      "sha256": "2201fce5d64e5cf06820c54cf28692b2d7514965f28418e4e43d19d8c3f6530c"
+    },
+    {
       "path": "lib/shopify/warehouse.ts",
-      "sha256": "d0129cf9c7fc67686314003f07f5cd7029a5602cb9459b5f697fc5445fcf67bd"
+      "sha256": "066a4fd1ac65d0febf1ae54cafcc3334dc52b1a5ce2a4c7bda4ea620ec691282"
     },
     {
       "path": "lib/sync/__tests__/native-storage-maintenance-admission.test.ts",
@@ -2908,7 +2912,7 @@
     },
     {
       "path": "lib/sync/release-gates.ts",
-      "sha256": "aba279a7e33690aac543987afd87d3064051693bb3c9fac4f4445618ea41c350"
+      "sha256": "08a6b033d9a7cca969d6f2b2e04fcdf5c04889deadd7aed58a6265070af9f1e2"
     },
     {
       "path": "lib/sync/retention-schema-contract.ts",
@@ -3219,6 +3223,10 @@
       "sha256": "6231caba0e1491f5eafcdf01ea2115df9ce233dfe66c013a3f3a28d8ae820f36"
     },
     {
+      "path": "scripts/ephemeral-postgres-release-gate-plan-seam.ts",
+      "sha256": "cb703526dc06dc68802232b01dcf66f207a5ff611e9785455d319793d8425e5f"
+    },
+    {
       "path": "scripts/ephemeral-postgres-seam-child.ts",
       "sha256": "a4545d45ed219ed3babcc42e57691f8775c088da1290b0153f5e4746d012a6de"
     },
@@ -3480,7 +3488,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "df79d720bf6a27f316367ebe9b0ccda582426bf9dd75c7a0c5ce2537935dcf19"
+      "sha256": "848b5ff43403a20850ece4eaa9639bffd8e8ac9963333044e8711b92b61d6bf4"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",

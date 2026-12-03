@@ -172,7 +172,7 @@ jobs:
           fi
 
   database-seams:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Raised with the DR restore, grant-race and context-access seams: each
     # starts its own PostgreSQL and the DR one migrates two databases.
     timeout-minutes: 75

@@ -10,6 +10,8 @@
  *   GOOGLE_ANALYTICS_SCOPES       – defaults to analytics.readonly
  */
 
+export const GOOGLE_ANALYTICS_READ_SCOPE = "https://www.googleapis.com/auth/analytics.readonly";
+
 export const GA_CONFIG = {
   get clientId() {
     const v = process.env.GOOGLE_ADS_CLIENT_ID;
@@ -37,7 +39,7 @@ export const GA_CONFIG = {
     const raw = process.env.GOOGLE_ANALYTICS_SCOPES;
     const analyticsScopes = raw
       ? raw.split(/[\s,]+/).filter(Boolean)
-      : ["https://www.googleapis.com/auth/analytics.readonly"];
+      : [GOOGLE_ANALYTICS_READ_SCOPE];
     // Always include userinfo scopes — needed for provider identity in callback
     const required = [
       "https://www.googleapis.com/auth/userinfo.email",

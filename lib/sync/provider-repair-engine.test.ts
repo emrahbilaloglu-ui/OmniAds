@@ -5,6 +5,7 @@ const syncMetaRepairRange = vi.fn();
 const recoverMetaD1FinalizePartitions = vi.fn();
 const refreshMetaSyncStateForBusiness = vi.fn();
 const enqueueGoogleAdsScheduledWork = vi.fn();
+const enqueueGoogleAdsAdvisorGapRepairs = vi.fn();
 const syncGoogleAdsRange = vi.fn();
 const refreshGoogleAdsSyncStateForBusiness = vi.fn();
 const getDb = vi.fn();
@@ -25,6 +26,7 @@ vi.mock("@/lib/sync/meta-sync", () => ({
 }));
 
 vi.mock("@/lib/sync/google-ads-sync", () => ({
+  enqueueGoogleAdsAdvisorGapRepairs,
   enqueueGoogleAdsScheduledWork,
   syncGoogleAdsRange,
   refreshGoogleAdsSyncStateForBusiness,
@@ -2369,7 +2371,7 @@ describe("provider repair engine", () => {
       );
     });
 
-    it("still queues genuinely missing advisor days from row existence alone", async () => {
+    it("queues genuine advisor gaps through the durable partition path", async () => {
       const googleAdsWarehouse = await setUpQuietGoogleRepairCycle();
       // Zero rows on 2026-04-06 for both advisor scopes: a real gap, detected
       // exactly as before and independent of any freshness verdict.
@@ -2393,6 +2395,7 @@ describe("provider repair engine", () => {
           lookbackExhaustedDays: GOOGLE_ADVISOR_WINDOW_DAYS - 1,
         }),
       );
+      enqueueGoogleAdsAdvisorGapRepairs.mockResolvedValue({ queuedRecent: 2 });
 
       const { runGoogleAdsRepairCycle } = await import("@/lib/sync/provider-repair-engine");
       const result = await runGoogleAdsRepairCycle("biz-1", {
@@ -2400,16 +2403,15 @@ describe("provider repair engine", () => {
         queueWarehouseRepairs: true,
       });
 
-      expect(syncGoogleAdsRange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          startDate: "2026-04-06",
-          endDate: "2026-04-06",
-          scopes: ["search_term_daily"],
-          triggerSource: "repair_recent_day:search_term_daily",
-        }),
-      );
+      expect(syncGoogleAdsRange).not.toHaveBeenCalled();
+      expect(enqueueGoogleAdsAdvisorGapRepairs).toHaveBeenCalledExactlyOnceWith({
+        businessId: "biz-1",
+        startDate: "2026-01-07",
+        endDate: "2026-04-06",
+      });
       expect(result.repair.meta).toEqual(
         expect.objectContaining({
+          queuedRecentGapRepairs: 2,
           recentGapRepairScopes: expect.arrayContaining([
             expect.objectContaining({
               scope: "product_daily",

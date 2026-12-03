@@ -936,6 +936,41 @@ describe("POST /api/sync/cron", () => {
     });
   });
 
+  it("reports capacity deferral without withholding proposals for a completed business", async () => {
+    vi.mocked(creativeDecisionEngine.runNativeAdShadowChainForActiveBusinessesIfDue)
+      .mockResolvedValue({
+        skipped: false,
+        asOf: "2026-04-15",
+        engineVersion: "v3-ad-test",
+        reason: "capacity_deferred",
+        results: [
+          nativeBusinessResult("biz_1", {
+            proposalProjection: {
+              status: "dependency_blocked",
+              source: "dependency_blocked",
+              result: null,
+              reason: "capacity_deferred",
+              errorMessage: "capacity_deferred",
+            },
+          }),
+          nativeBusinessResult("biz_2"),
+        ],
+      } as never);
+
+    const response = await POST(new NextRequest("http://localhost/api/sync/cron", {
+      method: "POST", headers: { authorization: "Bearer secret" },
+    }));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      nativeAdShadowJob: { reason: "capacity_deferred" },
+    });
+    expect(budgetScheduled.runMetaBudgetAutomationSweepIfDue).toHaveBeenCalledWith(
+      expect.any(Date), { blockedNativeAdBusinessIds: ["biz_1"], blockAllNativeAdProposals: false },
+    );
+  });
+
   it("keeps refreshed proposals usable when only operator response recording fails", async () => {
     const result = nativeBusinessResult("biz_1");
     result.decisions.status = "previous_success";

@@ -732,6 +732,37 @@ describe("enqueueMetaScheduledWork", () => {
     vi.useRealTimers();
   });
 
+  it("does not repeat a fully published and recently completed D-1 slice", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-04-06T09:00:00.000Z"));
+    vi.mocked(warehouse.listMetaAuthoritativeDayStates).mockResolvedValue(
+      buildPublishedPlannerRows("act_1", ["2026-04-05"]) as never,
+    );
+    vi.mocked(warehouse.getMetaRecentAuthoritativeSliceGuard).mockResolvedValue({
+      activeAuthoritativeSource: null,
+      activeAuthoritativePriority: 0,
+      lastSameSourceAttemptAt: null,
+      lastSameSourceSuccessAt: "2026-04-06T08:20:00.000Z",
+      repeatedFailures24h: 0,
+    } as never);
+
+    await enqueueMetaScheduledWork("biz-1");
+
+    expect(warehouse.getMetaRecentAuthoritativeSliceGuard).toHaveBeenCalledWith(
+      expect.objectContaining({ providerAccountId: "act_1", date: "2026-04-05", successCooldownMinutes: 60 }),
+    );
+    expect(warehouse.queueMetaSyncPartition).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerAccountId: "act_1",
+        partitionDate: "2026-04-05",
+        source: "finalize_day",
+        lane: "maintenance",
+        scope: "account_daily",
+      }),
+    );
+    vi.useRealTimers();
+  });
+
   it("still enqueues D-1 maintenance when backlog exists but rollover needs recovery", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-04-06T09:00:00.000Z"));

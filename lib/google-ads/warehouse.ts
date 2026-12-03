@@ -1346,6 +1346,7 @@ export async function getGoogleAdsRunnerLeaseHealth(input: {
 
 export async function queueGoogleAdsSyncPartition(
   input: GoogleAdsSyncPartitionRecord,
+  options?: { insertOnly?: boolean },
 ) {
   await assertGoogleAdsMutationTablesReady("google_ads_warehouse");
   const sql = getDb();
@@ -1494,7 +1495,7 @@ export async function queueGoogleAdsSyncPartition(
             )
         )
       )
-    )
+    ) AND NOT ${options?.insertOnly ?? false}
     RETURNING id, status
   `) as Array<{ id: string; status: GoogleAdsPartitionStatus }>;
   const queued = rows[0] ?? null;
@@ -1513,7 +1514,7 @@ export async function queueGoogleAdsSyncPartition(
   // Scoped to rows that are NOT currently leased by a live worker, so this can
   // never yank a checkpoint out from under an in-flight attempt; that worker's
   // own lease-epoch guard remains the authority.
-  if (queued && queued.status === "queued") {
+  if (queued && queued.status === "queued" && !options?.insertOnly) {
     await sql`
       UPDATE google_ads_sync_checkpoints AS checkpoint
       SET

@@ -3380,13 +3380,14 @@ async function enqueueMetaMaintenancePartitions(
     date: string,
     source: MetaSyncPartitionSource,
     dirty?: MetaDirtyRecentDateRow | null,
-    options?: { eventualFinalization?: boolean },
+    d1Published?: boolean,
   ) => {
     const guard = await getMetaRecentAuthoritativeSliceGuard({
       businessId,
       providerAccountId,
       date,
       source,
+      ...(d1Published ? { successCooldownMinutes: 60 } : {}),
     }).catch(() => null);
     if (
       guard?.activeAuthoritativeSource &&
@@ -3408,8 +3409,7 @@ async function enqueueMetaMaintenancePartitions(
       });
       return 0;
     }
-    const bypassRecentSuccess =
-      options?.eventualFinalization === true || dirty?.severity === "critical";
+    const bypassRecentSuccess = d1Published === false || dirty?.severity === "critical";
     if (guard?.lastSameSourceSuccessAt && !bypassRecentSuccess) {
       summary.skippedRecentSuccess += 1;
       return 0;
@@ -3439,16 +3439,6 @@ async function enqueueMetaMaintenancePartitions(
 
   let queued = 0;
   for (const target of targets) {
-    queued += await enqueueAuthoritativeSlice(
-      target.providerAccountId,
-      target.d1,
-      "finalize_day",
-      dirtyBySlice.get(`${target.providerAccountId}:${target.d1}`) ?? null,
-      { eventualFinalization: true },
-    );
-  }
-
-  for (const target of targets) {
     const plannerRows = await listMetaAuthoritativeDayStates({
       businessId,
       providerAccountId: target.providerAccountId,
@@ -3456,6 +3446,21 @@ async function enqueueMetaMaintenancePartitions(
       endDay: target.d1,
     }).catch(() => []);
     const plannerStatesByDay = buildMetaAuthoritativeDayStateMap(plannerRows);
+    const d1Published = isMetaPlannerDayPublished({
+      day: target.d1,
+      referenceToday: target.today,
+      statesBySurface: plannerStatesByDay.get(target.d1) ?? null,
+    });
+    // Keep retrying incomplete or critical D-1 work. A complete, recently
+    // refreshed day can wait for the next hourly observation of attribution.
+    queued += await enqueueAuthoritativeSlice(
+      target.providerAccountId,
+      target.d1,
+      "finalize_day",
+      dirtyBySlice.get(`${target.providerAccountId}:${target.d1}`) ?? null,
+      d1Published,
+    );
+
     for (const date of [target.d1, target.d2, target.d3]) {
       await seedMetaAuthoritativePlannerDayStates({
         businessId,
@@ -3468,11 +3473,6 @@ async function enqueueMetaMaintenancePartitions(
         existingStates: plannerStatesByDay.get(date) ?? null,
       }).catch(() => []);
     }
-    const d1Published = isMetaPlannerDayPublished({
-      day: target.d1,
-      referenceToday: target.today,
-      statesBySurface: plannerStatesByDay.get(target.d1) ?? null,
-    });
     const d2Published = isMetaPlannerDayPublished({
       day: target.d2,
       referenceToday: target.today,

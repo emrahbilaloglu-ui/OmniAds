@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("./jobs/scheduled-write-admission", () => ({
+  admitScheduledDecisionWrite: async () => true,
+  SCHEDULED_DECISION_CAPACITY_DEFERRED: "capacity_deferred",
+}));
 import { AD_CALIBRATION_JOB_NAME } from "./jobs/ad-calibration-job";
 import { AD_DECISIONS_JOB_NAME } from "./jobs/ad-decisions-job";
 import { AD_OPERATOR_RESPONSE_JOB_NAME } from "./jobs/ad-operator-response-job";

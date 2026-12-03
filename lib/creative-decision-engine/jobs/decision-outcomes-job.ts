@@ -18,6 +18,7 @@ import {
 } from "../types";
 import { hashAdvisoryLock } from "./calibration-job";
 import { engineV3JobsDisabled } from "./job-switch";
+import { admitScheduledDecisionWrite, SCHEDULED_DECISION_CAPACITY_DEFERRED } from "./scheduled-write-admission";
 import { ENGINE_V3_JOB_TRANSACTION_TIMEOUT_MS } from "./job-runtime";
 
 export const JOB_NAME = "engine_v3_decision_outcomes_job";
@@ -56,6 +57,7 @@ export interface DecisionOutcomesJobDueResult {
     | "jobs_disabled"
     | "outside_slot"
     | "schema_not_ready"
+    | typeof SCHEDULED_DECISION_CAPACITY_DEFERRED
     | "already_ran"
     | "no_active_businesses";
   asOf: string;
@@ -411,14 +413,25 @@ export async function runDecisionOutcomesJobForActiveBusinessesIfDue(
     return { skipped: true, reason: "already_ran", asOf };
   }
 
-  const results = await Promise.all(
-    pendingBusinesses.map(async (business) => ({
+  const results: NonNullable<DecisionOutcomesJobDueResult["results"]> = [];
+  // Admit one business at a time so an earlier outcome write can consume room
+  // before the next write requests its own proof.
+  for (const business of pendingBusinesses) {
+    if (!(await admitScheduledDecisionWrite("scheduled_creative_outcomes"))) {
+      return {
+        skipped: results.length === 0,
+        reason: SCHEDULED_DECISION_CAPACITY_DEFERRED,
+        asOf,
+        results,
+      };
+    }
+    results.push({
       businessId: business.id,
       businessName: business.name ?? null,
       ...(await runDecisionOutcomesJob({ businessId: business.id, asOf,
         evaluationCutoffAt: now.toISOString() })),
-    })),
-  );
+    });
+  }
 
   return { skipped: false, asOf, results };
 }

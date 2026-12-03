@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { GA_CONFIG } from "@/lib/oauth/google-analytics-config";
+import { GA_CONFIG, GOOGLE_ANALYTICS_READ_SCOPE } from "@/lib/oauth/google-analytics-config";
 import { upsertIntegration } from "@/lib/integrations";
 import { requireBusinessAccess } from "@/lib/access";
 import { sanitizeNextPath } from "@/lib/auth-routing";
@@ -99,66 +99,75 @@ export async function GET(request: NextRequest) {
       }),
     });
 
-    const tokenData = await tokenRes.json();
+    const tokenData: {
+      access_token?: unknown;
+      refresh_token?: unknown;
+      expires_in?: unknown;
+      scope?: unknown;
+      error?: unknown;
+    } | null = await tokenRes.json().catch(() => null);
+    const accessToken = tokenData?.access_token;
+    const expiresIn = tokenData?.expires_in;
 
-    if (tokenData.error) {
+    if (
+      !tokenRes.ok ||
+      tokenData?.error ||
+      typeof accessToken !== "string" ||
+      !accessToken.trim() ||
+      typeof expiresIn !== "number" ||
+      !Number.isFinite(expiresIn) ||
+      expiresIn <= 0
+    ) {
       throw new Error(
-        tokenData.error_description ||
-          tokenData.error ||
-          tr("Failed to exchange authorization code.", "Authorization code değişimi başarısız oldu."),
+        tr("Failed to exchange authorization code.", "Yetkilendirme kodu değişimi başarısız oldu."),
       );
     }
 
-    const accessToken: string = tokenData.access_token;
-    const refreshToken: string | undefined = tokenData.refresh_token;
-    const expiresIn: number | undefined = tokenData.expires_in;
-
-    if (!refreshToken) {
-      console.warn(
-        "[ga4-oauth-callback] No refresh_token returned. The user may have already granted access. " +
-          "Consider revoking and reconnecting to obtain a new refresh token.",
-      );
+    const grantedScopes = typeof tokenData?.scope === "string"
+      ? tokenData.scope.trim().split(/\s+/)
+      : [];
+    if (!grantedScopes.includes(GOOGLE_ANALYTICS_READ_SCOPE)) {
+      throw new Error(tr(
+        "Google Analytics read access was not granted. Reconnect and allow Analytics access.",
+        "Google Analytics okuma izni verilmedi. Yeniden bağlanıp Analytics erişimine izin verin.",
+      ));
     }
 
-    // ── Fetch Google user identity (fault-tolerant) ─────────────
-    let providerAccountId = "";
-    let providerAccountName = "Google User";
-    let providerEmail = "";
-
-    try {
-      const userinfoRes = await fetch(GA_CONFIG.userinfoUrl, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-      const userinfoData = await userinfoRes.json();
-
-      if (!userinfoData.error) {
-        providerAccountId = userinfoData.id ?? "";
-        providerAccountName =
-          userinfoData.name ?? userinfoData.email ?? "Google User";
-        providerEmail = userinfoData.email ?? "";
-      } else {
-        console.warn(
-          "[ga4-oauth-callback] userinfo fetch returned error, proceeding without identity",
-          { error: userinfoData.error },
-        );
-      }
-    } catch (userinfoErr) {
-      console.warn(
-        "[ga4-oauth-callback] userinfo fetch failed, proceeding without identity",
-        {
-          error:
-            userinfoErr instanceof Error
-              ? userinfoErr.message
-              : String(userinfoErr),
-        },
-      );
+    // The existing refresh token may belong to a different grant, even for the same user.
+    const refreshToken = tokenData?.refresh_token;
+    if (typeof refreshToken !== "string" || !refreshToken.trim()) {
+      throw new Error(tr(
+        "Google did not issue a refresh token for GA4. Reconnect to enable automatic sync.",
+        "Google, GA4 için yenileme anahtarı göndermedi. Otomatik senkronizasyon için yeniden bağlanın.",
+      ));
     }
+
+    // ── Verify the Google account before replacing the grant ─────
+    const userinfoRes = await fetch(GA_CONFIG.userinfoUrl, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const userinfoData: {
+      id?: unknown;
+      name?: string;
+      email?: string;
+      error?: unknown;
+    } | null = await userinfoRes.json().catch(() => null);
+    const providerAccountId = userinfoData?.id;
+    if (
+      !userinfoRes.ok ||
+      userinfoData?.error ||
+      typeof providerAccountId !== "string" ||
+      !providerAccountId.trim()
+    ) {
+      throw new Error(tr(
+        "Could not verify the Google account for GA4. Reconnect and allow Google profile access.",
+        "GA4 için Google hesabı doğrulanamadı. Yeniden bağlanıp Google profil erişimine izin verin.",
+      ));
+    }
+    const providerAccountName = userinfoData?.name ?? userinfoData?.email ?? "Google User";
+    const providerEmail = userinfoData?.email ?? "";
 
     // ── Save to DB ──────────────────────────────────────────────
-    const tokenExpiresAt = expiresIn
-      ? new Date(Date.now() + expiresIn * 1000)
-      : undefined;
-
     const integration = await upsertIntegration({
       businessId,
       provider: "ga4",
@@ -167,8 +176,8 @@ export async function GET(request: NextRequest) {
       providerAccountName,
       accessToken,
       refreshToken,
-      tokenExpiresAt,
-      scopes: GA_CONFIG.scopes.join(" "),
+      tokenExpiresAt: new Date(Date.now() + expiresIn * 1000),
+      scopes: grantedScopes.join(" "),
       metadata: {
         providerEmail,
       },

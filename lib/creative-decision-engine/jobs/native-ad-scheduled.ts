@@ -34,6 +34,7 @@ import {
 } from "./ad-operator-response-job";
 import { hashAdvisoryLock } from "./advisory-lock";
 import { engineV3JobsDisabled } from "./job-switch";
+import { admitScheduledDecisionWrite, SCHEDULED_DECISION_CAPACITY_DEFERRED } from "./scheduled-write-admission";
 
 export const NATIVE_AD_SHADOW_DAILY_UTC_START_HOUR = 3;
 
@@ -148,6 +149,7 @@ export interface NativeAdShadowChainDueResult {
     | "jobs_disabled"
     | "outside_slot"
     | "schema_not_ready"
+    | typeof SCHEDULED_DECISION_CAPACITY_DEFERRED
     | "already_ran"
     | "no_enabled_businesses"
     | "no_meta_businesses";
@@ -1360,6 +1362,7 @@ async function dependencySatisfied(input: {
     NativeAdShadowScheduleOptions["hasSuccessfulJob"]
   >;
 }) {
+  if (input.step.reason === SCHEDULED_DECISION_CAPACITY_DEFERRED) return false;
   if (
     input.step.status === "success" ||
     input.step.status === "previous_success"
@@ -1569,19 +1572,31 @@ async function runBusinessChain(input: {
   previousDecisionGenerationId?: string | null;
   decisionRetryBackoff: boolean;
   operatorResponseRetryBackoff: boolean;
+  admit: typeof admitScheduledDecisionWrite;
   options: NativeAdShadowScheduleOptions;
 }): Promise<NativeAdShadowBusinessResult> {
+  const runAdmitted = async <T>(
+    operation: string,
+    run: () => Promise<NativeAdScheduledStep<T>>,
+  ) => {
+    if (!(await input.admit(operation))) {
+      return dependencyBlockedStep<T>(SCHEDULED_DECISION_CAPACITY_DEFERRED);
+    }
+    return run();
+  };
   const hasSuccessfulJob =
     input.options.hasSuccessfulJob ?? hasSuccessfulNativeJob;
   const calibration = input.previousSuccesses.has(AD_CALIBRATION_JOB_NAME)
     ? previousSuccessStep<AdCalibrationJobResult>()
-    : await (input.options.runCalibration ?? runAdCalibrationJob)({
+    : await runAdmitted("scheduled_native_calibration", () =>
+      (input.options.runCalibration ?? runAdCalibrationJob)({
         businessId: input.business.id,
         asOf: input.asOf,
       }).then(
         ranStep<AdCalibrationJobResult>,
         failedStep<AdCalibrationJobResult>,
-      );
+      ),
+    );
 
   const calibrationSatisfied = await dependencySatisfied({
     step: calibration,
@@ -1608,7 +1623,8 @@ async function runBusinessChain(input: {
       ? previousSuccessStep<AdDecisionsJobResult>()
       : input.decisionRetryBackoff && !calibrationRefreshed
         ? retryBackoffStep<AdDecisionsJobResult>()
-        : await (input.options.runDecisions ?? runAdDecisionsJob)({
+        : await runAdmitted("scheduled_native_decisions", () =>
+          (input.options.runDecisions ?? runAdDecisionsJob)({
             businessId: input.business.id,
             asOf: input.asOf,
           }).then(
@@ -1618,7 +1634,8 @@ async function runBusinessChain(input: {
                 ? { ...ranStep(result),status:"previous_success" as const }
                 : ranStep<AdDecisionsJobResult>(result),
             failedStep<AdDecisionsJobResult>,
-          );
+          ),
+        );
 
   const decisionsSatisfied = await dependencySatisfied({
     step: decisions,
@@ -1637,7 +1654,8 @@ async function runBusinessChain(input: {
       ? previousSuccessStep<AdOperatorResponseJobResult>()
       : input.operatorResponseRetryBackoff
         ? retryBackoffStep<AdOperatorResponseJobResult>()
-        : await (input.options.runOperatorResponse ?? runAdOperatorResponseJob)(
+        : await runAdmitted("scheduled_native_operator_response", () =>
+          (input.options.runOperatorResponse ?? runAdOperatorResponseJob)(
             {
               businessId: input.business.id,
               cutoff: input.operatorResponseCutoff,
@@ -1646,7 +1664,8 @@ async function runBusinessChain(input: {
           ).then(
             ranStep<AdOperatorResponseJobResult>,
             failedStep<AdOperatorResponseJobResult>,
-          );
+          ),
+        );
 
   /*
     The queue projection, once THIS slot's decisions exist.
@@ -1670,12 +1689,14 @@ async function runBusinessChain(input: {
       )
     : input.previousSuccesses.has(AD_PROPOSAL_PROJECTION_JOB_NAME)
       ? previousSuccessStep<ProposalProjectionResult>()
-      : await runProposalProjection({
+      : await runAdmitted("scheduled_native_proposal_projection", () =>
+        runProposalProjection({
           business: input.business,
           asOf: input.asOf,
           dependencyRunId: decisions.result?.reusedJobRunId ?? decisions.result?.jobRunId ?? input.previousDecisionGenerationId ?? null,
           options: input.options,
-        });
+        }),
+      );
 
   return {
     businessId: input.business.id,
@@ -1763,6 +1784,11 @@ export async function runNativeAdShadowChainForActiveBusinessesIfDue(
   const retryBackoffReadFailures = new Set<"decision" | "operator_response">();
   const concurrentBusinessIds: string[] = [];
   const results: NativeAdShadowBusinessResult[] = [];
+  let capacityDeferred = false;
+  const admit = async (operation: string) => {
+    if (!capacityDeferred) capacityDeferred = !(await admitScheduledDecisionWrite(operation));
+    return !capacityDeferred;
+  };
   for (const business of businesses) {
     let locked: {
       acquired: boolean;
@@ -1831,6 +1857,7 @@ export async function runNativeAdShadowChainForActiveBusinessesIfDue(
           operatorResponseRetryBackoff: operatorResponseRetryBackoffs.has(
             business.id,
           ),
+          admit,
           options,
         });
       });
@@ -1868,6 +1895,7 @@ export async function runNativeAdShadowChainForActiveBusinessesIfDue(
   return {
     ...base,
     skipped: false,
+    ...(capacityDeferred ? { reason: SCHEDULED_DECISION_CAPACITY_DEFERRED } : {}),
     ...(retryBackoffReadFailures.size > 0
       ? { retryBackoffReadFailures: [...retryBackoffReadFailures].sort() }
       : {}),

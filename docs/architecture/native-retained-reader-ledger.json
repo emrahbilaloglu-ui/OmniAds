@@ -83,8 +83,8 @@
     {
       "path": "lib/creative-decision-engine/jobs/ad-decision-outcomes-job.ts",
       "role": "outcomes-and-stability",
-      "sha256": "50b569567473057c316afe84926ff001fb2dabab3410694e7c8d1bfb8619a865",
-      "retention": "Keep every retained snapshot, original evaluation/context and outcome/hysteresis lineage; no age-only snapshot pruning."
+      "sha256": "df07029c009b443aa0c661d1d3b6bce160660371dcd44b5c351a8b87af256c87",
+      "retention": "Keep every retained snapshot, original evaluation/context and outcome/hysteresis lineage; no age-only snapshot pruning. Before scheduled writes, use a fresh production capacity proof and keep provider-ingestion headroom. Outcome contents, original references, and historical reads keep their existing contract."
     },
     {
       "path": "lib/creative-decision-engine/jobs/ad-decisions-job.ts",
@@ -507,5 +507,5 @@
       "retention": "Preserve declared original date/account/job/tenant selections; operator source hash is not proof of live or transitive closure."
     }
   ],
-  "sourceInventorySha256": "4dd5862e64a387e0c2144b81a449cbb7f12be9f260535e1a453c5be9d2ea9c04"
+  "sourceInventorySha256": "f6487ad55aea74696fa22362d7a9cdc66a1724f109359a9aa32b23e673d4a481"
 }

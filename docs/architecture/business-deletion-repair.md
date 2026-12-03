@@ -457,7 +457,10 @@ The archive and database workers can claim the job beginning at the deadline.
 The first irreversible stage and the retry path keep the existing ownership,
 replica, physical admission and rollback guards. Live processing or a capacity
 refusal can delay completion. The archive and database phases must both finish
-before the work is complete. Existing legacy jobs with an absent restore
+before the work is complete. The database phase also removes the erased
+business ID from team invites whose primary business survives. It keeps the
+other workspace targets in order and revokes a pending invite whose last
+explicit target was removed. Existing legacy jobs with an absent restore
 deadline may already have destroyed external copies and remain on their original
 erasure path. The additive database guard and trigger protect new restore
 windows if an earlier image briefly overlaps deployment.

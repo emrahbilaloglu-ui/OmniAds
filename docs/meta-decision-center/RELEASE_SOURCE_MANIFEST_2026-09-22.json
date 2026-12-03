@@ -1,5 +1,5 @@
 {
-  "manifestHash": "9143d6dcd6d688bb1a6e6bb5d765c7839544ee4983dd18b8b53c90976d12bc18",
+  "manifestHash": "d1b1d792edaea6fcd8ccbbaff16353e6412a20f407a0e8c39dc6ce42f45ca326",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -471,6 +471,14 @@
       "sha256": "1eec532fe32694894249e8f19d589bed25c40a2acca001a4097f44d8c1885e83"
     },
     {
+      "path": "app/api/team/invites/route.test.ts",
+      "sha256": "056847c45195353f222a0d0bf44e5dec173c8416b2bd4c49487672f44708582f"
+    },
+    {
+      "path": "app/api/team/invites/route.ts",
+      "sha256": "e13f057ce061eaddcb5c9486b5348d9abf2ac3d3ab4b00210f354824651c5ab3"
+    },
+    {
       "path": "app/api/webhooks/shopify/customer-events/route.test.ts",
       "sha256": "3dfa6e43415e6aae4308f1454a012e394bdba5a3c05968c7184e56ff5a9165ec"
     },
@@ -932,7 +940,7 @@
     },
     {
       "path": "docs/architecture/business-deletion-repair.md",
-      "sha256": "7b609adc33a4a6690cbae6e2e4206c5965d766b086330190e4a3ab0be3a1deb5"
+      "sha256": "c5ca6b6ff58997b06f4986165881afdd3e4c5cf5feeff9d109602a5f991c974d"
     },
     {
       "path": "docs/architecture/migration-replay-worker-recovery.md",
@@ -1000,7 +1008,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "ca6c463d1d6bd40022c2159648e41bfc80d426697d0994890476ce97d71ba23d"
+      "sha256": "16aa5ed8be4f90405e5896cf26d793b3bf37ef1b4c4a549c137be41e9a3b8933"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -1128,7 +1136,7 @@
     },
     {
       "path": "lib/account-store.ts",
-      "sha256": "4b14bc212277074bb60e5b466b846f3158097ff7e50953e7e4df92adf96b766b"
+      "sha256": "7e30f6233acdfef8b04b96965b3b9521ed7ade293d4e4d275cb43fd455eb3e2e"
     },
     {
       "path": "lib/admin-system-capacity.ts",
@@ -1244,11 +1252,11 @@
     },
     {
       "path": "lib/business-deletion.db.test.ts",
-      "sha256": "15e56e12678b8e82e88ac482a0038e28f385ece65e43334c3f2d081d594743bf"
+      "sha256": "61df2597c6dcf3f935f10078b8749fe8a47bb6528cf979ffa61409ac0bb793be"
     },
     {
       "path": "lib/business-deletion.ts",
-      "sha256": "f3f79f49b1aea565a2bcd5978e1795f91acbdbf5fb92c6b6f44eaac316e154b3"
+      "sha256": "2c271b62e7b97c10abb51480902c9be9a933f708ba11cebcdc33943f9df3dca0"
     },
     {
       "path": "lib/client-auth-state.test.ts",
@@ -3860,7 +3868,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "f25f5719eb933b54e124aee8f7e453a641c579e6225de2087c8eae4db56b88a2"
+      "sha256": "ad39ea7f1cea46e439da136d05db627185e6bac3ecfcba08936c6af52a585ccd"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4068,7 +4076,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "407ef675bda14b720297025c42e4f250cca435215087402f200e21c672d819c9"
+      "sha256": "8bd6ed7ebdec5156d3205938f5f1e1aa46a07c59708f0e30a965233ac82c7c7f"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

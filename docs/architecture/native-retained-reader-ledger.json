@@ -47,7 +47,7 @@
     {
       "path": "lib/business-deletion.ts",
       "role": "storage-and-pin-reader",
-      "sha256": "f3f79f49b1aea565a2bcd5978e1795f91acbdbf5fb92c6b6f44eaac316e154b3",
+      "sha256": "2c271b62e7b97c10abb51480902c9be9a933f708ba11cebcdc33943f9df3dca0",
       "retention": "D174 accepts only the exact validated typed tenant-erasure checkpoint in addition to legacy D169; final shared-input GC, global reference proof, writer exclusion, original full-row hashes, all FKs/guards and atomic rollback remain. No new ordinary pruning or provider authority. D175 adds the independently validated cold replica/private-copy/temporary-session/plaintext-restore absence proof to the same hidden-business offboarding barrier. Lifetime replica-required remains on after disabling new archival. No ordinary age pruning or provider authority. D191 changes only the indexed non-episode final absence probe to an EXPLAIN-guarded physical-identity owner cursor with FETCH1. The strict owner-plan guard, predicates, bindings, presence refusal, atomic rollback, archive erasure and authority remain unchanged; no production maintenance or new indexes. The tenant erase executor observes the database restore deadline before owned removal."
     },
     {
@@ -507,5 +507,5 @@
       "retention": "Preserve declared original date/account/job/tenant selections; operator source hash is not proof of live or transitive closure."
     }
   ],
-  "sourceInventorySha256": "9f69563007b1255bf77e39bf5fb1c0c2b702808b687e56054a2f4075e348ce2f"
+  "sourceInventorySha256": "7be7636cb5ca1bc3acb87e5bb8cc2644418fbfcfa4018a00ecb924fd25956a79"
 }

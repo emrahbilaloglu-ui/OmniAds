@@ -849,6 +849,21 @@ export async function deleteBusinessWithData(businessId: string,
     }
     mark("indirect_copies");
     // Indirect copies must go while their authoritative parent IDs still exist.
+    const [invites] = await sql.query<{ bounded: boolean }>(`SELECT c.relkind='r' AND NOT c.relispartition
+        AND NOT EXISTS (SELECT 1 FROM pg_inherits WHERE inhparent=c.oid)
+        AND pg_table_size(c.oid)<=8*1024*1024 AS bounded
+      FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
+      WHERE c.oid='public.invites'::regclass AND a.attname='workspace_ids'
+        AND a.atttypid='uuid[]'::regtype AND NOT a.attisdropped`);
+    if (!locked.includes("public.invites") || invites?.bounded !== true)
+      throw new BusinessDeletionError("schema_not_ready", ["invites.workspace_ids"]);
+    // Invites of another business can still point to this one in their UUID
+    // array. Removing a last explicit target must not grant primary fallback.
+    await sql.query(`UPDATE public.invites
+      SET workspace_ids=array_remove(workspace_ids,$1::uuid),
+        status=CASE WHEN status='pending' AND cardinality(array_remove(workspace_ids,$1::uuid))=0
+          THEN 'revoked' ELSE status END
+      WHERE business_id<>$1::uuid AND $1::uuid=ANY(workspace_ids)`, [businessId]);
     await sql`DELETE FROM custom_report_share_snapshots WHERE report_id IN (SELECT id::text FROM custom_reports WHERE business_id=${businessId})
       OR payload::text LIKE ${`%${businessId}%`}`;
     await sql`DELETE FROM admin_audit_logs WHERE (target_type='business' AND target_id=${businessId}) OR meta::text LIKE ${`%${businessId}%`}`;
@@ -970,6 +985,9 @@ export async function deleteBusinessWithData(businessId: string,
         if (remaining) throw new BusinessDeletionError("schema_not_ready", [table]);
       }
     }
+    mark("absence:invites.workspace_ids");
+    const [indirectInvite] = await sql.query(`SELECT 1 FROM public.invites WHERE $1::uuid=ANY(workspace_ids) LIMIT 1`, [businessId]);
+    if (indirectInvite) throw new BusinessDeletionError("schema_not_ready", ["invites.workspace_ids"]);
     mark("guard_restore");
     for (const g of suspended) {
       const mode = g.enabled === "A" ? "ENABLE ALWAYS" : g.enabled === "R" ? "ENABLE REPLICA" : "ENABLE";

@@ -1344,7 +1344,7 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
     }
   });
 
-  it("removes indirect report/audit copies and compact run metadata, preserving other business records", async () => {
+  it("removes indirect report, audit, invite and compact run references while preserving other business records", async () => {
     const { businessId, otherId, userId } = await fixture();
     for (const id of [businessId, otherId]) {
       await getDb()`INSERT INTO custom_report_share_snapshots(token,report_id,payload,expires_at)
@@ -1353,6 +1353,22 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
         VALUES (${userId},'business.plan_override','business',${id},'{}'::jsonb)`;
     }
     const before = await getDb()`SELECT * FROM custom_report_share_snapshots WHERE payload->>'businessId'=${otherId}`;
+    const sql = getDb();
+    const [extra] = await sql`INSERT INTO businesses (name,owner_id) VALUES ('Invite foreign target',${userId}) RETURNING id`;
+    const extraId = String(extra!.id);
+    const addInvite = async (primary: string, workspaceIds: string[] | null, status = "pending") => {
+      const [invite] = await sql.query<{ id: string }>(`INSERT INTO invites (email,business_id,role,token,status,workspace_ids)
+        VALUES ('invite-erasure@example.invalid',$1::uuid,'guest',$2,$3,$4::uuid[]) RETURNING id`, [primary, randomUUID(), status, workspaceIds]);
+      return invite!.id;
+    };
+    const ownedInvite = await addInvite(businessId,[otherId]);
+    const partiallyOwned = await addInvite(otherId,[extraId,businessId,businessId,otherId]);
+    const lastExplicit = await addInvite(otherId,[businessId]);
+    const accepted = await addInvite(otherId,[businessId],"accepted");
+    const unrelated = await addInvite(otherId,null);
+    const readInvites = () => sql.query<{ id: string; status: string; workspace_ids: string[] | null }>(`SELECT * FROM invites
+      WHERE id=ANY($1::uuid[]) ORDER BY id`, [[partiallyOwned,lastExplicit,accepted,unrelated]]);
+    const invitesBefore = await readInvites();
     await getDb()`CREATE SCHEMA IF NOT EXISTS adsecute_compact_20260726t0204z`;
     for (const table of ["keep_runs", "run_semantics"]) await getDb().query(`CREATE TABLE adsecute_compact_20260726t0204z.${table} AS SELECT id AS run_id FROM meta_entity_observation_runs WHERE business_id=$1 OR business_id=$2`, [businessId,otherId]);
     try {
@@ -1360,6 +1376,14 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
       expect(await getDb()`SELECT 1 FROM custom_report_share_snapshots WHERE payload->>'businessId'=${businessId}`).toHaveLength(0);
       expect(await getDb()`SELECT 1 FROM admin_audit_logs WHERE target_id=${businessId}`).toHaveLength(0);
       expect(await getDb()`SELECT * FROM custom_report_share_snapshots WHERE payload->>'businessId'=${otherId}`).toEqual(before);
+      expect(await remains(ownedInvite,"invites")).toBe(false);
+      expect(await readInvites()).toEqual(invitesBefore.map(invite => {
+        if (invite.id===partiallyOwned) return { ...invite, workspace_ids:[extraId,otherId] };
+        if (invite.id===lastExplicit) return { ...invite, status:"revoked", workspace_ids:[] };
+        if (invite.id===accepted) return { ...invite, workspace_ids:[] };
+        return invite;
+      }));
+      expect(await sql.query(`SELECT 1 FROM invites WHERE $1::uuid=ANY(workspace_ids)`, [businessId])).toEqual([]);
       for (const table of ["keep_runs", "run_semantics"]) expect(await getDb().query(`SELECT * FROM adsecute_compact_20260726t0204z.${table}`)).toHaveLength(1);
     } finally { await getDb()`DROP SCHEMA adsecute_compact_20260726t0204z CASCADE`; }
   });

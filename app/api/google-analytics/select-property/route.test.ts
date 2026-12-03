@@ -212,6 +212,7 @@ describe("GA4 select-property selection authority", () => {
       // The generation captured from the integration row read before the
       // listing, which is what makes the compare-and-set cover the round trip.
       expectedConnectionGeneration: "7:connected",
+      samePrincipal: true,
       metadata: {
         unrelatedExistingKey: "kept",
         ga4PropertyId: PROVIDER_PROPERTY.propertyId,
@@ -278,6 +279,21 @@ describe("GA4 select-property selection authority", () => {
     expect(await response.json()).toMatchObject({ error: "lane_disabled" });
     expect(upsertIntegration).not.toHaveBeenCalled();
     expect(connection.writes).toHaveLength(0);
+  });
+
+  it("refuses selection when the GA4 grant has no generation to bind", async () => {
+    getIntegration.mockResolvedValueOnce({
+      provider: "ga4",
+      status: "connected",
+      connection_generation: null,
+    });
+
+    const response = await POST(post(selectionBody()));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: "connection_changed" });
+    expect(fetchGA4Properties).not.toHaveBeenCalled();
+    expect(upsertIntegration).not.toHaveBeenCalled();
   });
 
   it("refuses a reconnect that lands between the listing and the write", async () => {

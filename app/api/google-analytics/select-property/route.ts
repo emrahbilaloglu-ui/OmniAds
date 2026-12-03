@@ -3,10 +3,10 @@ import { isDemoBusiness } from "@/lib/business-mode.server";
 import { getDemoGa4Properties } from "@/lib/demo-business";
 import {
   getIntegration,
+  providerConnectionGenerationTokenFromIntegration,
   upsertIntegration,
   ProviderConnectionGenerationConflictError,
 } from "@/lib/integrations";
-import { connectionGenerationTokenFromIntegration } from "@/lib/provider-property-selection";
 import {
   fetchGA4Properties,
   fetchGA4PropertyMetadata,
@@ -25,6 +25,18 @@ function normalizeGa4PropertyId(value: string): string {
   const trimmed = value.trim();
   if (/^\d+$/.test(trimmed)) return `properties/${trimmed}`;
   return trimmed;
+}
+
+function connectionChangedResponse() {
+  return NextResponse.json(
+    {
+      error: "connection_changed",
+      message:
+        "The Google Analytics connection changed while this property was being validated. Nothing was saved; try again.",
+      retryable: true,
+    },
+    { status: 409 },
+  );
 }
 
 /**
@@ -181,7 +193,8 @@ export async function POST(request: NextRequest) {
   // guarded window a superset of the credential's own validity window, so every
   // reconnect inside it is a refusal rather than a silent overwrite.
   const expectedConnectionGeneration =
-    connectionGenerationTokenFromIntegration(integration);
+    providerConnectionGenerationTokenFromIntegration(integration);
+  if (!expectedConnectionGeneration) return connectionChangedResponse();
 
   let ga4Context: GA4ResolvedAnalyticsContext;
   try {
@@ -302,6 +315,9 @@ export async function POST(request: NextRequest) {
       providerAccountName:
         matchedProperty.propertyName ?? selectedPropertyResourceName,
       expectedConnectionGeneration,
+      // The validated property belongs to the grant fenced by this generation.
+      // Changing the selected resource must preserve that grant's credentials.
+      samePrincipal: true,
       metadata: {
         ...existingMetadata,
         ga4PropertyId: selectedPropertyResourceName,
@@ -319,15 +335,7 @@ export async function POST(request: NextRequest) {
     });
   } catch (error: unknown) {
     if (error instanceof ProviderConnectionGenerationConflictError) {
-      return NextResponse.json(
-        {
-          error: "connection_changed",
-          message:
-            "The Google Analytics connection changed while this property was being validated. Nothing was saved; try again.",
-          retryable: true,
-        },
-        { status: 409 },
-      );
+      return connectionChangedResponse();
     }
     throw error;
   }

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "ded4a2ab43e0e5ec0e3cb583ca7aa7d5529bbcaea7bf75948a45dbdca3059e1a",
+  "manifestHash": "f2f03a9f41a630854d59d1cb46b23dcc29ef0cbb32edb21c5e5d9818b0b0202c",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -423,8 +423,16 @@
       "sha256": "6407c52cbbf03b0e857a275a176e4292939a3d60b562c1457bc74399e92af27e"
     },
     {
+      "path": "app/fonts.css",
+      "sha256": "f5c42747801bdf0606d2b03ab9fc54b942a6e2d9612cdbfac3607c8a2c129fa2"
+    },
+    {
       "path": "app/globals.css",
       "sha256": "8f2914937e36b265dd80e22c2e85c46a46ecdc82626c3453f238b8ac44a69507"
+    },
+    {
+      "path": "app/layout.tsx",
+      "sha256": "605e7ddf3eed33d16720f7db593bd379514e1c9c367cd8af98081f8e36d706db"
     },
     {
       "path": "app/switch-business/[businessId]/finish/page.tsx",
@@ -3031,6 +3039,162 @@
       "sha256": "f09c15af53a2571948d49caa127050ef95a071522ad2b0cfe70f7b01f0421dbb"
     },
     {
+      "path": "public/fonts/app/geist-mono-cyrillic-ext.woff2",
+      "sha256": "e27f657e38d52887baa3b6b2f812bef93dfdd356f0810e40edd4ee284cc7e9f6"
+    },
+    {
+      "path": "public/fonts/app/geist-mono-cyrillic.woff2",
+      "sha256": "75b3bedbebc35f347c0ae3b416aa871941555357e7b0f83767eb5987875589ed"
+    },
+    {
+      "path": "public/fonts/app/geist-mono-latin-ext.woff2",
+      "sha256": "745994b5cd950ec201b66526375f057d540847cccfc70f4f24f5f571d26d3923"
+    },
+    {
+      "path": "public/fonts/app/geist-mono-latin.woff2",
+      "sha256": "5f3d6ad60f29d6cb708414ec6887163d63bf197377ef5417d2483ff31ace6c3b"
+    },
+    {
+      "path": "public/fonts/app/geist-mono-symbols2.woff2",
+      "sha256": "d67e4a94ba498635f764ddca7d1ec4271f5642f032eb24b426764480f66f8497"
+    },
+    {
+      "path": "public/fonts/app/geist-mono-vietnamese.woff2",
+      "sha256": "16e1d48b6dd29eb240aec5db36184eb182933c082cd43de7f35af686d58087d2"
+    },
+    {
+      "path": "public/fonts/app/geist-sans-cyrillic-ext.woff2",
+      "sha256": "b7a545bbb08256bd809f11cfe66d88da3e22d169ea4407737b1ef0ec1ed3d791"
+    },
+    {
+      "path": "public/fonts/app/geist-sans-cyrillic.woff2",
+      "sha256": "6129fc8571c3e0cb0a4c41f5160c974a843b055009dc4ad8858bd808e18a2d86"
+    },
+    {
+      "path": "public/fonts/app/geist-sans-latin-ext.woff2",
+      "sha256": "58a6b173d5ca1dec92166ea3c6cb1a84a4144556d10928ac14e8e6b40e4787bd"
+    },
+    {
+      "path": "public/fonts/app/geist-sans-latin.woff2",
+      "sha256": "9b6f5ff45b278c744b5f379a2c4ecbaf858a842b8eaf82ac8d21b699ca16c608"
+    },
+    {
+      "path": "public/fonts/app/geist-sans-vietnamese.woff2",
+      "sha256": "f689f638f29fff460a2d5749edb5d5c38d7bef0389f32032d871f23fc6ebb008"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-cyrillic-400.woff2",
+      "sha256": "77eabc24c693d98b54dff97ca5052da0f7a24e69b797193a0b6a1ea094c56c92"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-cyrillic-500.woff2",
+      "sha256": "c9507256e987c507ba0f36631978e3d898933ecfabc893560fa4473d9ce19b97"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-cyrillic-ext-400.woff2",
+      "sha256": "c6f09ee0e0a24b7c85ecb2a601eb99332f65b1f6b37c31e0bbe73fb307625eca"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-cyrillic-ext-500.woff2",
+      "sha256": "311098be73eac339128f0b5a6e33d72645b6f87488541fdf467c402152d297fd"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-latin-400.woff2",
+      "sha256": "52de70091213c9eab340e2a7ac59e7b6b2b94e089bf69ef38479b22cfde4274c"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-latin-500.woff2",
+      "sha256": "f17f51948d10b67d907393ccbac551912f2c2bd2c5af19be3aabe2f456f8fe54"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-latin-ext-400.woff2",
+      "sha256": "e2318e4993a9cd4a2aad0eb1798c41d8bddec6ee7850f627e44653c15712a2b6"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-latin-ext-500.woff2",
+      "sha256": "ded8ac6ac2369f6cdc3b8f55b172e02bfcd3ab6b92744e40b477e2a978db03c2"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-symbols2-400.woff2",
+      "sha256": "5dfe096c2fc37fc780e3a061c753d1ad4aacf4749fee104d08713f4a167913a1"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-symbols2-500.woff2",
+      "sha256": "ca434d24cfdf35f0ee4c1fd8c7f7d77ac3e7ac8656423b14ba0bd4a80f9acd90"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-vietnamese-400.woff2",
+      "sha256": "7aa405510f9da1e3b14fe24425d2b0f4123fbece19596bd9e50a76f5c85a7054"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-mono-vietnamese-500.woff2",
+      "sha256": "4010f58bc2759100ae409dbcb1b6490ab3ae8bf040d5787be29dd9cf7f10ea32"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-sans-cyrillic-ext.woff2",
+      "sha256": "c01b3de8c8058462caadd044a6b874a9f4d7098d7d71d6c70e6a278096b8640e"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-sans-cyrillic.woff2",
+      "sha256": "5bac72520e0a9a5669e08b15fa1e15be6f4da74aa0b2d4315a97c11e1465120a"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-sans-greek.woff2",
+      "sha256": "a29d4e6345cdb7e2b6daabf4961a6dcafcbc7ed1eac26186ca4a004cd32d64d8"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-sans-latin-ext.woff2",
+      "sha256": "ae1d854fefa1167a79071f1afe01d4d51b60c5840c1be36dd74bd5fe7375b405"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-sans-latin.woff2",
+      "sha256": "056e4e2459f57a0033c8c9c844ff19d6e42ac8602027803d4345823bcc939818"
+    },
+    {
+      "path": "public/fonts/app/ibm-plex-sans-vietnamese.woff2",
+      "sha256": "526a4dd36c3af41f73a623e852302d8947d7fd4c00ee3026d82ef1f24a412fcd"
+    },
+    {
+      "path": "public/fonts/app/instrument-sans-latin-ext.woff2",
+      "sha256": "21fac8da552a915e7a9fb84c5afaeb85d35507b2616346d592e78128c1cfe3e0"
+    },
+    {
+      "path": "public/fonts/app/instrument-sans-latin.woff2",
+      "sha256": "6219bc4bfdfc5d9b2201dcdf046218b122a758f932e25ed5f168f929b7ca2311"
+    },
+    {
+      "path": "public/fonts/app/LICENSES.md",
+      "sha256": "793cf1d25cfd6720530945d1d1d918de9ac6b6f1c4349dc477724f382a21e528"
+    },
+    {
+      "path": "public/fonts/app/OFL-geist-sans.txt",
+      "sha256": "f12f59163d92084b0473315ae4566cde0c1233d940ae464f5225a69c347cc691"
+    },
+    {
+      "path": "public/fonts/app/OFL-ibm-plex-sans.txt",
+      "sha256": "d741e57d5f865e294df801f96b7b5161a88b211df65887e4358d271c9fc5fb4f"
+    },
+    {
+      "path": "public/fonts/app/OFL-instrument-sans.txt",
+      "sha256": "bc29b497c4e8316b2d248322a9cea670c2f0afc24ae0eb7bbaa54e02e00eebab"
+    },
+    {
+      "path": "public/fonts/app/OFL-space-grotesk.txt",
+      "sha256": "18a4de52385f6b988782639d5d0cc1326e5a8c2de9a7f01d7b20d9aedcc60943"
+    },
+    {
+      "path": "public/fonts/app/space-grotesk-latin-ext.woff2",
+      "sha256": "054c266fbb441ee059365dba0885d206f67ca05b375de869b88e02ebfccc9b9d"
+    },
+    {
+      "path": "public/fonts/app/space-grotesk-latin.woff2",
+      "sha256": "a0d054c4af557de20afd6ca59f47ab353bcaec49c63ff04b6c9d39d0f8910557"
+    },
+    {
+      "path": "public/fonts/app/space-grotesk-vietnamese.woff2",
+      "sha256": "d699664b145bfeeccc66a4cce7fa55e14eb63efd7ec6b0b2ec52e25dd98f3917"
+    },
+    {
       "path": "scripts/audits/d085-budget-proposal-dry-run.ts",
       "sha256": "c72a3af3690b83a001c9c925451e00616dccd9bae0bf2f23a3b35a743cf9931a"
     },
@@ -3696,7 +3860,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "7d692da0e6ffadb6b79ef121729b27b6f83144183795e47539718f7ee9c39643"
+      "sha256": "2f6047ce7ca787620838751472a6ee24c6f90c745f178ce717aa84bfe1729752"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

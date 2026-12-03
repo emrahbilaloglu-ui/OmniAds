@@ -1,5 +1,5 @@
 /**
- * S1-S6 — provider account selection races, against a real PostgreSQL.
+ * S1-S8 — provider account selection and credentials, against real PostgreSQL.
  *
  * A selection is authorised by two independent pieces of evidence: the
  * credential the accounts were reached with, and the discovery snapshot that
@@ -751,6 +751,69 @@ async function main() {
       console.log(
         `${LABEL} S7 PASS foreign principal: a reconnect that supplies a credential and names no account clears the recorded principal — site and name both gone, with nothing left for the metadata fallback to resurrect — while a declared same-principal refresh keeps it`,
       );
+    }
+
+    // A GA4 callback records the Google subject. Selection then records a
+    // property resource while continuing to use the same OAuth grant.
+    {
+      const {
+        ProviderConnectionGenerationConflictError,
+        providerConnectionGenerationTokenFromIntegration,
+        upsertIntegration,
+      } = await import("@/lib/integrations");
+      const ga4 = await upsertIntegration({
+        businessId,
+        provider: "ga4",
+        status: "connected",
+        providerAccountId: "fixture-google-subject",
+        accessToken: "fixture-ga4-access",
+        refreshToken: "fixture-ga4-refresh",
+        tokenExpiresAt: new Date("2030-01-01T00:00:00Z"),
+        scopes: "https://www.googleapis.com/auth/analytics.readonly",
+      });
+      const expectedConnectionGeneration =
+        providerConnectionGenerationTokenFromIntegration(ga4);
+      assert(expectedConnectionGeneration, "S8: GA4 fixture has no generation.");
+      const readCredential = async () => (await client!.query(
+        `SELECT access_token, refresh_token, token_expires_at, scopes
+           FROM integration_credentials WHERE provider_connection_id = $1::uuid`,
+        [ga4.id],
+      )).rows[0];
+      const before = await readCredential();
+      assert(before?.refresh_token, "S8: GA4 fixture has no stored refresh token.");
+
+      const propertyId = "properties/900900900";
+      const selection = {
+        businessId,
+        provider: "ga4" as const,
+        status: "connected" as const,
+        providerAccountId: propertyId,
+        providerAccountName: "Fixture property",
+        expectedConnectionGeneration,
+        samePrincipal: true,
+        metadata: { ga4PropertyId: propertyId },
+      };
+      const selected = await upsertIntegration(selection);
+      assert(
+        selected.provider_account_id === propertyId &&
+          selected.metadata.ga4PropertyId === propertyId &&
+          providerConnectionGenerationTokenFromIntegration(selected) !== expectedConnectionGeneration,
+        "S8: selecting the GA4 property did not move the connection generation.",
+      );
+      assert(
+        JSON.stringify(await readCredential()) === JSON.stringify(before),
+        "S8: selecting the GA4 property changed the existing grant's stored credentials.",
+      );
+      await upsertIntegration({ ...selection, providerAccountId: "properties/900900901" })
+        .then(() => { throw new Error("S8: stale GA4 property selection unexpectedly committed."); })
+        .catch((error: unknown) => {
+          if (!(error instanceof ProviderConnectionGenerationConflictError)) throw error;
+        });
+      assert(
+        JSON.stringify(await readCredential()) === JSON.stringify(before),
+        "S8: stale selection changed the existing grant's stored credentials.",
+      );
+      console.log(`${LABEL} S8 PASS GA4 property selection preserves credentials and fences stale generations`);
     }
 
     console.log(`${LABEL} PASS`);

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "90320c4c4ee5250cc19a3bc9d26ae08afa2b010f47e513dbcd27dd0252114a5e",
+  "manifestHash": "6abdcff93b3cd65af1322bed75b2bee90abd48fadcee64696be1eab27cc80d58",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -261,6 +261,14 @@
     {
       "path": "app/api/creatives/decision-engine-v3/evidence/route.ts",
       "sha256": "af192d98516a9940440d43631b0585b773fe967f99d252ab70d63f1797368395"
+    },
+    {
+      "path": "app/api/google-analytics/select-property/route.test.ts",
+      "sha256": "a1de1293bc71fbc1ca0190b333c49db2dfc4bd7f2272b60df1e7e19f9791b13d"
+    },
+    {
+      "path": "app/api/google-analytics/select-property/route.ts",
+      "sha256": "54af22ea4c836db288779ea06cce3fd167176e322c96a834078ac9a435f31e79"
     },
     {
       "path": "app/api/invite/[token]/route.ts",
@@ -3621,6 +3629,10 @@
     {
       "path": "scripts/ephemeral-postgres-seam-child.ts",
       "sha256": "a4545d45ed219ed3babcc42e57691f8775c088da1290b0153f5e4746d012a6de"
+    },
+    {
+      "path": "scripts/ephemeral-postgres-selection-race-seam.ts",
+      "sha256": "4dbdf08cb39edc80adefb35055d1b4bde35daded178738d0079b4e5642f27579"
     },
     {
       "path": "scripts/ephemeral-postgres-slot-retry-scope-seam-child.ts",

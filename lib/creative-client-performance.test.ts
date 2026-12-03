@@ -3,7 +3,10 @@ import type { SharePayload } from "@/components/creatives/shareCreativeTypes";
 import { getCreativeClientAccountContext, readCreativeClientPerformance } from "./creative-client-performance";
 
 const query = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/db", () => ({ getDbWithTimeout: () => ({ query }) }));
+vi.mock("@/lib/db", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/db")>(),
+  getDbWithTimeout: () => ({ query }),
+}));
 
 const share: SharePayload = {
   token: "a".repeat(32),
@@ -78,8 +81,8 @@ describe("creative client performance", () => {
     const result = await readCreativeClientPerformance({ share, ...dates });
 
     expect(query.mock.calls[0]?.[1]?.slice(0, 7)).toEqual([
-      share.businessId, share.providerAccountId, share.token, dates.startDate, dates.endDate,
-      ["12345"], JSON.stringify(share.gallery),
+      share.businessId, share.providerAccountId, share.token, JSON.stringify(share.gallery),
+      dates.startDate, dates.endDate, ["12345"],
     ]);
     expect(result?.coverage).toEqual({
       coveredDays: 1, requestedDays: 2, accountDays: 2, reconciledDays: 0,
@@ -88,7 +91,7 @@ describe("creative client performance", () => {
       id: "c1", name: "Selected video", format: "video",
       videoUrl: "https://assets.example.com/selected.mp4",
       thumbnailUrl: "https://assets.example.com/selected.jpg",
-      impressions: 400, spend: 20, purchases: 2, cpa: 10, roas: 3,
+      impressions: 400, spend: 20, purchases: 2, cpa: null, roas: null,
       deliveryDays: 1, firstDeliveryDate: "2026-10-16", status: "partial_data", target: null,
     }]);
     expect(JSON.stringify(result)).not.toMatch(/grouped_id|12345|act_42|11111111/);
@@ -108,6 +111,13 @@ describe("creative client performance", () => {
     });
   });
 
+  it("computes ratios from the summed spend, purchases and revenue once the whole range is verified", async () => {
+    query.mockResolvedValue([{ ...complete, spend: "180.00", purchases: "3", revenue: "540.00" }]);
+    const result = await readCreativeClientPerformance({ share, ...referenceDates });
+
+    expect(result?.creatives[0]).toMatchObject({ spend: 180, purchases: 3, cpa: 60, roas: 3 });
+  });
+
   it.each([
     [100.04, "GBP", "meets_target"],
     [100.06, "GBP", "below_target"],
@@ -119,7 +129,7 @@ describe("creative client performance", () => {
     const gallery = { ...referenceGallery, cpaReference: { ...referenceGallery.cpaReference, currency } };
     const result = await readCreativeClientPerformance({ share: { ...share, gallery }, ...referenceDates });
     expect(result?.creatives[0]).toMatchObject({ status, target: { metric: "cpa", value: 10 } });
-    expect(query.mock.calls[0]?.[1]?.[6]).toBe(JSON.stringify(gallery));
+    expect(query.mock.calls[0]?.[1]?.[3]).toBe(JSON.stringify(gallery));
   });
 
   it.each([
@@ -203,6 +213,39 @@ describe("creative client performance", () => {
     query.mockResolvedValue([]);
     await expect(readCreativeClientPerformance({ share, ...dates })).resolves.toBeNull();
     expect(query.mock.calls[0]?.[0]).toContain("share.revoked_at IS NULL AND share.expires_at > now()");
+  });
+
+  it("keeps an active gallery usable after a reporting timeout without serving stale totals", async () => {
+    query.mockRejectedValueOnce(Object.assign(new Error("canceling statement"), { code: "57014" }));
+    query.mockResolvedValueOnce([{ account_name: "Selected account" }]);
+
+    const result = await readCreativeClientPerformance({ share, ...dates });
+
+    expect(query.mock.calls[1]?.[0]).toContain("share.revoked_at IS NULL AND share.expires_at > now()");
+    expect(query.mock.calls[1]?.[0]).toContain("share.payload->'gallery' = $4::jsonb");
+    expect(query.mock.calls[1]?.[0]).not.toContain("meta_creative_daily");
+    expect(query.mock.calls[1]?.[1]).toEqual(query.mock.calls[0]?.[1]?.slice(0, 4));
+    expect(result?.accountName).toBe("Selected account");
+    expect(result?.creatives[0]).toMatchObject({
+      name: "Selected video", status: "period_unavailable", target: null,
+      impressions: null, spend: null, purchases: null, cpa: null, roas: null,
+    });
+  });
+
+  it("withholds previews if the grant cannot be re-authorized after a timeout", async () => {
+    query.mockRejectedValueOnce(new Error("Database query timed out after 4500ms."));
+    query.mockResolvedValueOnce([]);
+
+    await expect(readCreativeClientPerformance({ share, ...dates })).resolves.toBeNull();
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not fall back after a non-timeout reporting error", async () => {
+    const error = Object.assign(new Error("column does not exist"), { code: "42703" });
+    query.mockRejectedValueOnce(error);
+
+    await expect(readCreativeClientPerformance({ share, ...dates })).rejects.toBe(error);
+    expect(query).toHaveBeenCalledTimes(1);
   });
 
   it("applies the mint's one-provider-creative and 20-card limits at read time", async () => {

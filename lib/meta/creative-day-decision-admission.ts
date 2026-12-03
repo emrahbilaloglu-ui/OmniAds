@@ -24,15 +24,22 @@ function creativeDayEvaluationCutoffSql(parameterSql: string): string {
  * available for historical display, but they cannot form a campaign-scoped
  * creative decision input.
  */
-export function creativeDaySourceMembershipSql(alias?: string): string {
+export function creativeDaySourceMembershipSql(alias?: string, decodedAlias?: string): string {
   if (alias && !/^[a-z_][a-z_0-9]*$/i.test(alias)) {
     throw new Error("Invalid creative-day SQL alias");
+  }
+  if (decodedAlias && !/^[a-z_][a-z_0-9]*$/i.test(decodedAlias)) {
+    throw new Error("Invalid creative-day evidence SQL alias");
   }
 
   const column = alias ? `${alias}.payload_json` : "payload_json";
   const creativeId = alias ? `${alias}.creative_id` : "creative_id";
-  const members = `(CASE WHEN jsonb_typeof(${column}->'source_ad_ids') = 'array' AND jsonb_typeof(${column}->'source_creative_ids') = 'array' THEN jsonb_array_length(${column}->'source_ad_ids') > 0 AND ${column}->>'associated_ads_count' = jsonb_array_length(${column}->'source_ad_ids')::text AND (SELECT COUNT(DISTINCT source_member.value) FROM jsonb_array_elements_text(${column}->'source_ad_ids') source_member(value)) = jsonb_array_length(${column}->'source_ad_ids') AND jsonb_array_length(${column}->'source_creative_ids') = 1 AND ${column}->'source_creative_ids'->>0 = ${creativeId} ELSE FALSE END)`;
-  return `(${column}->>'source_identity_version' = '${META_CREATIVE_DAY_SOURCE_IDENTITY_VERSION}' AND ${column}->>'source_ad_ids_complete' = 'true' AND ${members})`;
+  const json = (name: string) => decodedAlias ? `${decodedAlias}.${name}` : `${column}->'${name}'`;
+  const text = (name: string) => decodedAlias ? `${decodedAlias}.${name}` : `${column}->>'${name}'`;
+  const adIds = json("source_ad_ids");
+  const creativeIds = json("source_creative_ids");
+  const members = `(CASE WHEN jsonb_typeof(${adIds}) = 'array' AND jsonb_typeof(${creativeIds}) = 'array' THEN jsonb_array_length(${adIds}) > 0 AND ${text("associated_ads_count")} = jsonb_array_length(${adIds})::text AND (SELECT COUNT(DISTINCT source_member.value) FROM jsonb_array_elements_text(${adIds}) source_member(value)) = jsonb_array_length(${adIds}) AND jsonb_array_length(${creativeIds}) = 1 AND ${creativeIds}->>0 = ${creativeId} ELSE FALSE END)`;
+  return `(${text("source_identity_version")} = '${META_CREATIVE_DAY_SOURCE_IDENTITY_VERSION}' AND ${text("source_ad_ids_complete")} = 'true' AND ${members})`;
 }
 
 /** Campaign/adset parent certainty is required for a creative-level decision. */

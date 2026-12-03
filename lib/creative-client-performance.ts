@@ -4,13 +4,14 @@ import type {
 } from "@/components/creatives/shareCreativeTypes";
 import { galleryDayNumber, GALLERY_MAX_DAYS } from "@/lib/creative-client-gallery-dates";
 import { normalizeCreativeShareToken } from "@/lib/creative-share-link";
-import { getDbWithTimeout } from "@/lib/db";
+import { getDbWithTimeout, isTimeoutDbError } from "@/lib/db";
 import { runWithDbJitDisabled } from "@/lib/db-jit-scope";
 import { creativeDaySourceMembershipSql } from "@/lib/meta/creative-day-decision-admission";
 import { buildMetaCreativeDayPurchasesSql } from "@/lib/meta/creative-day-purchase-evidence";
 import { isSupportedIanaTimeZone } from "@/lib/meta/provider-local-day";
 
 const READ_TIMEOUT_MS = 4_500;
+const AUTHORIZATION_TIMEOUT_MS = 900;
 const MAX_SHARED_CREATIVES = 20;
 const MIN_REFERENCE_PURCHASES = 10;
 const MIN_REFERENCE_DELIVERY_DAYS = 3;
@@ -23,6 +24,7 @@ export type CreativeClientPerformanceStatus =
   | "below_target"
   | "insufficient_data"
   | "partial_data"
+  | "period_unavailable"
   | "no_target";
 
 export interface CreativeClientPerformance {
@@ -118,16 +120,14 @@ const activeFact = (alias: "daily" | "ad" | "creative" | "fact") => `(
   OR ${alias}.conversions <> 0 OR ${alias}.revenue <> 0
 )`;
 
-const normalCreative = (alias: "creative" | "fact") => `(
-  ${alias}.payload_json->>'source_membership_scope' = 'all_provider_ad_days'
-  AND ${alias}.payload_json->>'source_economics_provenance' = 'finalized_meta_ad_daily'
+const normalCreative = (scope: string, economics: string) => `(
+  ${scope} = 'all_provider_ad_days' AND ${economics} = 'finalized_meta_ad_daily'
 )`;
 
-const repairedCreative = (alias: "creative" | "fact") =>
-  `${alias}.payload_json->>'source_membership_scope' = 'decision_bearing_ad_days'`;
+const repairedCreative = (scope: string) => `${scope} = 'decision_bearing_ad_days'`;
 
-const READ_PERFORMANCE_SQL = `
-  WITH selected_account AS MATERIALIZED (${SELECTED_ACCOUNT_SQL}),
+const AUTHORIZED_GALLERY_SQL = `
+  selected_account AS MATERIALIZED (${SELECTED_ACCOUNT_SQL}),
   authorized AS MATERIALIZED (
     SELECT account.*
       FROM selected_account account
@@ -136,23 +136,31 @@ const READ_PERFORMANCE_SQL = `
        AND share.provider_account_id = account.provider_account_id
      WHERE share.token = $3 AND share.revoked_at IS NULL AND share.expires_at > now()
        AND share.payload->>'audience' = 'buyer'
-       AND share.payload->'gallery' = $7::jsonb
+       AND share.payload->'gallery' = $4::jsonb
        AND (SELECT count(*) FROM selected_account) = 1
-  ),
+  )
+`;
+
+const READ_PERFORMANCE_SQL = `
+  WITH ${AUTHORIZED_GALLERY_SQL},
   account_days AS MATERIALIZED (
     SELECT daily.date, daily.account_currency, daily.account_timezone,
            ${activeFact("daily")} AS has_reporting_activity
       FROM authorized
       JOIN meta_account_daily daily
         ON daily.business_id = $1::text AND daily.provider_account_id = $2::text
-     WHERE daily.date BETWEEN $4::date AND $5::date
+     WHERE daily.date BETWEEN $5::date AND $6::date
        AND daily.truth_state = 'finalized' AND daily.validation_status = 'passed'
+  ),
+  supported_time_zones AS MATERIALIZED (
+    SELECT DISTINCT name FROM pg_timezone_names
   ),
   published_ad_days AS MATERIALIZED (
     SELECT published.day AS date, published.published_by_run_id AS run_id,
            slice.staged_row_count, daily.account_currency, daily.account_timezone,
            daily.has_reporting_activity AS account_has_activity
       FROM account_days daily
+      JOIN supported_time_zones zone ON zone.name = daily.account_timezone
       JOIN meta_authoritative_publication_pointers published
         ON published.business_id = $1::text AND published.provider_account_id = $2::text
        AND published.day = daily.date AND published.surface = 'ad_daily'
@@ -170,9 +178,7 @@ const READ_PERFORMANCE_SQL = `
        AND slice.validation_status = 'passed' AND slice.status = 'published'
        AND slice.staged_row_count BETWEEN 0 AND 2000
        AND manifest.fetch_status = 'completed'
-       AND manifest.completed_at >= CASE WHEN EXISTS (
-         SELECT 1 FROM pg_timezone_names zone WHERE zone.name = daily.account_timezone
-       ) THEN ((daily.date + 1)::timestamp AT TIME ZONE daily.account_timezone) END
+       AND manifest.completed_at >= ((daily.date + 1)::timestamp AT TIME ZONE zone.name)
        AND manifest.created_at <= now() AND manifest.updated_at <= now()
        AND slice.created_at <= now() AND slice.updated_at <= now()
        AND published.created_at <= now() AND published.updated_at <= now()
@@ -210,9 +216,10 @@ const READ_PERFORMANCE_SQL = `
   day_creatives AS MATERIALIZED (
     SELECT creative.date, creative.creative_id, creative.spend, creative.impressions,
            creative.clicks, creative.conversions, creative.revenue,
-           creative.payload_json->'source_ad_ids' AS members,
-           COALESCE(${creativeDaySourceMembershipSql("creative")}
-             AND (${normalCreative("creative")} OR ${repairedCreative("creative")})
+           proof.source_ad_ids AS members,
+           COALESCE(${creativeDaySourceMembershipSql("creative", "proof")}
+             AND (${normalCreative("proof.source_membership_scope", "proof.source_economics_provenance")}
+               OR ${repairedCreative("proof.source_membership_scope")})
              AND creative.created_at <= now() AND creative.updated_at <= now()
              AND creative.account_currency = day.account_currency
              AND creative.account_timezone = day.account_timezone, false) AS verified
@@ -220,6 +227,11 @@ const READ_PERFORMANCE_SQL = `
       JOIN meta_creative_daily creative
         ON creative.business_id = $1::text AND creative.provider_account_id = $2::text
        AND creative.date = day.date
+      CROSS JOIN LATERAL jsonb_to_record(
+        CASE WHEN jsonb_typeof(creative.payload_json) = 'object' THEN creative.payload_json ELSE '{}'::jsonb END
+      ) proof(source_ad_ids jsonb, source_creative_ids jsonb, associated_ads_count text,
+              source_identity_version text, source_ad_ids_complete text, source_membership_scope text,
+              source_economics_provenance text)
      WHERE ${activeFact("creative")}
   ),
   members AS MATERIALIZED (
@@ -261,7 +273,7 @@ const READ_PERFORMANCE_SQL = `
   ),
   selections AS (
     SELECT (position - 1)::int AS card_index, creative_id
-      FROM unnest($6::text[]) WITH ORDINALITY AS item(creative_id, position)
+      FROM unnest($7::text[]) WITH ORDINALITY AS item(creative_id, position)
   ),
   facts AS MATERIALIZED (
     SELECT selection.card_index, fact.date, fact.account_currency, fact.spend, fact.impressions,
@@ -272,8 +284,8 @@ const READ_PERFORMANCE_SQL = `
            COALESCE(
              ${creativeDaySourceMembershipSql("fact")}
              AND fact.created_at <= now() AND fact.updated_at <= now()
-             AND (${normalCreative("fact")} OR
-               (${repairedCreative("fact")} AND reconciled_days.date IS NOT NULL)),
+             AND (${normalCreative("fact.payload_json->>'source_membership_scope'", "fact.payload_json->>'source_economics_provenance'")} OR
+               (${repairedCreative("fact.payload_json->>'source_membership_scope'")} AND reconciled_days.date IS NOT NULL)),
              false
            ) AS verified
       FROM selections selection
@@ -282,7 +294,7 @@ const READ_PERFORMANCE_SQL = `
         ON fact.business_id = $1::text AND fact.provider_account_id = $2::text
        AND fact.creative_id = selection.creative_id
       LEFT JOIN reconciled_days ON reconciled_days.date = fact.date
-     WHERE fact.date BETWEEN $4::date AND $5::date
+     WHERE fact.date BETWEEN $5::date AND $6::date
   ),
   covered_days AS (
     SELECT date FROM facts WHERE verified
@@ -425,19 +437,32 @@ export async function readCreativeClientPerformance(input: {
       !UUID.test(businessId) || !providerAccountId) return null;
   const selections = sharedCreativeSelections(share);
   if (!selections) return null;
+  const authorization = [businessId, providerAccountId, token, JSON.stringify(selections.gallery)];
   const sql = getDbWithTimeout(READ_TIMEOUT_MS);
-  const rows = await runWithDbJitDisabled(() => sql.query<AggregateRow>(
-    READ_PERFORMANCE_SQL,
-    [businessId, providerAccountId, token, startDate, endDate, selections.providerIds,
-      JSON.stringify(selections.gallery)],
-  ));
-  const context = rows[0];
+  let rows: AggregateRow[] = [];
+  let verifiedAfterTimeout: { account_name: string | null } | undefined;
+  try {
+    rows = await runWithDbJitDisabled(() => sql.query<AggregateRow>(
+      READ_PERFORMANCE_SQL,
+      [...authorization, startDate, endDate, selections.providerIds],
+    ));
+  } catch (error) {
+    if (!isTimeoutDbError(error)) throw error;
+    // A slow report and an expired or revoked grant have different outcomes.
+    // Recheck the same persisted grant before rendering any previews.
+    const auth = await getDbWithTimeout(AUTHORIZATION_TIMEOUT_MS).query<{ account_name: string | null }>(
+      `WITH ${AUTHORIZED_GALLERY_SQL} SELECT account_name FROM authorized`, authorization,
+    );
+    verifiedAfterTimeout = auth[0];
+  }
+  const [aggregate] = rows;
+  const context = aggregate ?? verifiedAfterTimeout;
   if (!context) return null;
   const byCard = new Map(rows.map((row) => [row.card_index, row]));
-  const coveredDays = metric(context.covered_days) ?? 0;
-  const accountDays = metric(context.account_days) ?? 0;
-  const reconciledDays = metric(context.reconciled_days) ?? 0;
-  const currency = context.currency && ACCOUNT_CURRENCY.test(context.currency) ? context.currency : null;
+  const coveredDays = metric(aggregate?.covered_days) ?? 0;
+  const accountDays = metric(aggregate?.account_days) ?? 0;
+  const reconciledDays = metric(aggregate?.reconciled_days) ?? 0;
+  const currency = aggregate?.currency && ACCOUNT_CURRENCY.test(aggregate.currency) ? aggregate.currency : null;
   const sharedMetrics = new Set(share.metrics);
   const reference = sharedMetrics.has("cpa") && sharedMetrics.has("purchases") && sharedMetrics.has("spend")
     ? applicableCpaReference(selections.gallery.cpaReference, currency, startDate, endDate) : null;
@@ -454,12 +479,12 @@ export async function readCreativeClientPerformance(input: {
       const spend = currency ? metric(row?.spend) ?? (verifiedAbsence ? 0 : null) : null;
       const purchases = metric(row?.purchases) ?? (verifiedAbsence ? 0 : null);
       const revenue = currency ? metric(row?.revenue) : null;
-      const cpa = sharedMetrics.has("cpa") ? divide(spend, purchases) : null;
       const deliveryDays = metric(row?.delivery_days) ?? 0;
       // Gallery coverage is a union. Another card reporting on a day cannot
-      // support a target comparison for this card.
+      // support a period ratio or target comparison for this card.
       const cardCoveredDays = (metric(row?.independently_verified_days) ?? 0) + reconciledDays;
       const partial = (metric(row?.unverified_facts) ?? 0) > 0 || cardCoveredDays < days;
+      const cpa = !partial && sharedMetrics.has("cpa") ? divide(spend, purchases) : null;
       return {
         id: `c${index + 1}`,
         name: creative.name,
@@ -470,10 +495,11 @@ export async function readCreativeClientPerformance(input: {
         spend: sharedMetrics.has("spend") ? spend : null,
         purchases: sharedMetrics.has("purchases") ? purchases : null,
         cpa,
-        roas: sharedMetrics.has("roas") ? divide(revenue, spend) : null,
+        roas: !partial && sharedMetrics.has("roas") ? divide(revenue, spend) : null,
         deliveryDays,
         firstDeliveryDate: row?.first_delivery_date ?? null,
-        status: performanceStatus({ partial, anyFacts, reference, cpa, purchases, deliveryDays }),
+        status: verifiedAfterTimeout ? "period_unavailable"
+          : performanceStatus({ partial, anyFacts, reference, cpa, purchases, deliveryDays }),
         target: reference !== null && !partial ? { metric: "cpa", value: reference.value } : null,
       };
     }),

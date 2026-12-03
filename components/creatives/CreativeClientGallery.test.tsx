@@ -38,7 +38,7 @@ const data: CreativeClientPerformance = {
 afterEach(cleanup);
 
 describe("Creative Client Gallery coverage", () => {
-  it("distinguishes verified creative days from finalized account days in the exact rolling year", () => {
+  it("labels a partial period before the totals and leaves daily diagnostics out of the gallery", () => {
     render(
       <CreativeClientGallery
         data={data}
@@ -49,9 +49,9 @@ describe("Creative Client Gallery coverage", () => {
       />,
     );
 
-    expect(screen.getByText("Doğrulanmış kreatif günü · 2/365")).toHaveAttribute("data-gallery-coverage");
-    expect(screen.getByText("Kesinleşmiş Meta hesap günü · 42/365")).toHaveAttribute("data-gallery-account-coverage");
-    expect(screen.getByText(/Dönemde doğrulanan ilk yayın/)).toBeInTheDocument();
+    expect(screen.getByText("Bazı kreatiflerin toplamları seçilen dönemin yalnızca bir bölümünü kapsıyor.")).toHaveAttribute("data-gallery-coverage");
+    expect(screen.getByText("Kısmi veri")).toHaveAttribute("data-gallery-status");
+    expect(screen.queryByText(/2\/365|42\/365|Dönemde doğrulanan ilk yayın/)).toBeNull();
     expect(screen.getByText("Gösterim").nextElementSibling).toHaveTextContent("0");
     expect(screen.getByText("Harcama").nextElementSibling).toHaveTextContent("—");
     const year = screen.getByRole("link", { name: "365 gün" });
@@ -59,12 +59,26 @@ describe("Creative Client Gallery coverage", () => {
     expect(year).toHaveAttribute("aria-current", "true");
   });
 
-  it("keeps a zero account-day count distinct from the creative evidence count", () => {
+  it("shows a complete period without a coverage warning or day counts", () => {
     const props = { range, referenceRange: null, lastClosedDate: range.end, locale: "en" } as const;
-    render(<CreativeClientGallery data={{ ...data, coverage: { ...data.coverage, accountDays: 0 } }} {...props} />);
-    expect(screen.getByText("Verified creative days · 2/365")).toBeInTheDocument();
-    expect(screen.getByText(/First verified delivery in this period/)).toBeInTheDocument();
-    expect(screen.getByText("Finalized Meta account days · 0/365")).toBeInTheDocument();
+    const complete = { ...data, creatives: [{ ...data.creatives[0]!, status: "no_target" as const }] };
+    render(<CreativeClientGallery data={complete} {...props} />);
+    expect(screen.queryByText(/only part of the selected period|verified delivery days|Meta account days/)).toBeNull();
+    expect(screen.getByText("Impressions")).toBeInTheDocument();
+  });
+
+  it("distinguishes a temporary reporting failure from a partial subtotal", () => {
+    const props = { range, referenceRange: null, lastClosedDate: range.end, locale: "en" } as const;
+    const unavailable = {
+      ...data,
+      creatives: [{ ...data.creatives[0]!, impressions: null, status: "period_unavailable" as const }],
+    };
+    render(<CreativeClientGallery data={unavailable} {...props} />);
+    expect(screen.getByText("Creative totals for this period are temporarily unavailable.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Selected creative" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "7 days" })).toBeInTheDocument();
+    expect(screen.getByText("Impressions").nextElementSibling).toHaveTextContent("—");
+    expect(screen.queryByText(/only part of the selected period/)).toBeNull();
   });
 });
 

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "e31af268fda7d6096275246e4e72c1928d64bc5bca3cd7ce1479451e95a99140",
+  "manifestHash": "f0b853b24773d372e1c308f32a9283b625f3bb01ae6791a6a6011b115a9405fe",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -676,11 +676,11 @@
     },
     {
       "path": "components/creatives/CreativeClientGallery.test.tsx",
-      "sha256": "765954dbfe489ac91eeafc4c60eb33f0061d3e87fd0a02ecfd40f53cc0bb3a8f"
+      "sha256": "3962b7ec357033b648393f52a61a4a08bf3a03bef646ea9827905566f82145a1"
     },
     {
       "path": "components/creatives/CreativeClientGallery.tsx",
-      "sha256": "330e8d4f87756df324f23465e48708562730d271278510764ec17bdefaa28536"
+      "sha256": "f1af85f3eed4264aff59392d9f044671da8e03ea97151c90812e6cd79a37fb55"
     },
     {
       "path": "components/creatives/CreativeEngineV3EvidenceSection.test.tsx",
@@ -1400,11 +1400,11 @@
     },
     {
       "path": "lib/creative-client-performance.test.ts",
-      "sha256": "f7f2497b94b2cac494c5c06b8aae3e9f0c2af9b9661258452aa95686f6c8ef0c"
+      "sha256": "ba1271a7ed9ecef4498440cd868f58280edb1ceb0ab94236d82261193f51b471"
     },
     {
       "path": "lib/creative-client-performance.ts",
-      "sha256": "bed984de0af77c126a260612a206a2f59e6699f563daf5ca0cfb02af36298fe3"
+      "sha256": "7ac589e2e11253460e9ae725185af8ac6679c9059dae344d68aa798cfa9f0e9f"
     },
     {
       "path": "lib/creative-decision-center/__tests__/v3-bridge.test.ts",
@@ -2180,7 +2180,7 @@
     },
     {
       "path": "lib/db.ts",
-      "sha256": "315860d12c3fc92da2f22ae6b84cdf3d4a40945750f3a4a61f1155d74f3798ec"
+      "sha256": "7eef455d4311066a69850c9b58210fc4f95d826dac647df208c0d52acce16e4e"
     },
     {
       "path": "lib/decision-workflow-store.ts",
@@ -2600,7 +2600,7 @@
     },
     {
       "path": "lib/meta/creative-day-decision-admission.ts",
-      "sha256": "73a20e5a4df12e6a243cd595040f6d080900151d660aa49aa5c84d04ff75ebc8"
+      "sha256": "fdf3931117fc16bd41425719630b6842bf49c78908b7a20c1f17e05cad6a461d"
     },
     {
       "path": "lib/meta/creative-day-metric-evidence.test.ts",

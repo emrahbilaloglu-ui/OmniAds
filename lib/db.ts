@@ -463,7 +463,7 @@ function getDbErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error ?? "");
 }
 
-function isTimeoutDbError(error: unknown) {
+export function isTimeoutDbError(error: unknown) {
   const message = getDbErrorMessage(error);
   const code = getDbErrorCode(error);
   return (

@@ -20,15 +20,13 @@ const COPY = {
     end: "End date",
     apply: "Apply",
     invalidDates: "The start date must be on or before the end date.",
-    coverage: "Verified creative days · {covered}/{total}",
-    accountCoverage: "Finalized Meta account days · {covered}/{total}",
+    incompleteRange: "Some creative totals cover only part of the selected period.",
+    unavailableRange: "Creative totals for this period are temporarily unavailable.",
     broken: "Preview unavailable",
     empty: "No shared creatives in this period.",
     impressions: "Impressions",
     spend: "Spend",
     purchases: "Meta-attributed purchases",
-    first: "First verified delivery in this period",
-    seen: "{n} verified delivery days",
     target: "Sender’s reference",
     compare: "Compare",
     remove: "Remove from comparison",
@@ -41,6 +39,7 @@ const COPY = {
       below_target: "Below target",
       insufficient_data: "Insufficient data",
       partial_data: "Partial data",
+      period_unavailable: "Unavailable",
       no_target: "No target for this period",
     },
   },
@@ -54,15 +53,13 @@ const COPY = {
     end: "Bitiş tarihi",
     apply: "Uygula",
     invalidDates: "Başlangıç tarihi bitiş tarihinden sonra olamaz.",
-    coverage: "Doğrulanmış kreatif günü · {covered}/{total}",
-    accountCoverage: "Kesinleşmiş Meta hesap günü · {covered}/{total}",
+    incompleteRange: "Bazı kreatiflerin toplamları seçilen dönemin yalnızca bir bölümünü kapsıyor.",
+    unavailableRange: "Bu dönemin kreatif toplamları geçici olarak görüntülenemiyor.",
     broken: "Önizleme yok",
     empty: "Bu dönemde paylaşılmış kreatif yok.",
     impressions: "Gösterim",
     spend: "Harcama",
     purchases: "Meta’nın atfettiği satın alma",
-    first: "Dönemde doğrulanan ilk yayın",
-    seen: "{n} doğrulanmış yayın günü",
     target: "Gönderenin hedefi",
     compare: "Karşılaştır",
     remove: "Karşılaştırmadan çıkar",
@@ -75,6 +72,7 @@ const COPY = {
       below_target: "Hedefin gerisinde",
       insufficient_data: "Veri yetersiz",
       partial_data: "Kısmi veri",
+      period_unavailable: "Görüntülenemiyor",
       no_target: "Bu dönem için hedef yok",
     },
   },
@@ -87,6 +85,7 @@ const statusStyles = {
   below_target: "bg-amber-50 text-amber-950",
   insufficient_data: "bg-slate-100 text-slate-700",
   partial_data: "bg-amber-50 text-amber-950",
+  period_unavailable: "bg-amber-50 text-amber-950",
   no_target: "bg-slate-100 text-slate-700",
 } as const;
 
@@ -151,6 +150,7 @@ function CreativeCard({
   const asRatio = (value: number | null) => value === null ? "—" : `${formatAmount(value, locale)}×`;
   const format = creative.format;
   const formatLabel = format === "image" || format === "video" || format === "catalog" ? t.formats[format] : null;
+  const warnBeforeTotals = creative.status === "partial_data" || creative.status === "period_unavailable";
   const metrics = [
     { label: t.impressions, value: formatAmount(creative.impressions, locale) },
     { label: t.spend, value: formatAmount(creative.spend, locale, currency) },
@@ -165,11 +165,12 @@ function CreativeCard({
       <div className="space-y-4 p-4">
         <div>
           <h3 className="break-words text-base font-semibold leading-snug text-slate-950">{creative.name}</h3>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600">
-            {[formatLabel, t.seen.replace("{n}", String(creative.deliveryDays)),
-              creative.firstDeliveryDate && `${t.first} ${localizedDate(creative.firstDeliveryDate, locale)}`,
-            ].filter(Boolean).join(" · ")}
-          </p>
+          {formatLabel && <p className="mt-1 text-xs text-slate-600">{formatLabel}</p>}
+          {warnBeforeTotals && (
+            <span data-gallery-status className={`mt-2 inline-block rounded-full px-2.5 py-1 text-xs font-medium ${statusStyles[creative.status]}`}>
+              {t.statuses[creative.status]}
+            </span>
+          )}
         </div>
         <dl className="grid grid-cols-2 gap-x-3 gap-y-3 border-y border-slate-100 py-3">
           {metrics.map(({ label, value }) => (
@@ -180,9 +181,11 @@ function CreativeCard({
           ))}
         </dl>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span data-gallery-status className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusStyles[creative.status]}`}>
-            {t.statuses[creative.status]}
-          </span>
+          {!warnBeforeTotals && (
+            <span data-gallery-status className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusStyles[creative.status]}`}>
+              {t.statuses[creative.status]}
+            </span>
+          )}
           {creative.target && (
             <span className="text-xs text-slate-600">
               {t.target} {useRoas ? "ROAS" : "CPA"} {useRoas
@@ -222,7 +225,9 @@ export default function CreativeClientGallery({
   const comparison = useRef<HTMLElement>(null);
   const compareTrigger = useRef<HTMLButtonElement>(null);
   const t = COPY[locale];
-  const { coveredDays, requestedDays, accountDays } = data.coverage;
+  const hasIncompleteRange = data.creatives.some((creative) => creative.status === "partial_data");
+  const hasUnavailableRange = data.creatives.some((creative) => creative.status === "period_unavailable");
+  const rangeNotice = hasUnavailableRange ? t.unavailableRange : hasIncompleteRange ? t.incompleteRange : null;
   const selectedCards = selection.flatMap((id) => data.creatives.filter((card) => card.id === id));
 
   useEffect(() => {
@@ -270,20 +275,13 @@ export default function CreativeClientGallery({
                 </a>
               )}
             </nav>
-            <div className="space-y-1 text-sm">
-              <p className="font-medium tabular-nums">
-                <time dateTime={range.start}>{localizedDate(range.start, locale)}</time>
-                {" – "}
-                <time dateTime={range.end}>{localizedDate(range.end, locale)}</time>
-              </p>
-              <p data-gallery-coverage className="tabular-nums text-slate-600">
-                {t.coverage.replace("{covered}", String(coveredDays)).replace("{total}", String(requestedDays))}
-              </p>
-              <span data-gallery-account-coverage className="block tabular-nums text-slate-600">
-                {t.accountCoverage.replace("{covered}", String(accountDays)).replace("{total}", String(requestedDays))}
-              </span>
-            </div>
+            <p className="text-sm font-medium tabular-nums">
+              <time dateTime={range.start}>{localizedDate(range.start, locale)}</time>
+              {" – "}
+              <time dateTime={range.end}>{localizedDate(range.end, locale)}</time>
+            </p>
           </div>
+          {rangeNotice && <p data-gallery-coverage className="text-sm text-amber-950">{rangeNotice}</p>}
           <details open={range.preset === "custom" || undefined}>
             <summary className="w-fit cursor-pointer rounded text-sm font-medium text-sky-800 focus-visible:outline-2 focus-visible:outline-offset-2">
               {t.custom}

@@ -200,6 +200,49 @@ describe("OverviewPage timezone date selection", () => {
     });
   });
 
+  it("shows the parent spend separately until canonical Meta is available", async () => {
+    const { default: OverviewPage } = await import("@/app/(dashboard)/overview/legacy-page");
+    const getQuery = mockUseQuery.getMockImplementation()!;
+    const date = "2026-04-07";
+    let metaSource: string | null = null;
+    mockUseQuery.mockImplementation((input: { queryKey: unknown[] }) => {
+      const base = getQuery(input);
+      if (input.queryKey[0] === "overview-summary") {
+        return {
+          ...base,
+          data: {
+            ...base.data,
+            dateRange: { startDate: date, endDate: date },
+            providerSources: { current: { meta: metaSource, google: null }, previous: null },
+          },
+        };
+      }
+      if (input.queryKey[0] === "overview-meta-parent-spend") {
+        return baseQueryState({
+          data: {
+            date,
+            timeZone: "America/Los_Angeles",
+            currency: "USD",
+            readAt: "2026-04-08T08:45:00Z",
+            accountSpend: 100,
+            campaigns: [{ id: "10", name: "Native campaign", spend: 100 }],
+          },
+        });
+      }
+      return base;
+    });
+
+    const reportHtml = renderToStaticMarkup(React.createElement(OverviewPage));
+    expect(reportHtml).toContain('data-overview-section="meta-parent-spend"');
+    expect(reportHtml).toContain("Ad-level data is unverified.");
+    expect(reportHtml).toContain("Native campaign");
+    expect(reportHtml).toContain("$100.00");
+
+    metaSource = "warehouse_published_campaign_daily";
+    const canonicalHtml = renderToStaticMarkup(React.createElement(OverviewPage));
+    expect(canonicalHtml).not.toContain('data-overview-section="meta-parent-spend"');
+  });
+
   it("uses workspace timezone for overview preset resolution and picker props", async () => {
     const { default: OverviewPage } = await import("@/app/(dashboard)/overview/legacy-page");
 

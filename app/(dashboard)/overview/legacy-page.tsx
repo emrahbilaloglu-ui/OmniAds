@@ -11,6 +11,7 @@ import { compareModeForPreset } from "@/lib/comparison-preset-contract";
 import { AiBriefCard } from "@/components/overview/v2/ai-brief-card";
 import { MetaMorningCard } from "@/components/overview/v2/meta-morning-card";
 import type { MetaDailyBrief } from "@/lib/meta/daily-brief";
+import type { MetaParentSpendReport } from "@/lib/meta/parent-spend-report";
 import { SourceHealthPanel } from "@/components/zero-base/home/source-health";
 import { TrendPanel } from "@/components/zero-base/home/trend-panel";
 import { EconomicsContext } from "@/components/zero-base/home/economics-context";
@@ -75,6 +76,18 @@ import type {
 } from "@/src/types/models";
 
 type CompareMode = "none" | "previous_period";
+
+async function fetchMetaParentSpend(businessId: string, date: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ businessId, date });
+  const response = await fetch(`/api/meta/parent-spend?${params}`, {
+    cache: "no-store",
+    signal,
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) return null;
+  const payload = await response.json() as { report: MetaParentSpendReport | null };
+  return payload.report?.date === date ? payload.report : null;
+}
 
 async function fetchMetaStatus(businessId: string): Promise<MetaStatusResponse> {
   const params = new URLSearchParams({ businessId });
@@ -306,6 +319,7 @@ export default function OverviewPage() {
   const businesses = useAppStore((state) => state.businesses);
   const selectedBusinessId = useAppStore((state) => state.selectedBusinessId);
   const workspaceOwnerId = useAppStore((state) => state.workspaceOwnerId);
+  const language = usePreferencesStore((state) => state.language);
   const businessId = selectedBusinessId ?? "";
   const activeBusiness = useMemo(
     () => businesses.find((business) => business.id === selectedBusinessId) ?? null,
@@ -353,6 +367,22 @@ export default function OverviewPage() {
         compareMode,
       }),
   });
+
+  const summary = query.data;
+  const canReadMetaParentSpend =
+    Boolean(selectedBusinessId) && dateRangeReady && Boolean(startDate) &&
+    startDate === endDate && summary?.dateRange?.startDate === startDate &&
+    summary?.dateRange?.endDate === endDate && !summary?.providerSources?.current.meta;
+  const metaParentSpendQuery = useQuery({
+    queryKey: ["overview-meta-parent-spend", businessId, startDate],
+    enabled: canReadMetaParentSpend,
+    queryFn: ({ signal }) => fetchMetaParentSpend(businessId, startDate, signal),
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+    refetchInterval: (state) => state.state.data ? 60_000 : false,
+  });
+  const metaParentSpend = canReadMetaParentSpend ? metaParentSpendQuery.data : null;
 
   // Secondary query: fetches daily trend bundles independently so the metric
   // cards above can render as soon as the summary resolves, while sparkline
@@ -849,6 +879,10 @@ export default function OverviewPage() {
         Start Meta triage
       </a>
 
+      {metaParentSpend ? (
+        <MetaParentSpendCard report={metaParentSpend} language={language} />
+      ) : null}
+
       <OverviewLayout
         layout={customization.layout}
         editing={customizing}
@@ -872,6 +906,57 @@ export default function OverviewPage() {
         </div>
       </details>
     </section>
+  );
+}
+
+function MetaParentSpendCard({ report, language }: { report: MetaParentSpendReport; language: string }) {
+  const tr = language === "tr";
+  const locale = tr ? "tr-TR" : "en";
+  const money = new Intl.NumberFormat(locale, { style: "currency", currency: report.currency });
+  const readAt = new Intl.DateTimeFormat(locale, {
+    hour: "numeric",
+    minute: "numeric",
+    timeZone: report.timeZone,
+    timeZoneName: "short",
+  }).format(new Date(report.readAt));
+
+  return (
+    <article className="adv-card p-4" data-overview-section="meta-parent-spend">
+      <h2 className="adv-card-title">{tr ? "Meta harcaması" : "Meta spend"}</h2>
+      <p className="mt-1 text-sm">
+        {tr
+          ? "Doğrudan Meta’dan alınan hesap ve kampanya harcaması. Reklam düzeyi doğrulanmadı."
+          : "Account and campaign spend reported directly by Meta. Ad-level data is unverified."}
+      </p>
+      <p className="mt-1 text-sm">
+        <time dateTime={report.date}>{report.date}</time>
+        {" · "}{report.timeZone}
+        {" · "}{tr ? "Okundu" : "Read at"}{" "}
+        <time dateTime={report.readAt}>{readAt}</time>
+      </p>
+      <p className="mt-3 text-sm">
+        {tr ? "Hesap toplamı" : "Account total"}{" "}
+        <strong>{money.format(report.accountSpend)}</strong>
+      </p>
+      <div className="mt-2 max-h-64 overflow-auto">
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr>
+              <th scope="col">{tr ? "Kampanya" : "Campaign"}</th>
+              <th scope="col" className="text-right">{tr ? "Harcama" : "Spend"}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.campaigns.map(({ id, name, spend }) => (
+              <tr key={id}>
+                <td className="py-1">{name}</td>
+                <td className="py-1 text-right tabular-nums">{money.format(spend)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </article>
   );
 }
 

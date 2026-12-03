@@ -523,13 +523,13 @@ describe("POST /api/sync/refresh", () => {
         getLeaseLossReason: expect.any(Function),
       }),
     });
-    expect(workerHealth.acquireSyncRunnerLease).toHaveBeenCalledBefore(metaSync.consumeMetaQueuedWork);
+    expect(workerHealth.acquireSyncRunnerLease).toHaveBeenCalledBefore(vi.mocked(metaSync.consumeMetaQueuedWork));
     expect(workerHealth.releaseSyncRunnerLease).toHaveBeenCalledWith({
       businessId: "biz",
       providerScope: "meta",
       leaseOwner: lease.leaseOwner,
     });
-    expect(metaSync.consumeMetaQueuedWork).toHaveBeenCalledBefore(workerHealth.releaseSyncRunnerLease);
+    expect(metaSync.consumeMetaQueuedWork).toHaveBeenCalledBefore(vi.mocked(workerHealth.releaseSyncRunnerLease));
     expect(dbGrowthFence.assertSyncGrowthBoundary).toHaveBeenCalledWith(
       "meta_inline_refresh_consume", { fresh: true },
     );

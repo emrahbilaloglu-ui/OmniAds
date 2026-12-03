@@ -1,5 +1,5 @@
 {
-  "manifestHash": "5573b78b03b693385fce53ef7364183b873414b7c2db41d395caf7129629b34c",
+  "manifestHash": "1a16b0d5421cad286c0671d784de02a91cfea6dbc17a18c1e7ddf99bbef6869b",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -408,7 +408,7 @@
     },
     {
       "path": "app/api/sync/refresh/route.test.ts",
-      "sha256": "8efa79338c81184537ce4c7e385f694ff96f8d2c680a0dac1bc81989d1889245"
+      "sha256": "030bc9cc1944a149edea7d0abaf3ba141667d322b85a2bc955f44a77bb4968b4"
     },
     {
       "path": "app/api/sync/refresh/route.ts",
@@ -924,7 +924,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "81588063393e67a6898cffb06a603175337158e3d777a02bf7af2bba2d306c30"
+      "sha256": "a95131ea387e07348c66a276ff63a85418d8cedab50730d7c99d0375b6c17dea"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",

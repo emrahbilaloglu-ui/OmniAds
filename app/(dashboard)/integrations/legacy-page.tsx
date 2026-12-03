@@ -72,6 +72,7 @@ const CONNECTABLE_PROVIDERS: IntegrationProvider[] = [
 
 interface KlaviyoStatusResponse {
   connectable?: boolean;
+  lastSyncedAt?: string | null;
 }
 
 async function fetchKlaviyoStatus(
@@ -399,11 +400,10 @@ export default function IntegrationsPage() {
       searchConsoleStatusQuery.error
         ? "Some providers could not be read; connection status is incomplete"
         : null,
-    // Each provider's own last sync. `dataUpdatedAt` would report when the
-    // status request returned, which says nothing about the provider data.
+    // Each provider's last successful data sync.
     asOf: newestObservation([
-      measuredAsOf(metaStatusQuery.data?.latestSync?.finishedAt),
-      measuredAsOf(googleAdsStatusQuery.data?.latestSync?.finishedAt),
+      measuredAsOf(metaStatusQuery.data?.latestSuccessfulSyncAt),
+      measuredAsOf(googleAdsStatusQuery.data?.runtimeProgress?.latestSuccessfulScopeSyncAt),
     ]),
     onRetry: () => {
       void metaStatusQuery.refetch();
@@ -634,6 +634,7 @@ export default function IntegrationsPage() {
         shopifyStatus: shopifyStatusQuery.data ?? null,
         ga4Status: ga4StatusQuery.data ?? null,
         searchConsoleStatus: searchConsoleStatusQuery.data ?? null,
+        klaviyoLastSyncAt: klaviyoStatusQuery.data?.lastSyncedAt,
         connectableProviders: klaviyoStatusQuery.data?.connectable
           ? [...CONNECTABLE_PROVIDERS, "klaviyo"]
           : CONNECTABLE_PROVIDERS,

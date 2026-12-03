@@ -1769,6 +1769,21 @@ describe("GET /api/meta/status", () => {
             updatedAt: "2026-04-13T11:58:00.000Z",
             deadLetterCount: 0,
           },
+          {
+            providerAccountId: "act_unassigned",
+            latestSuccessfulSyncAt: "2026-04-13T11:59:00.000Z",
+          },
+        ] as never;
+      }
+      if (scope === "adset_daily") {
+        return [
+          {
+            providerAccountId: "act_1",
+            scope,
+            completedDays: 0,
+            latestSuccessfulSyncAt: null,
+            updatedAt: "2026-04-13T11:57:00.000Z",
+          },
         ] as never;
       }
       return [] as never;
@@ -1780,6 +1795,7 @@ describe("GET /api/meta/status", () => {
     const payload = await response.json();
 
     expect(response.status).toBe(200);
+    expect(payload.latestSuccessfulSyncAt).toBe("2026-04-13T11:58:00.000Z");
     expect(payload.operations).toMatchObject({
       progressState: "syncing",
       activityState: "busy",

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "8ea08c1cc5753fb848d475d3ed77f24725f0b6ef11b3bd735aae649b32f8d81a",
+  "manifestHash": "30fefad07665b96cfc393c80a50ce0bf671138be649a83b96dc42245c9995ab4",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -45,6 +45,14 @@
     {
       "path": ".gitignore",
       "sha256": "2a813a9bf67b75215238fdf3eefddcc717601c781bf68cc8e7dfbd0313ce6f1a"
+    },
+    {
+      "path": "app/(dashboard)/integrations/legacy-page.tsx",
+      "sha256": "dbf583482ca5e908cca7271b15dab1d8733e41bead82ed31b63ec183a81f3b3c"
+    },
+    {
+      "path": "app/(dashboard)/integrations/page.test.tsx",
+      "sha256": "9e25fa2e70df416e0f5d6ed4dbdeb54a837705d2872ed75d8d3367305f0e8ca9"
     },
     {
       "path": "app/(dashboard)/overview/legacy-page.tsx",
@@ -360,11 +368,11 @@
     },
     {
       "path": "app/api/meta/status/route.test.ts",
-      "sha256": "2c8a3d507e9f53363d964ba8dcc4f016fdab15c08e89550019a612d9a7daae98"
+      "sha256": "7d529b0737a1850bb1d67c5feebc37c6f28e638cdea356b4fb61d9986bb5568b"
     },
     {
       "path": "app/api/meta/status/route.ts",
-      "sha256": "93cfd9df964c5f5a6e140f434d4934cd0996e4081c5e7ccc74505f93652fd1ce"
+      "sha256": "03ae59812b64e2877f0db2cde1b94a25ffc6ea6f8eed0537caf78c6c42fca227"
     },
     {
       "path": "app/api/meta/structure-configuration/route.test.ts",
@@ -561,6 +569,14 @@
     {
       "path": "components/creatives/metricConfig.ts",
       "sha256": "496d2ef3e249f78472cae91ce0494e67aae95973b6ad25c24249f0131d62f6f0"
+    },
+    {
+      "path": "components/integrations/integrations-exact-adapter.test.ts",
+      "sha256": "e954ca700c84961649146ba107d053b511b3e94c5db1307a8bf8d245f3322ba6"
+    },
+    {
+      "path": "components/integrations/integrations-exact-adapter.ts",
+      "sha256": "88f83bf58bcfebf60c8b973ecca787abf569bb6455967bf4913e6465faa0d4c7"
     },
     {
       "path": "components/launchpad/LaunchpadAddToExistingTarget.tsx",
@@ -2688,7 +2704,7 @@
     },
     {
       "path": "lib/meta/status-types.ts",
-      "sha256": "36ba69fc412cf91d961edb9123ba04a58cf13dc9f26b42403eea1782a0661f61"
+      "sha256": "a1f85117a7e0e7e3c722878e53e1956a6b9edd2ef9977e4d0b17327802983056"
     },
     {
       "path": "lib/meta/surface-registry.ts",

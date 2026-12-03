@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getDb } from "@/lib/db";
 import { verifyBusinessDeletionTicket } from "@/lib/business-deletion-ticket";
-import { businessDeletionFailureMessage, enqueueBusinessDeletion } from "@/lib/business-deletion-jobs";
+import { businessDeletionFailureMessage, retryBusinessDeletion } from "@/lib/business-deletion-jobs";
 import { resolveRequestLanguage } from "@/lib/request-language";
 
 /** Cleanup is application-owner information. An old ordinary-user ticket
@@ -14,7 +14,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { businessId } = await params;
   const body = await request.json().catch(() => null);
   if(body?.action==="retry"){
-    try { const job=await enqueueBusinessDeletion(businessId);
+    try { const job=await retryBusinessDeletion(businessId);
       return NextResponse.json({status:job.status},{status:202,headers:{"Cache-Control":"private, no-store"}}); }
     catch {return NextResponse.json({error:"retry_unavailable"},{status:503});}
   }

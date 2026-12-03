@@ -41,6 +41,7 @@ vi.mock("@/lib/shopify/webhook-verification", () => ({
 
 vi.mock("@/lib/db", () => ({
   getDb: vi.fn(),
+  runDbTransaction: async (run: () => Promise<unknown>) => run(),
 }));
 
 vi.mock("@/lib/db-schema-readiness", () => ({
@@ -173,6 +174,24 @@ describe("POST /api/webhooks/shopify/sync", () => {
     expect(warehouse.upsertShopifyRepairIntent).toHaveBeenCalled();
     expect(warehouse.upsertShopifyWebhookDelivery).toHaveBeenCalled();
     expect(migrations.runMigrations).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges a hidden or absent shop without retaining the delivery or starting a repair", async () => {
+    vi.mocked(verification.verifyShopifyWebhook).mockResolvedValue({
+      valid: true,
+      body: JSON.stringify({ id: "order_hidden" }),
+    } as never);
+    const select = vi.fn().mockResolvedValue([]);
+    vi.mocked(db.getDb).mockReturnValue(select as never);
+    const response = await POST(new NextRequest("http://localhost:3000/api/webhooks/shopify/sync", {
+      method: "POST",
+      headers: { "x-shopify-topic": "ORDERS_UPDATED", "x-shopify-shop-domain": "test-shop.myshopify.com" },
+    }));
+    expect(await response.json()).toEqual({ received: true, ignored: true });
+    expect(select.mock.calls[0][0].join(" ")).toContain("j.hidden_at IS NOT NULL");
+    expect(warehouse.upsertShopifyWebhookDelivery).not.toHaveBeenCalled();
+    expect(warehouse.upsertShopifyRepairIntent).not.toHaveBeenCalled();
+    expect(shopifySync.syncShopifyCommerceReports).not.toHaveBeenCalled();
   });
 
   it("ignores unsupported webhook topics without triggering sync", async () => {

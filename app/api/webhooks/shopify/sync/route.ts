@@ -2,7 +2,6 @@ import { describeSyncSafetyRefusal } from "@/lib/sync/safety-refusal";
 import { assertSyncGrowthBoundary } from "@/lib/sync/db-growth-fence";
 import { evaluateLaneAdmission } from "@/lib/sync/global-kill-switch";
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import { syncShopifyCommerceReports } from "@/lib/sync/shopify-sync";
 import {
@@ -21,10 +20,13 @@ import {
   upsertShopifyWebhookDelivery,
 } from "@/lib/shopify/warehouse";
 import { verifyShopifyWebhook } from "@/lib/shopify/webhook-verification";
+import { withShopifyWebhookOwner } from "@/lib/shopify/webhook-owner";
 import { logRuntimeDebug } from "@/lib/runtime-logging";
 
 const SHOPIFY_SYNC_WEBHOOK_REQUIRED_TABLES = [
   "provider_connections",
+  "businesses",
+  "business_deletion_jobs",
   "shopify_webhook_deliveries",
   "shopify_repair_intents",
   "shopify_serving_state",
@@ -259,48 +261,39 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const sql = getDb();
-  const integrationRows = shopDomain
-    ? ((await sql`
-        SELECT business_id, provider_account_id
-        FROM provider_connections
-        WHERE provider = 'shopify'
-          AND status = 'connected'
-          AND provider_account_id = ${shopDomain}
-        LIMIT 1
-      `) as Array<{ business_id: string; provider_account_id: string }>)
-    : [];
-  const match = integrationRows[0] ?? null;
+  const received = await withShopifyWebhookOwner(shopDomain, (owner) =>
+    upsertShopifyWebhookDelivery({
+      businessId: owner.business_id,
+      providerAccountId: owner.provider_account_id,
+      topic: topic ?? "unknown",
+      shopDomain: shopDomain ?? "unknown",
+      webhookId,
+      payloadHash,
+      payloadJson: payload,
+      receivedAt: receivedAt.toISOString(),
+      processingState: "received",
+      resultSummary: {
+        matchedBusiness: owner.business_id,
+        supportedTopic: topicMeta.supported,
+        entity: topicMeta.entity,
+        action: topicMeta.action,
+        eventTimestamp: topicMeta.eventTimestamp,
+        eventAgeDays: topicMeta.eventAgeDays,
+        windowExpanded: topicMeta.windowExpanded,
+      },
+    }),
+  );
+  if (!received) {
+    return NextResponse.json({ received: true, ignored: true }, { status: 200 });
+  }
 
-  await upsertShopifyWebhookDelivery({
-    businessId: match?.business_id ?? null,
-    providerAccountId: match?.provider_account_id ?? null,
-    topic: topic ?? "unknown",
-    shopDomain: shopDomain ?? "unknown",
-    webhookId,
-    payloadHash,
-    payloadJson: payload,
-    receivedAt: receivedAt.toISOString(),
-    processingState: match ? "received" : "ignored",
-    resultSummary: match
-      ? {
-          matchedBusiness: match.business_id,
-          supportedTopic: topicMeta.supported,
-          entity: topicMeta.entity,
-          action: topicMeta.action,
-          eventTimestamp: topicMeta.eventTimestamp,
-          eventAgeDays: topicMeta.eventAgeDays,
-          windowExpanded: topicMeta.windowExpanded,
-        }
-      : {
-          ignored: true,
-          supportedTopic: topicMeta.supported,
-          entity: topicMeta.entity,
-          eventTimestamp: topicMeta.eventTimestamp,
-          eventAgeDays: topicMeta.eventAgeDays,
-          windowExpanded: topicMeta.windowExpanded,
-        },
-  }).catch(() => null);
+  const match = received.owner;
+  const withOwner = <T,>(write: () => Promise<T>) =>
+    withShopifyWebhookOwner(shopDomain, write, { expectedBusinessId: match.business_id });
+  const recordDelivery = (input: Parameters<typeof upsertShopifyWebhookDelivery>[0]) =>
+    withOwner(() => upsertShopifyWebhookDelivery(input));
+  const recordRepair = (input: Parameters<typeof upsertShopifyRepairIntent>[0]) =>
+    withOwner(() => upsertShopifyRepairIntent(input));
 
   logRuntimeDebug("shopify-webhook", "sync_received", {
     topic,
@@ -308,14 +301,11 @@ export async function POST(request: NextRequest) {
     orderId: payload.id ?? payload.admin_graphql_api_id ?? null,
   });
 
-  if (!match) {
-    return NextResponse.json({ received: true, ignored: true }, { status: 200 });
-  }
   if (topicMeta.shouldTriggerSync) {
     const repairIntent = resolveRepairIntent({ topic, payload });
     const anchorDate = (topicMeta.eventTimestamp ?? receivedAt.toISOString()).slice(0, 10);
     if (repairIntent) {
-      await upsertShopifyRepairIntent({
+      await recordRepair({
         businessId: match.business_id,
         providerAccountId: match.provider_account_id,
         entityType: repairIntent.entityType,
@@ -329,16 +319,16 @@ export async function POST(request: NextRequest) {
         attemptCount: 0,
       }).catch(() => null);
     }
-    await markRecentShopifyRangesPendingRepair({
+    await withOwner(() => markRecentShopifyRangesPendingRepair({
       businessId: match.business_id,
       providerAccountId: match.provider_account_id,
       anchorDate,
       topic,
       receivedAt: receivedAt.toISOString(),
-    }).catch(() => null);
+    })).catch(() => null);
   }
   if (!topicMeta.shouldTriggerSync) {
-    await upsertShopifyWebhookDelivery({
+    await recordDelivery({
       businessId: match.business_id,
       providerAccountId: match.provider_account_id,
       topic: topic ?? "unknown",
@@ -367,6 +357,9 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    if (!(await withOwner(async () => undefined))) {
+      return NextResponse.json({ received: true, ignored: true }, { status: 200 });
+    }
     const syncResult = await syncShopifyCommerceReports(match.business_id, {
       recentWindowDays: topicMeta.recentWindowDays,
       triggerReason: topicMeta.triggerReason ?? undefined,
@@ -374,7 +367,7 @@ export async function POST(request: NextRequest) {
       allowHistorical: topicMeta.allowHistorical,
       materializeOverviewState: false,
     });
-    await upsertShopifyWebhookDelivery({
+    await recordDelivery({
       businessId: match.business_id,
       providerAccountId: match.provider_account_id,
       topic: topic ?? "unknown",
@@ -406,7 +399,7 @@ export async function POST(request: NextRequest) {
     }).catch(() => null);
     const repairIntent = resolveRepairIntent({ topic, payload });
     if (repairIntent) {
-      await upsertShopifyRepairIntent({
+      await recordRepair({
         businessId: match.business_id,
         providerAccountId: match.provider_account_id,
         entityType: repairIntent.entityType,
@@ -425,7 +418,7 @@ export async function POST(request: NextRequest) {
       }).catch(() => null);
     }
   } catch (error) {
-    await upsertShopifyWebhookDelivery({
+    await recordDelivery({
       businessId: match.business_id,
       providerAccountId: match.provider_account_id,
       topic: topic ?? "unknown",
@@ -454,7 +447,7 @@ export async function POST(request: NextRequest) {
     }).catch(() => null);
     const repairIntent = resolveRepairIntent({ topic, payload });
     if (repairIntent) {
-      await upsertShopifyRepairIntent({
+      await recordRepair({
         businessId: match.business_id,
         providerAccountId: match.provider_account_id,
         entityType: repairIntent.entityType,

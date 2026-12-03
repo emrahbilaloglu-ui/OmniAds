@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AuthOnboardingArc } from "@/components/auth/onboarding-arc";
 import { BusinessForm } from "@/components/business/BusinessForm";
+import { RecentlyRemovedBusinesses } from "@/components/business/RecentlyRemovedBusinesses";
 import { AuthSurface } from "@/components/auth/auth-surface";
 import { useAppStore } from "@/store/app-store";
 import { useRouter } from "next/navigation";
@@ -21,6 +22,7 @@ export default function NewBusinessPage() {
     >
       <div className="ad-auth-split">
         <div>
+          <RecentlyRemovedBusinesses onRestored={() => router.push("/select-business")} />
           <BusinessForm
             onSubmit={async ({ name, currency }) => {
               setError(null);

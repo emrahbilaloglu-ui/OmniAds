@@ -4498,6 +4498,52 @@ export async function runMigrations(options?: {
           sql`ALTER TABLE business_deletion_jobs ADD COLUMN IF NOT EXISTS archive_state JSONB`,
           sql`ALTER TABLE business_deletion_jobs ADD COLUMN IF NOT EXISTS archive_attempts INTEGER NOT NULL DEFAULT 0`,
           sql`ALTER TABLE business_deletion_jobs ADD COLUMN IF NOT EXISTS erasure_started_at TIMESTAMPTZ`,
+          // Legacy jobs may have removed external copies already. Only a new
+          // offboarding may introduce a verified restore window.
+          sql`ALTER TABLE business_deletion_jobs ADD COLUMN IF NOT EXISTS restore_until_at TIMESTAMPTZ`,
+          sql`DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.business_deletion_jobs'::regclass
+              AND conname='business_deletion_jobs_restore_window_guard') THEN
+              ALTER TABLE public.business_deletion_jobs ADD CONSTRAINT business_deletion_jobs_restore_window_guard CHECK (
+                restore_until_at IS NULL OR (
+                  hidden_at IS NOT NULL AND restore_until_at=hidden_at+interval '360 hours'
+                  AND (started_at IS NULL OR started_at>=restore_until_at)
+                  AND (erasure_started_at IS NULL OR erasure_started_at>=restore_until_at)
+                  AND ((status='queued' AND attempts=0 AND archive_attempts=0 AND archive_state IS NULL)
+                    OR COALESCE(erasure_started_at,updated_at)>=restore_until_at)
+                )
+              );
+            END IF;
+          END $$`,
+          // Keep the restore guarantee even if an older web image queues a
+          // fresh removal without supplying the new column during rollback.
+          sql`CREATE OR REPLACE FUNCTION public.adsecute_set_business_restore_deadline()
+          RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            IF TG_OP='UPDATE' THEN
+              IF OLD.restore_until_at IS NOT NULL AND NEW.restore_until_at IS NULL THEN
+                RAISE EXCEPTION 'business removal restore window cannot be cleared' USING ERRCODE='23514';
+              END IF;
+              IF OLD.hidden_at IS NOT NULL OR OLD.status='running' OR OLD.attempts<>0 OR OLD.archive_attempts<>0
+                OR OLD.started_at IS NOT NULL OR OLD.erasure_started_at IS NOT NULL OR OLD.archive_state IS NOT NULL
+                OR OLD.error_code IS NOT NULL THEN
+                RETURN NEW;
+              END IF;
+            END IF;
+            IF NEW.hidden_at IS NOT NULL AND NEW.restore_until_at IS NULL AND NEW.status='queued'
+              AND NEW.attempts=0 AND NEW.archive_attempts=0 AND NEW.started_at IS NULL
+              AND NEW.erasure_started_at IS NULL AND NEW.archive_state IS NULL AND NEW.error_code IS NULL THEN
+              NEW.restore_until_at:=NEW.hidden_at+interval '360 hours';
+            END IF;
+            RETURN NEW;
+          END $$`,
+          sql`DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.business_deletion_jobs'::regclass
+              AND tgname='business_deletion_jobs_restore_deadline') THEN
+              CREATE TRIGGER business_deletion_jobs_restore_deadline
+              BEFORE INSERT OR UPDATE OF hidden_at,restore_until_at ON public.business_deletion_jobs
+              FOR EACH ROW EXECUTE FUNCTION public.adsecute_set_business_restore_deadline();
+            END IF;
+          END $$`,
           sql`CREATE TABLE IF NOT EXISTS creative_share_snapshots (
           id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           token       TEXT NOT NULL UNIQUE,

@@ -1,36 +1,108 @@
 import { randomUUID } from "node:crypto";
-import { getDb, withPinnedDbClient } from "@/lib/db";
+import { getDb, runDbTransaction, withPinnedDbClient } from "@/lib/db";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import { assertSyncLaneEnabled } from "@/lib/sync/global-kill-switch";
 import { isDemoBusinessId } from "@/lib/demo-business";
-import { BUSINESS_ERASURE_LOCK_NAMESPACE, BusinessDeletionError, deleteBusinessWithData } from "@/lib/business-deletion";
+import { BUSINESS_ERASURE_DUE_SQL, BUSINESS_ERASURE_LOCK_NAMESPACE, BUSINESS_ERASURE_PRISTINE_SQL, BusinessDeletionError,
+  deleteBusinessWithData, hasKnownBusinessErasureRunnerLease } from "@/lib/business-deletion";
 
 export type BusinessDeletionJob = {
   business_ref_id: string; attempt_id: string; status: "queued" | "running" | "failed";
   error_code: string | null; error_tables: string[]; attempts: number;
   erasure_started_at?: string | null;
+  restore_until_at: string | null;
 };
 
-/** Admin authorization is required by the caller. Active work is idempotent;
- * only a failed attempt can be explicitly reset by another authorized DELETE. */
+function withRestoreDeadline(job: BusinessDeletionJob): BusinessDeletionJob {
+  return { ...job, restore_until_at: job.restore_until_at == null ? null : new Date(job.restore_until_at).toISOString() };
+}
+
+/** The requesting route authorizes the administrator. Repeated requests keep
+ * the original removal time and cannot restart an irreversible attempt. */
 export async function enqueueBusinessDeletion(businessId: string) {
   assertSyncLaneEnabled("assignment_mutation");
   if (isDemoBusinessId(businessId)) throw new BusinessDeletionError("protected_history");
   const sql = getDb();
-  const [existing] = await sql.query<BusinessDeletionJob>("SELECT * FROM business_deletion_jobs WHERE business_ref_id=$1::uuid", [businessId]);
-  if (existing && existing.status !== "failed") {
-    await sql.query("UPDATE business_deletion_jobs SET hidden_at=COALESCE(hidden_at,now()) WHERE business_ref_id=$1::uuid",[businessId]);
-    return existing;
+  const [job] = await sql.query<BusinessDeletionJob>(`INSERT INTO business_deletion_jobs AS existing
+    (business_ref_id,attempt_id,status,hidden_at,restore_until_at)
+    SELECT b.id,$2::uuid,'queued',statement_timestamp(),statement_timestamp()+interval '360 hours'
+    FROM businesses b WHERE b.id=$1::uuid AND NOT b.is_demo_business
+    ON CONFLICT(business_ref_id) DO UPDATE
+    SET attempt_id=EXCLUDED.attempt_id,status='queued',error_code=NULL,error_tables='{}',
+      hidden_at=EXCLUDED.hidden_at,restore_until_at=EXCLUDED.restore_until_at,updated_at=statement_timestamp()
+    WHERE existing.hidden_at IS NULL AND existing.restore_until_at IS NULL
+      AND existing.status IN ('queued','failed') AND existing.attempts=0 AND existing.archive_attempts=0
+      AND existing.started_at IS NULL AND existing.erasure_started_at IS NULL AND existing.archive_state IS NULL
+      AND existing.error_code IS NULL
+    RETURNING *`, [businessId, randomUUID()]);
+  if (job) return withRestoreDeadline(job);
+  const [existing] = await sql.query<BusinessDeletionJob>(`SELECT * FROM business_deletion_jobs
+    WHERE business_ref_id=$1::uuid AND hidden_at IS NOT NULL`, [businessId]);
+  if (!existing) throw new BusinessDeletionError("not_found");
+  return withRestoreDeadline(existing);
+}
+
+/** Owner repair of a committed or expired attempt. Keep its archive checkpoint
+ * and removal deadline, even when starting a fresh bounded execution attempt. */
+export async function retryBusinessDeletion(businessId: string) {
+  assertSyncLaneEnabled("assignment_mutation");
+  if (isDemoBusinessId(businessId)) throw new BusinessDeletionError("protected_history");
+  const sql = getDb();
+  const [job] = await sql.query<BusinessDeletionJob>(`UPDATE business_deletion_jobs
+    SET attempt_id=$2::uuid,status='queued',attempts=0,archive_attempts=0,erasure_started_at=NULL,
+      error_code=NULL,error_tables='{}',started_at=NULL,updated_at=statement_timestamp()
+    WHERE business_ref_id=$1::uuid AND hidden_at IS NOT NULL AND ${BUSINESS_ERASURE_DUE_SQL}
+      AND status='failed' RETURNING *`, [businessId, randomUUID()]);
+  if (job) return withRestoreDeadline(job);
+  const [active] = await sql.query<BusinessDeletionJob>(`SELECT * FROM business_deletion_jobs
+    WHERE business_ref_id=$1::uuid AND hidden_at IS NOT NULL AND ${BUSINESS_ERASURE_DUE_SQL}
+      AND status IN ('queued','running')`, [businessId]);
+  if (!active) throw new BusinessDeletionError("not_found");
+  return withRestoreDeadline(active);
+}
+
+const BUSINESS_RESTORE_AUTHORIZED_SQL = `FROM business_deletion_jobs j
+  JOIN businesses b ON b.id=j.business_ref_id
+  JOIN memberships m ON m.business_id=b.id AND m.user_id=$1::uuid AND m.role='admin' AND m.status='active'
+  JOIN users u ON u.id=m.user_id AND u.suspended_at IS NULL`;
+
+const BUSINESS_RESTORE_WINDOW_SQL = `j.restore_until_at>clock_timestamp()
+  AND j.status='queued' AND j.attempts=0 AND j.archive_attempts=0
+  AND j.started_at IS NULL AND j.erasure_started_at IS NULL AND j.archive_state IS NULL`;
+
+export async function listRestorableBusinessDeletions(userId: string, options?: { ownedName?: string }) {
+  const rows = await getDb().query<{ id: string; name: string; restore_until_at: string }>(`SELECT b.id,b.name,j.restore_until_at
+    ${BUSINESS_RESTORE_AUTHORIZED_SQL}
+    WHERE NOT b.is_demo_business AND j.hidden_at IS NOT NULL AND ${BUSINESS_RESTORE_WINDOW_SQL}
+      AND ($2::text IS NULL OR (b.owner_id=$1::uuid AND lower(trim(b.name))=lower(trim($2::text))))
+    ORDER BY j.restore_until_at,b.id`, [userId, options?.ownedName ?? null]);
+  return rows.map(row => ({ id: row.id, name: row.name, restoreUntil: new Date(row.restore_until_at).toISOString() }));
+}
+
+export async function restoreBusinessDeletion(input: { businessId: string; actorUserId: string }):
+  Promise<"restored" | "not_found" | "not_restorable" | "busy"> {
+  assertSyncLaneEnabled("assignment_mutation");
+  if (isDemoBusinessId(input.businessId)) return "not_found";
+  try {
+    return await runDbTransaction(async () => {
+      const sql = getDb();
+      await sql.query("SET LOCAL lock_timeout='500ms'");
+      const [job] = await sql.query<{ attempt_id: string }>(`SELECT j.attempt_id
+        ${BUSINESS_RESTORE_AUTHORIZED_SQL}
+        WHERE b.id=$2::uuid AND NOT b.is_demo_business AND j.hidden_at IS NOT NULL
+        FOR UPDATE OF j FOR SHARE OF m,u`, [input.actorUserId, input.businessId]);
+      if (!job) return "not_found";
+      // The row lock serializes this compare-and-delete with both worker claims.
+      // Recheck the database clock after locking rather than using transaction start.
+      const [restored] = await sql.query(`DELETE FROM business_deletion_jobs j
+        WHERE j.business_ref_id=$1::uuid AND j.attempt_id=$2::uuid AND j.hidden_at IS NOT NULL
+          AND ${BUSINESS_RESTORE_WINDOW_SQL} RETURNING business_ref_id`, [input.businessId, job.attempt_id]);
+      return restored ? "restored" : "not_restorable";
+    }, { timeoutMs: 3000 });
+  } catch (error) {
+    if ((error as { code?: string })?.code === "55P03") return "busy";
+    throw error;
   }
-  const [job] = await sql.query<BusinessDeletionJob>(`INSERT INTO business_deletion_jobs (business_ref_id,attempt_id,status,hidden_at)
-    VALUES($1::uuid,$2::uuid,'queued',now()) ON CONFLICT(business_ref_id) DO UPDATE
-    SET attempt_id=EXCLUDED.attempt_id,status='queued',attempts=0,archive_attempts=0,erasure_started_at=NULL,error_code=NULL,error_tables='{}',started_at=NULL,updated_at=now(),hidden_at=COALESCE(business_deletion_jobs.hidden_at,now())
-    WHERE business_deletion_jobs.status='failed' RETURNING *`, [businessId, randomUUID()]);
-  // Another admin may have enqueued the same business after our initial read.
-  if (job) return job;
-  const [concurrent] = await sql.query<BusinessDeletionJob>("SELECT * FROM business_deletion_jobs WHERE business_ref_id=$1::uuid", [businessId]);
-  if (!concurrent) throw new BusinessDeletionError("not_found");
-  return concurrent;
 }
 
 /** Called only after fresh physical admission in the long-lived WEB process,
@@ -48,15 +120,22 @@ export async function runBusinessDeletionWorkerTick() {
       "SELECT pg_try_advisory_lock($1::int,0) AS acquired", [BUSINESS_ERASURE_LOCK_NAMESPACE]);
     if (!lock?.acquired) return { outcome: "busy" };
     try {
+      const archiveRequired = process.env.BUSINESS_ARCHIVE_ERASURE_ENABLED === "true" || process.env.NATIVE_COLD_REPLICA_REQUIRED === "true";
+      const { rows: [due] } = await client.query<{ business_ref_id: string; attempt_id: string; pristine: boolean }>(`SELECT business_ref_id,attempt_id,
+          ${BUSINESS_ERASURE_PRISTINE_SQL} AS pristine FROM business_deletion_jobs
+        WHERE status IN ('queued','running') AND ${BUSINESS_ERASURE_DUE_SQL}
+          AND (error_code IS DISTINCT FROM 'business_busy' OR updated_at<=statement_timestamp()-interval '2 minutes')
+          AND (($1::boolean=false AND archive_state IS NULL) OR COALESCE((archive_state->>'prepared')::boolean,false)=true)
+        ORDER BY created_at,business_ref_id LIMIT 1`, [archiveRequired]);
+      if (!due) return { outcome: "idle" };
+      if (due.pristine && await hasKnownBusinessErasureRunnerLease(client)) return { outcome: "busy" };
       const { rows: [job] } = await client.query<BusinessDeletionJob>(`UPDATE business_deletion_jobs
         SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'running' END,
           error_code=CASE WHEN attempts>=3 THEN 'interrupted' ELSE NULL END,
-          attempts=attempts+1,started_at=now(),erasure_started_at=COALESCE(erasure_started_at,now()),updated_at=now()
-        WHERE business_ref_id=(SELECT business_ref_id FROM business_deletion_jobs
-          WHERE status IN ('queued','running')
-            AND (($1::boolean=false AND archive_state IS NULL) OR COALESCE((archive_state->>'prepared')::boolean,false)=true)
-          ORDER BY created_at,business_ref_id LIMIT 1)
-        RETURNING *`, [process.env.BUSINESS_ARCHIVE_ERASURE_ENABLED === "true"||process.env.NATIVE_COLD_REPLICA_REQUIRED==="true"]);
+          attempts=attempts+1,started_at=now(),erasure_started_at=COALESCE(erasure_started_at,clock_timestamp()),updated_at=now()
+        WHERE business_ref_id=$1::uuid AND attempt_id=$2::uuid AND status IN ('queued','running') AND ${BUSINESS_ERASURE_DUE_SQL}
+          AND (($3::boolean=false AND archive_state IS NULL) OR COALESCE((archive_state->>'prepared')::boolean,false)=true)
+        RETURNING *`, [due.business_ref_id, due.attempt_id, archiveRequired]);
       if (!job) return { outcome: "idle" };
       if (job.status === "failed") return { outcome: "interrupted" };
       try {
@@ -70,8 +149,10 @@ export async function runBusinessDeletionWorkerTick() {
       } catch (error) {
         const code = error instanceof BusinessDeletionError ? error.code : "delete_failed";
         const tables = error instanceof BusinessDeletionError ? error.tables : [];
-        await client.query(`UPDATE business_deletion_jobs SET status='failed',error_code=$3,error_tables=$4::text[],updated_at=now()
-          WHERE business_ref_id=$1::uuid AND attempt_id=$2::uuid`, [job.business_ref_id,job.attempt_id,code,tables]);
+        const retry = code === "business_busy" && !tables.includes("erasure_deadline") && job.attempts < 3;
+        await client.query(`UPDATE business_deletion_jobs SET status=$5,error_code=$3,error_tables=$4::text[],updated_at=now()
+          WHERE business_ref_id=$1::uuid AND attempt_id=$2::uuid`, [job.business_ref_id,job.attempt_id,code,tables,retry ? "queued" : "failed"]);
+        if (retry) return { outcome: "retry_scheduled", code };
         console.error("[business erasure worker] failed", { code });
         return { outcome: "failed", code };
       }

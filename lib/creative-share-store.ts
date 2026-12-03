@@ -483,7 +483,7 @@ export async function getCreativeShareSnapshot(
   const normalizedToken = normalizeCreativeShareToken(token);
   if (!normalizedToken) return null;
   const readiness = await getDbSchemaReadiness({
-    tables: ["creative_share_snapshots"],
+    tables: ["creative_share_snapshots", "businesses", "business_deletion_jobs"],
   });
   if (!readiness.ready) {
     return null;
@@ -494,6 +494,16 @@ export async function getCreativeShareSnapshot(
     FROM creative_share_snapshots
     WHERE token = ${normalizedToken}
       AND revoked_at IS NULL
+      AND EXISTS (
+        SELECT 1 FROM businesses b
+        WHERE b.id::text = COALESCE(
+          creative_share_snapshots.business_id::text, creative_share_snapshots.payload->>'businessId'
+        )
+          AND NOT EXISTS (
+            SELECT 1 FROM business_deletion_jobs j
+            WHERE j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+          )
+      )
     LIMIT 1
   `) as Array<{
     payload?: unknown;
@@ -540,6 +550,16 @@ export async function getCreativeShareSnapshot(
     WHERE token = ${normalizedToken}
       AND revoked_at IS NULL
       AND expires_at > NOW()
+      AND EXISTS (
+        SELECT 1 FROM businesses b
+        WHERE b.id::text = COALESCE(
+          creative_share_snapshots.business_id::text, creative_share_snapshots.payload->>'businessId'
+        )
+          AND NOT EXISTS (
+            SELECT 1 FROM business_deletion_jobs j
+            WHERE j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+          )
+      )
     RETURNING token, (payload->>'openCount')::integer AS open_count
   `) as Array<{ token: string; open_count: number }>;
   if (!updatedRows[0]) return null;
@@ -725,6 +745,10 @@ export async function appendCreativeShareMessage(input: {
         FROM businesses business
         WHERE business.id::text = creative_share_snapshots.business_id::text
           AND business.is_demo_business IS NOT TRUE
+          AND NOT EXISTS (
+            SELECT 1 FROM business_deletion_jobs j
+            WHERE j.business_ref_id = business.id AND j.hidden_at IS NOT NULL
+          )
       )
     RETURNING messages
   `) as Array<{ messages: unknown }>;
@@ -739,6 +763,17 @@ export async function appendCreativeShareMessage(input: {
     SELECT expires_at, revoked_at, jsonb_array_length(messages) AS message_count
     FROM creative_share_snapshots
     WHERE token = ${token}
+
+      AND EXISTS (
+        SELECT 1 FROM businesses b
+        WHERE b.id::text = COALESCE(
+          creative_share_snapshots.business_id::text, creative_share_snapshots.payload->>'businessId'
+        )
+          AND NOT EXISTS (
+            SELECT 1 FROM business_deletion_jobs j
+            WHERE j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+          )
+      )
     LIMIT 1
   `) as Array<{ expires_at?: string; revoked_at?: string | null; message_count?: number }>;
   const existing = existingRows[0];

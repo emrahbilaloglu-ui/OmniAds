@@ -5,7 +5,7 @@ import { issueBusinessDeletionTicket } from "@/lib/business-deletion-ticket";
 vi.mock("@/lib/admin-auth",()=>({requireAdmin:vi.fn()}));
 vi.mock("@/lib/db",()=>({getDb:vi.fn()}));
 vi.mock("@/lib/request-language",()=>({resolveRequestLanguage:vi.fn(async()=>"en")}));
-vi.mock("@/lib/business-deletion-jobs",async original=>({...await original<typeof import("@/lib/business-deletion-jobs")>(),enqueueBusinessDeletion:vi.fn()}));
+vi.mock("@/lib/business-deletion-jobs",async original=>({...await original<typeof import("@/lib/business-deletion-jobs")>(),retryBusinessDeletion:vi.fn()}));
 const access=await import("@/lib/admin-auth"),db=await import("@/lib/db");
 const jobs=await import("@/lib/business-deletion-jobs");
 const {POST,GET}=await import("./route");
@@ -42,12 +42,12 @@ describe("authorized deletion status after membership erasure",()=>{
     expect(await (await POST(request(),{params:Promise.resolve({businessId:business})})).json()).toMatchObject({status:"failed"});
   });
   it("lets the current application owner retry a hidden failed job without a customer monitoring credential",async()=>{
-    vi.mocked(jobs.enqueueBusinessDeletion).mockResolvedValue({status:"queued"} as never);
+    vi.mocked(jobs.retryBusinessDeletion).mockResolvedValue({status:"queued"} as never);
     const req=new NextRequest("https://example.invalid/api/businesses/"+business+"/deletion-status",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"retry"})});
     const r=await POST(req,{params:Promise.resolve({businessId:business})});
-    expect(r.status).toBe(202);expect(await r.json()).toEqual({status:"queued"});expect(jobs.enqueueBusinessDeletion).toHaveBeenCalledWith(business);
-    vi.mocked(access.requireAdmin).mockResolvedValue({error:NextResponse.json({}, {status:403})});vi.mocked(jobs.enqueueBusinessDeletion).mockClear();
-    expect((await POST(req,{params:Promise.resolve({businessId:business})})).status).toBe(403);expect(jobs.enqueueBusinessDeletion).not.toHaveBeenCalled();
+    expect(r.status).toBe(202);expect(await r.json()).toEqual({status:"queued"});expect(jobs.retryBusinessDeletion).toHaveBeenCalledWith(business);
+    vi.mocked(access.requireAdmin).mockResolvedValue({error:NextResponse.json({}, {status:403})});vi.mocked(jobs.retryBusinessDeletion).mockClear();
+    expect((await POST(req,{params:Promise.resolve({businessId:business})})).status).toBe(403);expect(jobs.retryBusinessDeletion).not.toHaveBeenCalled();
   });
   it("refuses forged, wrong-session and wrong-business receipts before any lookup",async()=>{
     for(const ticket of ["forged",issueBusinessDeletionTicket(key,business,"other"),issueBusinessDeletionTicket(key,"other",session)]) {

@@ -164,16 +164,25 @@ export async function getCustomReportShareSnapshot(
   token: string
 ): Promise<CustomReportSharePayload | null> {
   const readiness = await getDbSchemaReadiness({
-    tables: ["custom_report_share_snapshots"],
+    tables: ["custom_report_share_snapshots", "custom_reports", "businesses", "business_deletion_jobs"],
   });
   if (!readiness.ready) {
     return null;
   }
   const sql = getDb();
   const rows = (await sql`
-    SELECT payload, expires_at
-    FROM custom_report_share_snapshots
-    WHERE token = ${token}
+    SELECT snapshot.payload, snapshot.expires_at
+    FROM custom_report_share_snapshots snapshot
+    LEFT JOIN custom_reports report ON report.id::text = snapshot.report_id
+    WHERE snapshot.token = ${token}
+      AND EXISTS (
+        SELECT 1 FROM businesses b
+        WHERE b.id::text = COALESCE(report.business_id::text, snapshot.payload->>'businessId')
+          AND NOT EXISTS (
+            SELECT 1 FROM business_deletion_jobs j
+            WHERE j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+          )
+      )
     LIMIT 1
   `) as Array<{ payload?: unknown; expires_at?: string }>;
   const row = rows[0];

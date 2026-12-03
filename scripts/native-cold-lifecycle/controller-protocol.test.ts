@@ -1,14 +1,15 @@
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
 import { createHash } from "node:crypto";
-const fixture=vi.hoisted(()=>({files:new Map<string,any>(),root:"current-root",calls:[] as string[]}));
-vi.mock("../../lib/business-deletion",()=>({BUSINESS_ERASURE_LOCK_NAMESPACE:1948017000}));
+const fixture=vi.hoisted(()=>({files:new Map<string,any>(),root:"current-root",calls:[] as string[],hidden:new Set<string>()}));
+vi.mock("../../lib/business-deletion",()=>({BUSINESS_ERASURE_LOCK_NAMESPACE:1948017000,
+  BUSINESS_ERASURE_DUE_SQL:"(restore_until_at IS NULL OR restore_until_at<=statement_timestamp())"}));
 vi.mock("./files",()=>({COLD_COPY_ROOT:"/owned-cold/copies",coldPath:(...p:string[])=>"/owned-cold/"+p.join("/"),
   coldJson:async(p:string)=>structuredClone(fixture.files.get(p)),
   writeColdJson:async(p:string,v:unknown)=>{fixture.files.set(p,structuredClone(v));return "fixture";}}));
 vi.mock("./gate",()=>({staticColdGate:async()=>({inventory:"inventory",reviewSha256:"review"}),
-  verifyRuntimeObservation:()=>undefined,sourceConnection:async()=>({end:async()=>undefined,query:async(s:string)=>{
+  verifyRuntimeObservation:()=>undefined,sourceConnection:async()=>({end:async()=>undefined,query:async(s:string,args?:string[])=>{
     if(s.includes("pg_try_advisory_lock"))return {rows:[{acquired:true}]};
-    if(s.includes("FROM businesses"))return {rows:[{}]};return {rows:[]};}}),
+    if(s.includes("FROM businesses"))return {rows:fixture.hidden.has(args?.[0] ?? "")?[]:[{}]};return {rows:[]};}}),
   freshColdGate:async()=>({observedAt:new Date().toISOString(),business:{databaseBytes:100,databaseAccounting:{accountedDatabaseBytes:90}},replicaAvailableBytes:100})}));
 vi.mock("../../lib/business-archive-configuration",async original=>({...await original<typeof import("../../lib/business-archive-configuration")>(),
   resolveBusinessArchiveConfiguration:async()=>({rootSha256:fixture.root})}));
@@ -32,7 +33,7 @@ import { publishServedOriginal } from "./routing";
 const business="00000000-0000-4000-9000-000000000777",job="00000000-0000-4000-9000-000000000001",purpose="a".repeat(12),
   unitPath=`/owned-cold/jobs/${business}/${purpose}/state.json`,globalPath="/owned-cold/state.json";
 afterEach(()=>vi.unstubAllEnvs());
-beforeEach(()=>{fixture.files.clear();fixture.calls=[];fixture.root="current-root";vi.clearAllMocks();
+beforeEach(()=>{fixture.files.clear();fixture.hidden.clear();fixture.calls=[];fixture.root="current-root";vi.clearAllMocks();
   vi.stubEnv("NATIVE_COLD_LIFECYCLE_ENABLED","true");vi.stubEnv("ADSECUTE_SYNC_GLOBAL_ENABLED","enabled");vi.stubEnv("ADSECUTE_SYNC_LANE_NATIVE_ARCHIVE_ENABLED","enabled");
   fixture.files.set(globalPath,{contract:"native-cold-controller.v1",active:{businessId:business,jobRunId:job,purpose},cursor:null,
     nextEligibleAt:null,archivedOriginals:0,vetoes:[],reads:[],observations:[],lastSuccess:null,lastFailure:null});
@@ -79,4 +80,19 @@ it("reports a durable source-intact owner hold without recapture, C3, copy overw
   const after=fixture.files.get(globalPath);expect(after.active).toBeNull();expect(after.archivedOriginals).toBe(0);
   expect(after.vetoes).toMatchObject([{generation,reason:"SOURCE_INTACT_OWNER_HOLD"}]);
   expect([...fixture.files.keys()].some(p=>p.includes("/copies/"))).toBe(false);
+});
+
+it("skips a business in its restore window without blocking inspection of another business",async()=>{
+  const global=fixture.files.get(globalPath);global.active=null;
+  const hiddenBusiness="00000000-0000-4000-9000-000000000778";
+  fixture.hidden.add(hiddenBusiness);
+  const generation={businessId:business,jobRunId:job,asOfDate:"2026-09-27",engineVersion:"engine"};
+  vi.mocked(selectClosedDayCandidates).mockResolvedValue({candidates:[
+    {generation:{...generation,businessId:hiddenBusiness},metadataVeto:null,evaluations:100,contexts:1},
+    {generation,metadataVeto:null,evaluations:100,contexts:1},
+  ]} as never);
+  vi.mocked(readColdOwnerHold).mockResolvedValue("SOURCE_INTACT_OWNER_HOLD");
+  expect(await runNativeColdLifecycleTick()).toMatchObject({outcome:"no_eligible_original",metadataHeadersRead:2});
+  expect(readColdOwnerHold).toHaveBeenCalledExactlyOnceWith(generation);
+  expect(fixture.calls).toEqual([]);
 });

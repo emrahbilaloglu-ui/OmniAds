@@ -1,6 +1,6 @@
 import { withPinnedDbClient } from "@/lib/db";
 import { evaluateDbGrowthFence } from "@/lib/sync/db-growth-fence";
-import { BUSINESS_ERASURE_LOCK_NAMESPACE } from "@/lib/business-deletion";
+import { BUSINESS_ERASURE_DUE_SQL, BUSINESS_ERASURE_LOCK_NAMESPACE } from "@/lib/business-deletion";
 import { assertRawPayloadStorageReady, rawPayloadMetadataSql, RAW_PAYLOAD_STORAGE_TABLES, type RawPayloadStorageTable } from "./raw-payload-storage";
 import type { PoolClient } from "pg";
 
@@ -117,7 +117,8 @@ export async function runRawPayloadCompactionTick() {
     try {
       const { rows: [lock] } = await db.query<{ acquired: boolean }>("SELECT pg_try_advisory_xact_lock($1::int,0) acquired", [BUSINESS_ERASURE_LOCK_NAMESPACE]);
       if (!lock?.acquired) { await db.query("ROLLBACK"); return { outcome: "busy" }; }
-      if ((await db.query("SELECT 1 FROM business_deletion_jobs WHERE hidden_at IS NOT NULL LIMIT 1")).rows.length) {
+      if ((await db.query(`SELECT 1 FROM business_deletion_jobs
+        WHERE hidden_at IS NOT NULL AND ${BUSINESS_ERASURE_DUE_SQL} LIMIT 1`)).rows.length) {
         await db.query("ROLLBACK"); return { outcome: "erasure_priority" };
       }
       await assertRawPayloadStorageReady(db);

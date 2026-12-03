@@ -1,3 +1,4 @@
+import { isBusinessAvailableForAutomaticWork } from "@/lib/sync/active-businesses";
 import { getDb, runDbTransaction } from "@/lib/db";
 import { readCompletedCreativeProducerScopes } from "./creative-producer-completion";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
@@ -416,6 +417,7 @@ export async function runEngineV3ProducerChainForActiveBusinessesIfDue(
   const readiness = await getDbSchemaReadiness({
     tables: [
       "businesses",
+      "business_deletion_jobs",
       "business_engine_v3_flags",
       "business_target_packs",
       "engine_v3_account_calibration_daily",
@@ -450,6 +452,7 @@ export async function runEngineV3ProducerChainForActiveBusinessesIfDue(
   // Operator-response scheduling is deferred until measurement repair gives it a consumer.
   // Keeping producer concurrency at one avoids adding pool pressure to provider sync ticks.
   for (const business of pendingBusinesses) {
+    if (!(await isBusinessAvailableForAutomaticWork(business.id).catch(() => false))) continue;
     if (!(await admitScheduledDecisionWrite("scheduled_creative_campaign_context"))) {
       return {
         skipped: results.length === 0,

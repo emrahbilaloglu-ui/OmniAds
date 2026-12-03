@@ -1,4 +1,4 @@
-import { readActiveBusinesses } from "@/lib/sync/active-businesses";
+import { isBusinessAvailableForAutomaticWork, readActiveBusinesses } from "@/lib/sync/active-businesses";
 import {
   assertSyncGrowthBoundary,
   DbGrowthFenceRefusal,
@@ -427,6 +427,7 @@ export async function runAdapterLifecycleTick(input: {
   leaseLimit: number;
   leasePlan?: ProviderLeasePlan | null;
   leaseGuard?: RunnerLeaseGuard;
+  canStartWork?: () => Promise<boolean>;
 }): Promise<AdapterLifecycleTickResult> {
   // Admission BEFORE the lease.
   //
@@ -467,6 +468,18 @@ export async function runAdapterLifecycleTick(input: {
     };
   }
 
+  if (input.canStartWork && !(await input.canStartWork())) {
+    return {
+      attempted: 0,
+      succeeded: 0,
+      failed: 0,
+      leasedPartitionIds: [],
+      laneLeaseCounts: {},
+      lastPartitionId: null,
+      failureReasons: ["business_unavailable"],
+      safetyRefusal: null,
+    };
+  }
   const leasedPartitions = await input.adapter.leasePartitions({
     businessId: input.businessId,
     workerId: input.workerId,
@@ -494,6 +507,10 @@ export async function runAdapterLifecycleTick(input: {
   let safetyRefusal: SyncSafetyRefusal | null = null;
 
   for (const partition of leasedPartitions) {
+    if (input.canStartWork && !(await input.canStartWork())) {
+      failureReasons.push("business_unavailable");
+      break;
+    }
     if (input.leaseGuard?.isLeaseLost()) {
       failed += 1;
       const reason =
@@ -1296,6 +1313,8 @@ export async function runDurableWorkerRuntime(
       await Promise.all(
         businessBatch.map(async (business) => {
           if (shuttingDown) return;
+          const canStartWork = () => isBusinessAvailableForAutomaticWork(business.id).catch(() => false);
+          if (!(await canStartWork())) return;
           const batchBusinessIds = businessBatch.map((entry) => entry.id);
           const consumeStartedAt = new Date().toISOString();
           await heartbeat({
@@ -1373,6 +1392,7 @@ export async function runDurableWorkerRuntime(
             return;
           }
 
+          if (!(await canStartWork())) return;
           const leased = await acquireSyncRunnerLease({
             businessId: business.id,
             providerScope: adapter.providerScope,
@@ -1454,6 +1474,7 @@ export async function runDurableWorkerRuntime(
           }, leaseRenewalIntervalMs);
 
           try {
+            if (!(await canStartWork())) return;
             const autoHealKey = `${adapter.providerScope}:${business.id}`;
             const nowMs = Date.now();
             let autoHealResult: Awaited<
@@ -1544,6 +1565,7 @@ export async function runDurableWorkerRuntime(
                   leaseLimit: partitionTickLimit,
                   leasePlan,
                   leaseGuard,
+                  canStartWork,
                 }),
             );
             if (shuttingDown) return;
@@ -1559,7 +1581,9 @@ export async function runDurableWorkerRuntime(
               // attempted because there was no work" are different facts, and
               // only the second is a reason to look harder. A refusal
               // permanently suppresses the fallback for this tick.
-              lifecycleResult.safetyRefusal == null
+              lifecycleResult.safetyRefusal == null &&
+              !lifecycleResult.failureReasons.includes("business_unavailable") &&
+              await canStartWork()
             ) {
               executionMode = "consume_business_fallback";
               const fallbackKey = `${adapter.providerScope}:${business.id}`;

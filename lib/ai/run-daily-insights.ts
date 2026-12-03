@@ -43,8 +43,12 @@ async function fetchAllBusinesses(): Promise<BusinessRow[]> {
   const sql = getDb();
   const rows = (await sql`
     SELECT id, name, currency, is_demo_business
-    FROM businesses
-    WHERE is_demo_business = FALSE
+    FROM businesses b
+    WHERE b.is_demo_business = FALSE
+      AND NOT EXISTS (
+        SELECT 1 FROM business_deletion_jobs j
+        WHERE j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+      )
     ORDER BY created_at
   `) as BusinessRow[];
   return rows;
@@ -54,8 +58,12 @@ async function fetchBusinessById(businessId: string): Promise<BusinessRow | null
   const sql = getDb();
   const rows = (await sql`
     SELECT id, name, currency, is_demo_business
-    FROM businesses
-    WHERE id = ${businessId}
+    FROM businesses b
+    WHERE b.id = ${businessId}
+      AND NOT EXISTS (
+        SELECT 1 FROM business_deletion_jobs j
+        WHERE j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+      )
     LIMIT 1
   `) as BusinessRow[];
   return rows[0] ?? null;
@@ -194,7 +202,7 @@ export async function runDailyInsightForBusiness(params: {
       businessId: params.businessId,
       insightDate,
       status: "skipped",
-      error: "Business not found or is demo.",
+      error: "Business is unavailable or is demo.",
     };
   }
 

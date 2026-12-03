@@ -257,6 +257,43 @@ describe("/select-business workspace deletion", () => {
     window.localStorage.removeItem("creatives-briefing-selected:biz_2");
   });
 
+  it("restores the original workspace from the removal panel in the same session", async () => {
+    const row = workspaceRow();
+    const restoreUntil = "2026-12-18T16:00:00.000Z";
+    let removed = false;
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (method === "DELETE") {
+        removed = true;
+        return jsonResponse({ status: "queued", restoreUntil }, true, 202);
+      }
+      if (method === "POST" && url.endsWith("/restore")) {
+        removed = false;
+        return jsonResponse({ status: "restored" });
+      }
+      if (url === "/api/businesses/recently-removed") {
+        return jsonResponse({ businesses: removed ? [{ id: row.id, name: row.name, restoreUntil }] : [] });
+      }
+      return jsonResponse({ businesses: removed ? [] : [row] });
+    }) as typeof fetch;
+    seedStore([row]);
+    await mount();
+    await confirmDelete();
+
+    expect(useAppStore.getState().businesses).toEqual([]);
+    expect(screen.getByRole("region", { name: "Recently removed businesses" })).toBeTruthy();
+    expect(document.querySelector("time")?.getAttribute("datetime")).toBe(restoreUntil);
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Restore Workspace One" })); });
+
+    expect(calls).toContainEqual({ url: "/api/businesses/biz_1/restore", method: "POST", body: { action: "restore" } });
+    expect(screen.getByText("Business restored.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Recently removed businesses" })).toBeNull();
+    expect(useAppStore.getState().businesses.map((business) => business.id)).toEqual([row.id]);
+  });
+
   it("confirms absence from a fresh list before clearing the current business", async () => {
     const rows = [workspaceRow(), workspaceRow({ id: "biz_2", name: "Workspace Two" })];
     let removed = false;

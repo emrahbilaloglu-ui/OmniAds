@@ -305,6 +305,10 @@ export async function runMetaDecisionIgnoredMarker(input?: {
         FROM businesses business
         WHERE business.id = snapshot.business_id
           AND business.is_demo_business IS NOT TRUE
+          AND NOT EXISTS (
+            SELECT 1 FROM business_deletion_jobs j
+            WHERE j.business_ref_id = business.id AND j.hidden_at IS NOT NULL
+          )
       )
       -- Already answered? Per ACCOUNT, because two accounts may legitimately
       -- carry the same rec id and a response to one is not a response to the

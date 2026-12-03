@@ -3,7 +3,7 @@ import { runNotificationProducerIfDue } from "@/lib/notification-producer";
 import { NextRequest, NextResponse } from "next/server";
 import { assertSyncLaneEnabled } from "@/lib/sync/global-kill-switch";
 import { assertSyncGrowthBoundary } from "@/lib/sync/db-growth-fence";
-import { readActiveBusinesses } from "@/lib/sync/active-businesses";
+import { isBusinessAvailableForAutomaticWork, readActiveBusinesses } from "@/lib/sync/active-businesses";
 import { evaluateAndPersistGoogleAdsControlPlane } from "@/lib/google-ads/control-plane-runtime";
 import { enqueueMetaScheduledWork } from "@/lib/sync/meta-sync";
 import { enqueueGoogleAdsScheduledWork } from "@/lib/sync/google-ads-sync";
@@ -384,9 +384,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const businesses = businessRead.businesses;
+  const discoveredBusinesses = businessRead.businesses;
 
-  if (businesses.length === 0) {
+  if (discoveredBusinesses.length === 0) {
     // A genuine zero stays a success — unchanged.
     const duplicateAdReconciliation = await duplicateAdReconciliationPromise;
     return NextResponse.json({
@@ -405,7 +405,7 @@ export async function POST(request: NextRequest) {
   // business's six independent lanes against its finite connection pool.
   // Keep parallel lanes within one business, settle its receipt/freshness,
   // then advance. A failed business still cannot prevent the next one.
-  const syncBusiness = async (business: (typeof businesses)[number]) => {
+  const syncBusiness = async (business: (typeof discoveredBusinesses)[number]) => {
     const [gads, ga4, sc, metaScheduled, shopify, klaviyo] =
       await Promise.allSettled([
         enqueueGoogleAdsScheduledWork(business.id),
@@ -487,10 +487,22 @@ export async function POST(request: NextRequest) {
       }),
     };
   };
+  const businesses: typeof discoveredBusinesses = [];
+  const resultBusinessIds: string[] = [];
   const results: PromiseSettledResult<Awaited<ReturnType<typeof syncBusiness>>>[] = [];
-  for (const business of businesses) {
-    const [result] = await Promise.allSettled([syncBusiness(business)]);
-    results.push(result!);
+  for (const business of discoveredBusinesses) {
+    const [result] = await Promise.allSettled([(async () => {
+      if (!(await isBusinessAvailableForAutomaticWork(business.id))) return null;
+      businesses.push(business);
+      return syncBusiness(business);
+    })()]);
+    if (result.status === "fulfilled") {
+      if (result.value == null) continue;
+      results.push({ status: "fulfilled", value: result.value });
+    } else {
+      results.push(result);
+    }
+    resultBusinessIds.push(business.id);
   }
 
   const summary = results.map((r) =>
@@ -513,7 +525,7 @@ export async function POST(request: NextRequest) {
     if (result.status === "rejected") {
       return [
         {
-          businessId: businesses[index]?.id ?? null,
+          businessId: resultBusinessIds[index] ?? null,
           lanes: [{ lane: "business", message: String(result.reason) }],
         },
       ];
@@ -526,7 +538,7 @@ export async function POST(request: NextRequest) {
       ? [{ businessId: entry.businessId ?? null, lanes: entry.laneFailures }]
       : [];
   });
-  const attempted = businesses.length;
+  const attempted = results.length;
   const failed = businessFailures.length;
   const succeeded = attempted - failed;
   // A cron tick that enqueued cleanly still has outstanding work whenever any

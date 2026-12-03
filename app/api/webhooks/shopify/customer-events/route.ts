@@ -4,12 +4,14 @@ import { assertSyncGrowthBoundary } from "@/lib/sync/db-growth-fence";
 import { evaluateLaneAdmission } from "@/lib/sync/global-kill-switch";
 import { NextRequest, NextResponse } from "next/server";
 
-import { getDb } from "@/lib/db";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import { upsertShopifyCustomerEvents } from "@/lib/shopify/warehouse";
+import { withShopifyWebhookOwner } from "@/lib/shopify/webhook-owner";
 
 const SHOPIFY_CUSTOMER_EVENTS_REQUIRED_TABLES = [
   "provider_connections",
+  "businesses",
+  "business_deletion_jobs",
   "shopify_customer_events",
 ] as const;
 
@@ -181,28 +183,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const sql = getDb();
-    const integrationRows = (await sql`
-      SELECT business_id, provider_account_id
-      FROM provider_connections
-      WHERE provider = 'shopify'
-        AND status = 'connected'
-        AND provider_account_id = ${shopDomain}
-      LIMIT 1
-    `) as Array<{ business_id: string; provider_account_id: string }>;
-    const match = integrationRows[0] ?? null;
-    if (!match) {
+    // Pixel events are observations that cannot be backfilled. Keep receiving
+    // them during a pristine restore window without starting a sync or repair.
+    const ingested = await withShopifyWebhookOwner(
+      shopDomain,
+      (owner) => upsertShopifyCustomerEvents(buildEventRows({
+        businessId: owner.business_id,
+        providerAccountId: owner.provider_account_id,
+        payload,
+      })),
+      { allowPassiveRestoreWindow: true },
+    );
+    if (!ingested) {
       return NextResponse.json({ received: true, ignored: true }, { status: 202 });
     }
 
-    const rows = buildEventRows({
-      businessId: match.business_id,
-      providerAccountId: match.provider_account_id,
-      payload,
-    });
-    const written = await upsertShopifyCustomerEvents(rows);
-
-    return NextResponse.json({ received: true, written }, { status: 202 });
+    return NextResponse.json({ received: true, written: ingested.value }, { status: 202 });
   } catch (err) {
     console.error("[shopify-customer-events] ingest failed", err);
     return NextResponse.json(

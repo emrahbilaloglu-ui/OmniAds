@@ -1,4 +1,5 @@
 import { hashAdvisoryLock } from "@/lib/creative-decision-engine/jobs/advisory-lock";
+import type { PoolClient } from "pg";
 import { NATIVE_AD_ENGINE_VERSION } from "@/lib/creative-decision-engine/types";
 import { getDb, runDbTransaction, runPinnedDbTransaction } from "@/lib/db";
 import { runWithDbJitDisabled } from "@/lib/db-jit-scope";
@@ -593,6 +594,25 @@ async function assertErasureNativeProducerIdle(sql: ReturnType<typeof getDb>) {
 }
 
 export const BUSINESS_ERASURE_LOCK_NAMESPACE = 0x42555344;
+/** Legacy erasure jobs have no restore window. Callers use this only for
+ * selecting destructive work, never to infer whether a business is hidden. */
+export const BUSINESS_ERASURE_DUE_SQL = "(restore_until_at IS NULL OR restore_until_at<=statement_timestamp())";
+export const BUSINESS_ERASURE_PRISTINE_SQL = `(status='queued' AND attempts=0 AND archive_attempts=0
+  AND started_at IS NULL AND erasure_started_at IS NULL AND archive_state IS NULL)`;
+const BUSINESS_ERASURE_RUNNER_TABLES = ["sync_runner_leases", "google_ads_runner_leases"] as const;
+
+/** Only a positive, bounded observation can defer the initial claim. The
+ * destructive transaction still proves idleness under its writer locks. */
+export async function hasKnownBusinessErasureRunnerLease(client: Pick<PoolClient, "query">) {
+  const probes = BUSINESS_ERASURE_RUNNER_TABLES.map(table => `SELECT 1 FROM public.${table}
+    WHERE business_id=b.id AND lease_expires_at>clock_timestamp()`);
+  const result = await client.query<{ busy: boolean }>(`WITH owners AS MATERIALIZED (
+      SELECT id::text FROM public.businesses ORDER BY businesses.id LIMIT 256
+    ) SELECT EXISTS (SELECT 1 FROM owners b CROSS JOIN LATERAL (
+      ${probes.join(" UNION ALL ")} LIMIT 1
+    ) active_runner) AS busy`).catch(() => null);
+  return result?.rows[0]?.busy === true;
+}
 
 export async function deleteBusinessWithData(businessId: string,
   options: { client?: Parameters<typeof runPinnedDbTransaction>[0]["client"]; deadlineAtMs?: number } = {}): Promise<void> {
@@ -644,8 +664,10 @@ export async function deleteBusinessWithData(businessId: string,
     const [business] = await sql`SELECT id FROM businesses WHERE id=${businessId}::uuid FOR UPDATE`;
     if (!business) throw new BusinessDeletionError("not_found");
     let archivedInputKeys: ArchivedBusinessInputKey[] = [];
-    const [archiveJob] = await sql.query<{ archive_state: BusinessArchiveErasureState | null;hidden_at:string|null }>(
-      "SELECT archive_state,hidden_at::text FROM business_deletion_jobs WHERE business_ref_id=$1::uuid", [businessId]);
+    const [archiveJob] = await sql.query<{ archive_state: BusinessArchiveErasureState | null; hidden_at:string|null; due: boolean }>(
+      `SELECT archive_state,hidden_at::text,${BUSINESS_ERASURE_DUE_SQL} AS due
+       FROM business_deletion_jobs WHERE business_ref_id=$1::uuid`, [businessId]);
+    if (archiveJob && !archiveJob.due) throw new BusinessDeletionError("business_busy", ["business_deletion_retention"]);
     // A rollback may stop NEW preparation; it cannot discard an already durable
     // plan or its archived-only keys after their ciphertext has been removed.
     if (archiveJob?.archive_state || process.env.BUSINESS_ARCHIVE_ERASURE_ENABLED === "true"||process.env.NATIVE_COLD_REPLICA_REQUIRED==="true") {
@@ -690,7 +712,7 @@ export async function deleteBusinessWithData(businessId: string,
     // Enumerate only the small business directory, then use exact owner probes.
     const businessDirectory = await sql.query<{ id: string }>("SELECT id::text FROM businesses ORDER BY id LIMIT 257");
     if (businessDirectory.length>256) throw new BusinessDeletionError("business_busy");
-    for (const table of ["sync_runner_leases", "google_ads_runner_leases"]) {
+    for (const table of BUSINESS_ERASURE_RUNNER_TABLES) {
       if (!scopes.has(`public.${table}`)) continue;
       for (const business of businessDirectory) {
         const [lease] = await sql.query(`SELECT 1 FROM public.${identifier(table)} WHERE business_id=$1::text AND lease_expires_at>clock_timestamp() LIMIT 1`, [business.id]);

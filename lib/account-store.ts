@@ -498,7 +498,7 @@ export async function listInvitesByBusiness(businessId: string) {
 
 export async function getInviteByToken(token: string) {
   const readiness = await getDbSchemaReadiness({
-    tables: ["invites"],
+    tables: ["invites", "businesses", "business_deletion_jobs"],
   }).catch(() => null);
   if (!readiness?.ready) {
     return null;
@@ -517,8 +517,14 @@ export async function getInviteByToken(token: string) {
       accepted_at,
       invited_by_user_id,
       workspace_ids
-    FROM invites
-    WHERE token = ${token}
+    FROM invites i
+    WHERE i.token = ${token}
+      AND NOT EXISTS (
+        SELECT 1 FROM unnest(array_append(COALESCE(i.workspace_ids, '{}'::uuid[]), i.business_id)) target(id)
+        LEFT JOIN businesses b ON b.id = target.id
+        LEFT JOIN business_deletion_jobs j ON j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+        WHERE b.id IS NULL OR j.business_ref_id IS NOT NULL
+      )
     LIMIT 1
   `) as Array<{
     id: string;

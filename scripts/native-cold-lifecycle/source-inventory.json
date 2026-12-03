@@ -63,8 +63,8 @@
     },
     {
       "path": "lib/business-archive-erasure-worker.ts",
-      "sha256": "352ec3de7d1f3e76fc93a65d75f082c8941397cb1c87e503aa30d0aa53eaaef8",
-      "bytes": 8566
+      "sha256": "573eae57d685e75d05362fbc854d23b1f82835b7941309077e291dc14b0bcc5e",
+      "bytes": 9065
     },
     {
       "path": "lib/business-archive-erasure.ts",
@@ -78,8 +78,8 @@
     },
     {
       "path": "lib/business-deletion-jobs.ts",
-      "sha256": "bfb3fa2b7a9f67d366e7ce2c5af56e2cca2d92adb483428fedf8638d034512b6",
-      "bytes": 10018
+      "sha256": "5c99ce6b853ceb503ef29a4d6f1c93d3b47ad45ff312856cf2a37728ce4b28cf",
+      "bytes": 15218
     },
     {
       "path": "lib/business-deletion-native-evaluations.ts",
@@ -93,8 +93,8 @@
     },
     {
       "path": "lib/business-deletion.ts",
-      "sha256": "00bcdc3884a6834c8321a8626b6df07ecdfc00343a5bc8e4c72fbf795d797f35",
-      "bytes": 65685
+      "sha256": "f3f79f49b1aea565a2bcd5978e1795f91acbdbf5fb92c6b6f44eaac316e154b3",
+      "bytes": 67206
     },
     {
       "path": "lib/creative-decision-engine/ad-backtest-store.ts",
@@ -363,8 +363,8 @@
     },
     {
       "path": "lib/migrations.ts",
-      "sha256": "b295622bd827d35e76b82b3d9a170fd52e7d518e726cde055c03968361470289",
-      "bytes": 853041
+      "sha256": "0da63e9cb46ce4a26b0aa453e789d8d0c298a664d8fb02c268221fc58ade2886",
+      "bytes": 856034
     },
     {
       "path": "lib/native-cold-erasure.ts",
@@ -413,8 +413,8 @@
     },
     {
       "path": "lib/sync/raw-payload-compaction.ts",
-      "sha256": "7746909922aae30d35f5db2f65b4d965501ef12058cd2d633b14b32deff25ef7",
-      "bytes": 9250
+      "sha256": "caea327e94f837f8e6d556cda438c835182b35cbee613551f3f4d58f328f931e",
+      "bytes": 9316
     },
     {
       "path": "lib/sync/raw-payload-reusable-space.ts",
@@ -528,7 +528,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "0cb93e16ead0959e91bf6a090537fd9e284fa4f117cd585bd1a007f064bf20c7",
+      "sha256": "8c3c8f14c664a540252798ab51f52f3c28f0446734a3a24d4359809f08e9edbe",
       "bytes": 171064
     },
     {
@@ -608,8 +608,8 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/controller.ts",
-      "sha256": "4fcc8dcf0c478f700c56ec0497607c5baa445f30350ee250b277eeffeddced7a",
-      "bytes": 17018
+      "sha256": "fb1cf5def662ae2c3496bd92024e3f6040813e963b989ef575d29ba987cffcd3",
+      "bytes": 17411
     },
     {
       "path": "scripts/native-cold-lifecycle/files.ts",
@@ -847,5 +847,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "908e8efa31615156f7a5e329a3adfaf713348ab0f0beb19532068802f89db610"
+  "sourceInventorySha256": "6099dc9937a33f6fb16706ce4562e3a7abadb99e9077c04812160ba55f854443"
 }

@@ -1,3 +1,7 @@
+vi.mock("@/lib/sync/active-businesses", () => ({
+  isBusinessAvailableForAutomaticWork: vi.fn(async () => true),
+}));
+
 /**
  * D088 C3 — a projected budget row, executed through the ACTUAL manual route.
  *

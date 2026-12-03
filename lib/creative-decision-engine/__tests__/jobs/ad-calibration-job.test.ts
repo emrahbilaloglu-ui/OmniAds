@@ -5334,7 +5334,7 @@ async function freePort() {
 /**
  * A shell with no locale set is enough to make this seam unrunnable, and the
  * failure does not name itself: `pg_ctl` reports only "could not start server",
- * and the reason is in the cluster log the harness never printed --
+ * and the reason is in the cluster log --
  * "postmaster became multithreaded during startup", hinting at LC_ALL. On
  * macOS an empty LC_ALL sends the postmaster's locale lookup through a
  * thread-spawning path, and PostgreSQL refuses to run multithreaded.
@@ -5346,14 +5346,16 @@ async function freePort() {
  */
 const POSTGRES_ENV = { ...process.env, LC_ALL: "C", LANG: "C" };
 
-function run(command: string, args: string[]) {
+function run(command: string, args: string[], logFile?: string) {
   const result = spawnSync(command, args, {
     encoding: "utf8",
     env: POSTGRES_ENV,
   });
   if (result.status !== 0) {
+    const serverLog =
+      logFile && fs.existsSync(logFile) ? `\n${fs.readFileSync(logFile, "utf8")}` : "";
     throw new Error(
-      `${command} ${args.join(" ")} failed:\n${result.stdout}\n${result.stderr}`,
+      `${command} ${args.join(" ")} failed:\n${result.stdout}\n${result.stderr}${serverLog}`,
     );
   }
 }
@@ -5384,16 +5386,20 @@ async function withEphemeralPostgres(operation: (pool: Pool) => Promise<void>) {
       "--no-locale",
       "--encoding=UTF8",
     ]);
-    run(pgCtl, [
-      "-D",
-      dataDir,
-      "-l",
+    run(
+      pgCtl,
+      [
+        "-D",
+        dataDir,
+        "-l",
+        logFile,
+        "-o",
+        `-F -h 127.0.0.1 -p ${port} -c unix_socket_directories=''`,
+        "-w",
+        "start",
+      ],
       logFile,
-      "-o",
-      `-F -h 127.0.0.1 -p ${port}`,
-      "-w",
-      "start",
-    ]);
+    );
     started = true;
     run(createdb, [
       "-h",

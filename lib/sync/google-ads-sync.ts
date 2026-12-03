@@ -3314,19 +3314,6 @@ export function shouldRetryGoogleAdsEmptyCampaignDaily(input: {
   );
 }
 
-function isGoogleAdsFallbackCompatibleProductFailure(
-  failure: GoogleAdsReportMeta["failed_queries"][number],
-  meta: GoogleAdsWarehouseReportLike["meta"],
-) {
-  if (failure.query !== "product_performance") return false;
-  if (!meta?.query_names?.includes("product_performance_legacy")) return false;
-  return (
-    failure.category === "unsupported_query_shape" ||
-    failure.category === "unavailable_metric" ||
-    failure.category === "bad_query_shape"
-  );
-}
-
 function isGoogleAdsOptionalMetricFailure(
   failure: GoogleAdsReportMeta["failed_queries"][number],
 ) {
@@ -3369,20 +3356,10 @@ export function getGoogleAdsWarehouseFetchFailureReason(input: {
   const rowCount = Array.isArray(input.report?.rows)
     ? input.report.rows.length
     : 0;
-  const blockingFailures = failures.filter((failure) => {
-    if (
-      input.scope === "product_daily" &&
-      isGoogleAdsFallbackCompatibleProductFailure(failure, input.report?.meta)
-    ) {
-      return false;
-    }
-    if (rowCount > 0 && isGoogleAdsOptionalMetricFailure(failure)) {
-      return false;
-    }
-    return true;
-  });
-  if (blockingFailures.length === 0) return null;
-  const first = blockingFailures[0];
+  const first = failures.find((failure) =>
+    input.scope === "product_daily" || rowCount === 0 || !isGoogleAdsOptionalMetricFailure(failure),
+  );
+  if (!first) return null;
   // A raw HTTP 403/401 sometimes arrives without the gRPC status string
   // (apiStatus empty), which made the partition error read as a generic
   // "transient" failure and retry forever instead of dead-lettering as

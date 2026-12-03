@@ -1381,6 +1381,60 @@ async function verifyRetentionProgressAndCapacity(client: Client) {
   if (savedLane == null) delete process.env.ADSECUTE_SYNC_LANE_RETENTION_ENABLED;
   else process.env.ADSECUTE_SYNC_LANE_RETENTION_ENABLED = savedLane;
 
+  // A deleting batch also returns a resumable key. Use a one-row bound so
+  // neither the second deletion nor its preserved latest row fits in page one.
+  await client.query(
+    `INSERT INTO sync_release_gates (
+       build_id, environment, gate_kind, gate_scope, provider_scope,
+       decision_fingerprint, mode, base_result, verdict, summary,
+       evidence_json, emitted_at, last_seen_at, coalesced_count
+     )
+     SELECT 'resume-execute-' || keys.id, 'production', 'release_gate',
+            'release_readiness', 'meta', md5('resume' || keys.id || rows.offset_sec),
+            'block', 'pass', 'pass', 'resume', '{}'::jsonb,
+            stamp, stamp, 1
+     FROM (VALUES (1), (2)) AS keys(id)
+     CROSS JOIN (VALUES (0), (60)) AS rows(offset_sec)
+     CROSS JOIN LATERAL (
+       SELECT TIMESTAMPTZ '2019-12-30 00:00:00+00' +
+              make_interval(secs => keys.id + rows.offset_sec) AS stamp
+     ) AS stamps`,
+  );
+  const executeRetention = {
+    maxAgeDays: 1,
+    batchLimit: 1,
+    forceExecute: true,
+    env: {
+      ADSECUTE_SYNC_GLOBAL_ENABLED: "enabled",
+      ADSECUTE_SYNC_LANE_RETENTION_ENABLED: "enabled",
+    },
+  };
+  const firstExecuted = await runSyncGateRetentionPass({
+    ...executeRetention,
+    maxBatches: 1,
+  });
+  assert(
+    firstExecuted.deleted === 1 && !firstExecuted.completed && firstExecuted.nextCursor != null,
+    `A9: executing the first page lost its cursor: ${JSON.stringify(firstExecuted)}`,
+  );
+  const resumedExecution = await runSyncGateRetentionPass({
+    ...executeRetention,
+    maxBatches: 2,
+    cursor: firstExecuted.nextCursor,
+  });
+  const preserved = (
+    await client.query<{ build_id: string; seconds: number }>(
+      `SELECT build_id, EXTRACT(EPOCH FROM (emitted_at - TIMESTAMPTZ '2019-12-30 00:00:00+00'))::int AS seconds
+       FROM sync_release_gates WHERE build_id IN ('resume-execute-1', 'resume-execute-2')
+       ORDER BY build_id`,
+    )
+  ).rows;
+  assert(
+    resumedExecution.batches === 2 && resumedExecution.deleted === 1 &&
+      JSON.stringify(preserved.map((row) => row.seconds)) === "[61,62]",
+    `A9: resumed retention did not preserve exactly the latest two rows: ${JSON.stringify({ resumedExecution, preserved })}`,
+  );
+
   // CAPACITY. The heavy release-gate migration step rewrites this relation and
   // builds three indexes; it ran with no gate at all. With no physical sample
   // present the gate must refuse rather than proceed blind.

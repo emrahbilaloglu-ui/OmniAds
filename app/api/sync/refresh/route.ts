@@ -4,6 +4,12 @@ import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import { describeSyncSafetyRefusal } from "@/lib/sync/safety-refusal";
 import { assertSyncGrowthBoundary } from "@/lib/sync/db-growth-fence";
 import { assertSyncLaneEnabled } from "@/lib/sync/global-kill-switch";
+import {
+  acquireSyncRunnerLease,
+  releaseSyncRunnerLease,
+  renewSyncRunnerLease,
+} from "@/lib/sync/worker-health";
+import { createRunnerLeaseGuard } from "@/lib/sync/worker-runtime";
 import { requireInternalOrAdminSyncAccess, businessExists } from "@/lib/internal-sync-auth";
 import { logAdminAction } from "@/lib/admin-logger";
 import { runGoogleAdsRepairCycle, runMetaRepairCycle } from "@/lib/sync/provider-repair-engine";
@@ -56,6 +62,53 @@ function getRefreshKey(businessId: string, provider: string) {
 const DURABLE_REFRESH_REPORT_TYPE = "scheduled_refresh";
 const DURABLE_REFRESH_RANGE_KEY = "full";
 const DURABLE_REFRESH_LOCK_MINUTES = 5;
+const META_INLINE_RUNNER_LEASE_MINUTES = 2;
+const META_INLINE_RUNNER_RENEWAL_MS = (META_INLINE_RUNNER_LEASE_MINUTES * 60_000) / 2;
+
+async function consumeSingleDayMetaRefreshInline(businessId: string, refreshOwner: string) {
+  assertSyncLaneEnabled("meta_sync");
+  await assertSyncGrowthBoundary("meta_inline_refresh_consume", { fresh: true });
+
+  // The request lock deduplicates refreshes. Partition claims require the
+  // separate business/provider runner lease used by the normal Meta worker.
+  const lease = {
+    businessId,
+    providerScope: "meta",
+    leaseOwner: `meta-inline-refresh:${refreshOwner}`,
+    leaseMinutes: META_INLINE_RUNNER_LEASE_MINUTES,
+  };
+  if (!(await acquireSyncRunnerLease(lease))) return;
+
+  const guard = createRunnerLeaseGuard();
+  let renewal: Promise<void> | null = null;
+  const timer = setInterval(() => {
+    if (renewal || guard.isLeaseLost()) return;
+    renewal = renewSyncRunnerLease(lease)
+      .then((renewed) => {
+        if (!renewed) guard.markLeaseLost("runner_lease_conflict");
+      })
+      .catch(() => guard.markLeaseLost("runner_lease_renewal_failed"))
+      .finally(() => {
+        renewal = null;
+      });
+  }, META_INLINE_RUNNER_RENEWAL_MS);
+  timer.unref?.();
+
+  try {
+    await consumeMetaQueuedWork(businessId, {
+      runtimeWorkerId: lease.leaseOwner,
+      runtimeLeaseGuard: guard,
+    });
+  } finally {
+    clearInterval(timer);
+    await renewal;
+    await releaseSyncRunnerLease({
+      businessId,
+      providerScope: lease.providerScope,
+      leaseOwner: lease.leaseOwner,
+    }).catch(() => null);
+  }
+}
 const SYNC_REFRESH_COMMON_TABLES = [
   "provider_sync_jobs",
   "admin_audit_logs",
@@ -889,7 +942,7 @@ export async function POST(request: NextRequest) {
     typeof describeSyncSafetyRefusal
   > = null;
   if (explicitSingleDayMetaRefresh && !metaConsumerRunning) {
-    await Promise.resolve(consumeMetaQueuedWork(businessId)).catch((error) => {
+    await consumeSingleDayMetaRefreshInline(businessId, durableLockOwner).catch((error) => {
       // The inline consumer used to swallow every failure into a warn and the
       // route still answered 202 ok. A capacity refusal reported that way is
       // indistinguishable from work that ran.

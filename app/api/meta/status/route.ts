@@ -108,6 +108,7 @@ import { resolveSyncControlPlaneKey } from "@/lib/sync/control-plane-key";
 import { getSyncControlPlanePersistenceStatus } from "@/lib/sync/control-plane-persistence";
 import { buildSyncLagMetrics } from "@/lib/sync/lag-metrics";
 import { readThroughCache } from "@/lib/server-cache";
+import { newestObservation } from "@/lib/tier-zero-as-of";
 import type {
   MetaCoreSurfaceKey,
   MetaStatusResponse,
@@ -1820,8 +1821,12 @@ async function readMetaStatus(request: NextRequest) {
     queueHealth?.latestExtendedActivityAt ??
     queueHealth?.latestMaintenanceActivityAt ??
     null;
+  const metaProgressStates = META_STATE_SCOPES.flatMap((scope) => relevantStates(scope));
+  const latestSuccessfulSyncAt = connected && accountIds.length > 0
+    ? newestObservation(metaProgressStates.map((row) => row.latestSuccessfulSyncAt))
+    : null;
   const metaProgressEvidence = buildProviderProgressEvidence({
-    states: META_STATE_SCOPES.flatMap((scope) => relevantStates(scope)),
+    states: metaProgressStates,
     checkpointUpdatedAt: checkpointHealth?.latestCheckpointUpdatedAt ?? null,
     recentActivityWindowMinutes: 20,
     aggregation: "latest",
@@ -2282,6 +2287,7 @@ async function readMetaStatus(request: NextRequest) {
         },
       },
       assignedAccountIds: accountIds,
+      latestSuccessfulSyncAt,
       primaryAccountTimezone,
       currentDateInTimezone,
       currentCoreProgressPercent: effectiveCurrentCoreProgressPercent,

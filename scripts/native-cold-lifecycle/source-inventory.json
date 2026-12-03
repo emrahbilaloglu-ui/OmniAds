@@ -43,8 +43,8 @@
     },
     {
       "path": "app/api/meta/status/route.ts",
-      "sha256": "93cfd9df964c5f5a6e140f434d4934cd0996e4081c5e7ccc74505f93652fd1ce",
-      "bytes": 112464
+      "sha256": "03ae59812b64e2877f0db2cde1b94a25ffc6ea6f8eed0537caf78c6c42fca227",
+      "bytes": 112767
     },
     {
       "path": "docker-compose.yml",
@@ -338,8 +338,8 @@
     },
     {
       "path": "lib/meta/status-types.ts",
-      "sha256": "36ba69fc412cf91d961edb9123ba04a58cf13dc9f26b42403eea1782a0661f61",
-      "bytes": 20988
+      "sha256": "a1f85117a7e0e7e3c722878e53e1956a6b9edd2ef9977e4d0b17327802983056",
+      "bytes": 21104
     },
     {
       "path": "lib/meta/verification-timezone-observation.ts",
@@ -383,8 +383,8 @@
     },
     {
       "path": "lib/shopify/warehouse.ts",
-      "sha256": "d0129cf9c7fc67686314003f07f5cd7029a5602cb9459b5f697fc5445fcf67bd",
-      "bytes": 129607
+      "sha256": "066a4fd1ac65d0febf1ae54cafcc3334dc52b1a5ce2a4c7bda4ea620ec691282",
+      "bytes": 130274
     },
     {
       "path": "lib/sync/db-growth-fence.ts",
@@ -518,8 +518,8 @@
     },
     {
       "path": "scripts/ephemeral-postgres-controlled-experiment-registry-seam-child.ts",
-      "sha256": "db0c9c72ae017e99ff5fbb8b73729970d79b9221fa2a501fc38ba27f3d7cb9b5",
-      "bytes": 54016
+      "sha256": "b8e097eb9340132013056fb1ff4bed2d1746e0f00ee77772c89e38c323d01847",
+      "bytes": 54227
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
@@ -842,5 +842,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "44317ec712f6ca03196e481fac95a3762121ad2288012c89a7843be49dbad603"
+  "sourceInventorySha256": "e35d975db407e0adc872aaa604d8d53fcae64d2d5096d83b935fcf10480fd2cc"
 }

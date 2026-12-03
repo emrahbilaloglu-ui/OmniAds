@@ -288,6 +288,8 @@ export interface MetaStatusResponse {
   openIncidents?: number | null;
   domainReadiness?: ProviderDomainReadiness | null;
   assignedAccountIds: string[];
+  /** Most recent durable successful sync among the assigned accounts. */
+  latestSuccessfulSyncAt?: string | null;
   primaryAccountTimezone?: string | null;
   currentDateInTimezone?: string | null;
   d1TargetDate?: string | null;

@@ -634,12 +634,16 @@ describe("buildIntegrationsExactModel", () => {
     });
     const model = buildIntegrationsExactModel({
       views,
+      shopifyStatus: {
+        connected: true,
+        sync: { ordersRecent: { latestSuccessfulSyncAt: "2026-08-17T11:56:00.000Z" } },
+      } as ShopifyStatusResponse,
       connectableProviders: CONNECTABLE,
       logoFor,
       now: NOW,
     });
     expect(model.cards[0]!.meta).toBe(
-      "aurora-supply.myshopify.com · connected Mar 2 · fresh 4m ago",
+      "aurora-supply.myshopify.com · connected Mar 2 · last sync 4m ago",
     );
   });
 
@@ -651,7 +655,7 @@ describe("buildIntegrationsExactModel", () => {
       detailValue: "Not configured yet",
       accountValue: "—",
       connectedAt: undefined,
-      lastSyncValue: "—",
+      lastSyncValue: "2026-08-17T11:59:00.000Z",
     });
     const model = buildIntegrationsExactModel({
       views,

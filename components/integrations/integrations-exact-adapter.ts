@@ -4,6 +4,7 @@ import type { MetaStatusResponse } from "@/lib/meta/status-types";
 import type { SearchConsoleStatusResponse } from "@/lib/search-console-status";
 import type { ShopifyStatusResponse } from "@/lib/shopify/status";
 import type { ProviderReadCapability } from "@/lib/provider-read-capability";
+import { measuredAsOf } from "@/lib/tier-zero-as-of";
 import type {
   IntegrationProvider,
   ProviderViewState,
@@ -396,14 +397,15 @@ function formatConnectedDate(value: string | null | undefined): string | null {
   }).format(date);
 }
 
-function formatFreshness(
+function formatSyncAge(
   value: string | null | undefined,
   now: number,
 ): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  const minutes = Math.max(0, Math.round((now - date.getTime()) / 60_000));
+  const instant = measuredAsOf(value);
+  if (!instant) return null;
+  const ageMs = now - Date.parse(instant);
+  if (ageMs < 0) return null;
+  const minutes = Math.round(ageMs / 60_000);
   if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.round(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
@@ -416,20 +418,21 @@ function formatFreshness(
  * Any of the three the provider does not supply renders as an em-dash rather
  * than collapsing, so a card never implies a fact it does not have.
  */
-export function buildConnectedMetaLine(
+function buildConnectedMetaLine(
   view: ProviderViewState,
   now: number,
+  lastSuccessfulSyncAt: string | null | undefined,
 ): string {
   const identity =
     view.detailValue && view.detailValue !== "Not configured yet"
       ? view.detailValue
       : (view.accountValue && view.accountValue !== DASH ? view.accountValue : DASH);
   const connected = formatConnectedDate(view.connectedAt);
-  const fresh = formatFreshness(view.lastSyncValue, now);
+  const syncAge = formatSyncAge(lastSuccessfulSyncAt, now);
   return [
     identity,
     connected ? `connected ${connected}` : DASH,
-    fresh ? `fresh ${fresh}` : DASH,
+    syncAge ? `last sync ${syncAge}` : DASH,
   ].join(" · ");
 }
 
@@ -510,6 +513,7 @@ export interface IntegrationsExactAdapterInput {
   shopifyStatus?: ShopifyStatusResponse | null;
   ga4Status?: GoogleAnalyticsStatusResponse | null;
   searchConsoleStatus?: SearchConsoleStatusResponse | null;
+  klaviyoLastSyncAt?: string | null;
   /**
    * Effective read capability per provider, from `lib/provider-read-capability`.
    * Optional: a caller that supplies none leaves the cards on the stored rows.
@@ -526,6 +530,14 @@ export function buildIntegrationsExactModel(
   input: IntegrationsExactAdapterInput,
 ): IntegrationsExactModel {
   const now = input.now ?? Date.now();
+  const lastSuccessfulSyncAt = {
+    meta: input.metaStatus?.latestSuccessfulSyncAt,
+    google: input.googleStatus?.runtimeProgress?.latestSuccessfulScopeSyncAt,
+    shopify: input.shopifyStatus?.sync?.ordersRecent?.latestSuccessfulSyncAt,
+    ga4: input.ga4Status?.snapshotAt,
+    search_console: input.searchConsoleStatus?.snapshotAt,
+    klaviyo: input.klaviyoLastSyncAt,
+  } satisfies Record<IntegrationsLiveProvider, string | null | undefined>;
 
   const cards: IntegrationsCardModel[] = [];
   for (const provider of INTEGRATIONS_LIVE_ORDER) {
@@ -562,7 +574,11 @@ export function buildIntegrationsExactModel(
     const meta = syncing
       ? INTEGRATIONS_META_SYNCING
       : view.isConnected
-        ? buildConnectedMetaLine(view, now)
+        ? buildConnectedMetaLine(
+            view,
+            now,
+            capability?.canRead === false ? null : lastSuccessfulSyncAt[provider],
+          )
         : INTEGRATIONS_META_NOT_CONNECTED;
 
     // design 4345-4346: no button while syncing; otherwise exactly one, whose

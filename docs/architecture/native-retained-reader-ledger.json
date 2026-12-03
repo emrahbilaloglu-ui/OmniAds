@@ -323,7 +323,7 @@
     {
       "path": "scripts/ephemeral-postgres-controlled-experiment-registry-seam-child.ts",
       "role": "owned-fixture",
-      "sha256": "db0c9c72ae017e99ff5fbb8b73729970d79b9221fa2a501fc38ba27f3d7cb9b5",
+      "sha256": "b8e097eb9340132013056fb1ff4bed2d1746e0f00ee77772c89e38c323d01847",
       "retention": "Owned public/isolated fixture only; not live consumer completeness."
     },
     {
@@ -507,5 +507,5 @@
       "retention": "Preserve declared original date/account/job/tenant selections; operator source hash is not proof of live or transitive closure."
     }
   ],
-  "sourceInventorySha256": "afb855d12adc6931a7ffef243f0dea4cdfe7e5ac51e8bf42b59bfb76f337981a"
+  "sourceInventorySha256": "4dd5862e64a387e0c2144b81a449cbb7f12be9f260535e1a453c5be9d2ea9c04"
 }

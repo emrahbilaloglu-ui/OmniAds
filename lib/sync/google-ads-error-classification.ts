@@ -39,7 +39,7 @@ export function classifyGoogleAdsSyncFailure(input: {
   // Unknown detail remains retryable; human prose cannot create this verdict.
   const apiErrorCode = rawMessage.match(/\bapiErrorCode=([A-Z_]+)\b/)?.[1];
   if (/\bapiStatus=INVALID_ARGUMENT\b/.test(rawMessage) && apiErrorCode &&
-      /^(UNRECOGNIZED_FIELD|INVALID_FIELD_NAME|PROHIBITED_.*_CLAUSE|MISALIGNED_DATE_FOR_FILTER|DATE_RANGE_TOO_WIDE)$/.test(apiErrorCode)) {
+      /^(UNRECOGNIZED_FIELD|INVALID_FIELD_NAME|BAD_RESOURCE_TYPE_IN_FROM_CLAUSE|PROHIBITED_.*_CLAUSE|MISALIGNED_DATE_FOR_FILTER|DATE_RANGE_TOO_WIDE)$/.test(apiErrorCode)) {
     return { errorClass: "payload", terminal: true, retryDelayMinutes: 0,
       recoveryKind: "unknown", actionRequired: false,
       reasonCode: "google_ads_invalid_query_payload" };

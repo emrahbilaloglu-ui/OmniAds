@@ -34,7 +34,6 @@ import {
   buildKeywordCoreQuery,
   buildKeywordLookupQuery,
   buildKeywordQualityQuery,
-  buildProductPerformanceLegacyQuery,
   buildProductPerformanceQuery,
   buildSearchTermCoreQuery,
   type GoogleAdsNamedQuery,
@@ -2459,37 +2458,13 @@ export async function getGoogleAdsProductsReport(
   const { context, startDate, endDate } = resolved;
   const meta = createEmptyMeta(context.debug);
   const warehouseSyncMode = params.executionMode === "warehouse_sync";
-  const productsPrimary = await runNamedQuery(
+  // A completed shopping_performance_view query with zero rows is a valid
+  // result for the requested window. The current catalog is a separate read.
+  const products = await runNamedQuery(
     context,
     buildProductPerformanceQuery(startDate, endDate, warehouseSyncMode ? 5000 : 1000)
   );
-  const shouldFallbackToLegacy =
-    productsPrimary.rows.length === 0 || productsPrimary.failures.length > 0;
-  const productsLegacy = shouldFallbackToLegacy
-    ? await runNamedQuery(
-        context,
-        buildProductPerformanceLegacyQuery(startDate, endDate, warehouseSyncMode ? 5000 : 1000)
-      )
-    : {
-        rows: [],
-        failures: [],
-        query: buildProductPerformanceLegacyQuery(startDate, endDate, warehouseSyncMode ? 5000 : 1000),
-      };
-  mergeFailures(meta, productsPrimary);
-  mergeFailures(meta, productsLegacy);
-
-  const products =
-    productsPrimary.rows.length > 0
-      ? productsPrimary
-      : productsLegacy.rows.length > 0
-      ? productsLegacy
-      : productsPrimary;
-
-  if (productsPrimary.rows.length === 0 && productsLegacy.rows.length > 0) {
-    meta.warnings.push(
-      "Product feed is served via shopping_product_view fallback for this account."
-    );
-  }
+  mergeFailures(meta, products);
 
   const productMap = new Map<
     string,
@@ -2595,7 +2570,6 @@ export async function getGoogleAdsProductsReport(
     addDebugMeta(meta, "products", context, {
       date_range: { startDate, endDate },
       execution_mode: "warehouse_sync",
-      used_legacy_fallback: shouldFallbackToLegacy,
       warehouse_sync_short_circuit: true,
     });
     finalizeMeta(meta);
@@ -2653,7 +2627,6 @@ export async function getGoogleAdsProductsReport(
   addDebugMeta(meta, "products", context, {
     date_range: { startDate, endDate },
     execution_mode: warehouseSyncMode ? "warehouse_sync" : "default",
-    used_legacy_fallback: shouldFallbackToLegacy,
   });
   finalizeMeta(meta);
 

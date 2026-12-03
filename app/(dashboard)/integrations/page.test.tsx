@@ -172,6 +172,22 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("/integrations route", () => {
+  it("shows the last successful Meta data sync despite a recent connection update and failed run", () => {
+    const now = Date.now();
+    integrationsState.domainsByBusinessId = { biz_1: connectDomains(["meta"]) };
+    statusState.meta = {
+      connected: true,
+      state: "stale",
+      latestSuccessfulSyncAt: new Date(now - 42 * 24 * 60 * 60_000).toISOString(),
+      latestSync: { status: "failed", finishedAt: new Date(now).toISOString() },
+    } as MetaStatusResponse;
+
+    const { container } = render(<IntegrationsPage />);
+    const card = container.querySelector<HTMLElement>('article[data-provider="meta"]')!;
+    expect(within(card).getByText(/last sync 42d ago/)).toBeTruthy();
+    expect(within(card).queryByText(/fresh \d+m ago/)).toBeNull();
+  });
+
   it("renders the design's six live cards in order with no banner between header and grid", () => {
     const { container } = render(<IntegrationsPage />);
     const cards = container.querySelectorAll("article[data-provider]");

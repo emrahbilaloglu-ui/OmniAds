@@ -48,6 +48,12 @@ vi.mock("@/lib/sync/meta-sync", () => ({
   syncMetaToday: vi.fn(),
 }));
 
+vi.mock("@/lib/sync/worker-health", () => ({
+  acquireSyncRunnerLease: vi.fn(),
+  releaseSyncRunnerLease: vi.fn(),
+  renewSyncRunnerLease: vi.fn(),
+}));
+
 vi.mock("@/lib/sync/shopify-sync", () => ({
   syncShopifyCommerceReports: vi.fn(),
 }));
@@ -87,6 +93,7 @@ const internalAuth = await import("@/lib/internal-sync-auth");
 const googleAdsSync = await import("@/lib/sync/google-ads-sync");
 const metaSync = await import("@/lib/sync/meta-sync");
 const shopifySync = await import("@/lib/sync/shopify-sync");
+const workerHealth = await import("@/lib/sync/worker-health");
 const adminLogger = await import("@/lib/admin-logger");
 const db = await import("@/lib/db");
 const schemaReadiness = await import("@/lib/db-schema-readiness");
@@ -226,6 +233,9 @@ describe("POST /api/sync/refresh", () => {
     delete (globalThis as typeof globalThis & { __syncRefreshInFlightKeys?: Set<string> })
       .__syncRefreshInFlightKeys;
     vi.mocked(internalAuth.businessExists).mockResolvedValue(true);
+    vi.mocked(workerHealth.acquireSyncRunnerLease).mockResolvedValue(true);
+    vi.mocked(workerHealth.releaseSyncRunnerLease).mockResolvedValue(undefined);
+    vi.mocked(workerHealth.renewSyncRunnerLease).mockResolvedValue(true);
     vi.mocked(schemaReadiness.getDbSchemaReadiness).mockResolvedValue({
       ready: true,
       missingTables: [],
@@ -499,7 +509,147 @@ describe("POST /api/sync/refresh", () => {
       endDate: "2026-04-05",
       triggerSource: "manual_refresh",
     });
-    expect(metaSync.consumeMetaQueuedWork).toHaveBeenCalledWith("biz");
+    const [lease] = vi.mocked(workerHealth.acquireSyncRunnerLease).mock.calls[0]!;
+    expect(lease).toEqual({
+      businessId: "biz",
+      providerScope: "meta",
+      leaseOwner: expect.stringMatching(/^meta-inline-refresh:[a-f0-9-]+$/),
+      leaseMinutes: 2,
+    });
+    expect(metaSync.consumeMetaQueuedWork).toHaveBeenCalledWith("biz", {
+      runtimeWorkerId: lease.leaseOwner,
+      runtimeLeaseGuard: expect.objectContaining({
+        isLeaseLost: expect.any(Function),
+        getLeaseLossReason: expect.any(Function),
+      }),
+    });
+    expect(workerHealth.acquireSyncRunnerLease).toHaveBeenCalledBefore(vi.mocked(metaSync.consumeMetaQueuedWork));
+    expect(workerHealth.releaseSyncRunnerLease).toHaveBeenCalledWith({
+      businessId: "biz",
+      providerScope: "meta",
+      leaseOwner: lease.leaseOwner,
+    });
+    expect(metaSync.consumeMetaQueuedWork).toHaveBeenCalledBefore(vi.mocked(workerHealth.releaseSyncRunnerLease));
+    expect(dbGrowthFence.assertSyncGrowthBoundary).toHaveBeenCalledWith(
+      "meta_inline_refresh_consume", { fresh: true },
+    );
+  });
+
+  it("leaves an already-owned Meta runner lease alone and returns queued work as processing", async () => {
+    vi.mocked(internalAuth.requireInternalOrAdminSyncAccess).mockResolvedValue({
+      kind: "internal",
+    });
+    vi.mocked(metaSync.syncMetaRepairRange).mockResolvedValue({
+      businessId: "biz", attempted: 1, succeeded: 1, failed: 0, skipped: false,
+    } as never);
+    vi.mocked(metaSync.getMetaSelectedRangeTruthReadiness).mockResolvedValue({
+      truthReady: false,
+      state: "processing",
+      verificationState: "processing",
+    } as never);
+    vi.mocked(workerHealth.acquireSyncRunnerLease).mockResolvedValue(false);
+
+    const response = await POST(buildRequest({
+      businessId: "biz",
+      provider: "meta",
+      mode: "finalize_range",
+      startDate: "2026-04-05",
+      endDate: "2026-04-05",
+    }));
+
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ status: "processing" });
+    expect(workerHealth.acquireSyncRunnerLease).toHaveBeenCalledTimes(1);
+    expect(metaSync.consumeMetaQueuedWork).not.toHaveBeenCalled();
+    expect(workerHealth.renewSyncRunnerLease).not.toHaveBeenCalled();
+    expect(workerHealth.releaseSyncRunnerLease).not.toHaveBeenCalled();
+  });
+
+  it("marks the inline consumer's lease lost when a renewal is refused", async () => {
+    vi.useFakeTimers();
+    const inlineStarted = deferred<NonNullable<Parameters<typeof metaSync.consumeMetaQueuedWork>[1]>>();
+    const inlineFinished = deferred<void>();
+    vi.mocked(internalAuth.requireInternalOrAdminSyncAccess).mockResolvedValue({
+      kind: "internal",
+    });
+    vi.mocked(metaSync.syncMetaRepairRange).mockResolvedValue({
+      businessId: "biz", attempted: 1, succeeded: 1, failed: 0, skipped: false,
+    } as never);
+    vi.mocked(metaSync.consumeMetaQueuedWork).mockImplementation(async (_businessId, options) => {
+      if (!options) throw new Error("inline runner options are required");
+      inlineStarted.resolve(options);
+      await inlineFinished.promise;
+      return { businessId: "biz", attempted: 0, succeeded: 0, failed: 1, skipped: false };
+    });
+    vi.mocked(workerHealth.renewSyncRunnerLease).mockResolvedValue(false);
+    const pendingResponse = POST(buildRequest({
+      businessId: "biz",
+      provider: "meta",
+      mode: "finalize_range",
+      startDate: "2026-04-05",
+      endDate: "2026-04-05",
+    }));
+
+    try {
+      const options = await inlineStarted.promise;
+      expect(options.runtimeLeaseGuard?.isLeaseLost()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(workerHealth.renewSyncRunnerLease).toHaveBeenCalledWith(
+        vi.mocked(workerHealth.acquireSyncRunnerLease).mock.calls[0]![0],
+      );
+      expect(options.runtimeLeaseGuard?.isLeaseLost()).toBe(true);
+      expect(options.runtimeLeaseGuard?.getLeaseLossReason()).toBe("runner_lease_conflict");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(workerHealth.renewSyncRunnerLease).toHaveBeenCalledTimes(1);
+    } finally {
+      inlineFinished.resolve();
+      await pendingResponse;
+      vi.useRealTimers();
+    }
+
+    expect(workerHealth.releaseSyncRunnerLease).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases its Meta runner lease when inline consumption is refused by capacity", async () => {
+    vi.mocked(internalAuth.requireInternalOrAdminSyncAccess).mockResolvedValue({
+      kind: "internal",
+    });
+    vi.mocked(metaSync.syncMetaRepairRange).mockResolvedValue({
+      businessId: "biz", attempted: 1, succeeded: 1, failed: 0, skipped: false,
+    } as never);
+    vi.mocked(metaSync.consumeMetaQueuedWork).mockRejectedValue(
+      new dbGrowthFence.DbGrowthFenceRefusal({
+        allowed: false,
+        reason: "physical_free_space_low",
+        warning: false,
+        databaseBytes: 1,
+        databaseBudgetBytes: 2,
+        tableBytes: {},
+        offender: null,
+        evaluatedAt: new Date(0).toISOString(),
+        errorMessage: "disk full",
+        overridden: false,
+        physical: null,
+      }, "meta_consume_queued_work"),
+    );
+
+    const response = await POST(buildRequest({
+      businessId: "biz",
+      provider: "meta",
+      mode: "finalize_range",
+      startDate: "2026-04-05",
+      endDate: "2026-04-05",
+    }));
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: "capacity_refused" });
+    expect(workerHealth.releaseSyncRunnerLease).toHaveBeenCalledWith({
+      businessId: "biz",
+      providerScope: "meta",
+      leaseOwner: vi.mocked(workerHealth.acquireSyncRunnerLease).mock.calls[0]![0].leaseOwner,
+    });
   });
 
   it("returns not found for unknown businesses", async () => {

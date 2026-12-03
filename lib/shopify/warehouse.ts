@@ -1165,7 +1165,7 @@ async function upsertShopifyPayloadArchives(
           source_updated_at timestamptz
         )
       )
-      INSERT INTO shopify_entity_payload_archives (
+      INSERT INTO shopify_entity_payload_archives AS archive (
         business_id,
         business_ref_id,
         provider_account_id,
@@ -1202,14 +1202,32 @@ async function upsertShopifyPayloadArchives(
         AND entity_id IS NOT NULL
         AND payload_hash IS NOT NULL
       ON CONFLICT (business_id, provider_account_id, shop_id, entity_type, entity_id) DO UPDATE SET
-        business_ref_id = COALESCE(EXCLUDED.business_ref_id, shopify_entity_payload_archives.business_ref_id),
-        provider_account_ref_id = COALESCE(EXCLUDED.provider_account_ref_id, shopify_entity_payload_archives.provider_account_ref_id),
-        parent_entity_id = COALESCE(EXCLUDED.parent_entity_id, shopify_entity_payload_archives.parent_entity_id),
+        business_ref_id = COALESCE(EXCLUDED.business_ref_id, archive.business_ref_id),
+        provider_account_ref_id = COALESCE(EXCLUDED.provider_account_ref_id, archive.provider_account_ref_id),
+        parent_entity_id = COALESCE(EXCLUDED.parent_entity_id, archive.parent_entity_id),
         payload_hash = EXCLUDED.payload_hash,
         payload_json = EXCLUDED.payload_json,
-        source_snapshot_id = COALESCE(EXCLUDED.source_snapshot_id, shopify_entity_payload_archives.source_snapshot_id),
-        source_updated_at = GREATEST(COALESCE(shopify_entity_payload_archives.source_updated_at, EXCLUDED.source_updated_at), EXCLUDED.source_updated_at),
+        source_snapshot_id = COALESCE(EXCLUDED.source_snapshot_id, archive.source_snapshot_id),
+        source_updated_at = GREATEST(archive.source_updated_at, EXCLUDED.source_updated_at),
         updated_at = now()
+      -- Sync and delivery state track observations. The archive clock tracks changes.
+      WHERE ROW(
+        archive.business_ref_id,
+        archive.provider_account_ref_id,
+        archive.parent_entity_id,
+        archive.payload_hash,
+        archive.payload_json,
+        archive.source_snapshot_id,
+        archive.source_updated_at
+      ) IS DISTINCT FROM ROW(
+        COALESCE(EXCLUDED.business_ref_id, archive.business_ref_id),
+        COALESCE(EXCLUDED.provider_account_ref_id, archive.provider_account_ref_id),
+        COALESCE(EXCLUDED.parent_entity_id, archive.parent_entity_id),
+        EXCLUDED.payload_hash,
+        EXCLUDED.payload_json,
+        COALESCE(EXCLUDED.source_snapshot_id, archive.source_snapshot_id),
+        GREATEST(archive.source_updated_at, EXCLUDED.source_updated_at)
+      )
     `,
     [JSON.stringify(rows)],
   );

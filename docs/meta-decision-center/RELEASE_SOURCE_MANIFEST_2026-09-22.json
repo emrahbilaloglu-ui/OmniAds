@@ -1,5 +1,5 @@
 {
-  "manifestHash": "ab63d4d793cc065ad9a6f1a36e768779830937ef07e1e8869a9a2c31c049062c",
+  "manifestHash": "4a91bfb80292a24e6e3e293fdd1bec6932ed7355593417b65121831fbf3bcba5",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -4132,7 +4132,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "8bd6ed7ebdec5156d3205938f5f1e1aa46a07c59708f0e30a965233ac82c7c7f"
+      "sha256": "61c5b72bf1e27bc18db1fd3dc981e6d1b2a9ba8683326045d44706f192b95682"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

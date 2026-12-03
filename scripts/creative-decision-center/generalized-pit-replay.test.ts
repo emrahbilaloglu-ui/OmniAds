@@ -1822,6 +1822,8 @@ describe("generalized PIT replay — frozen package drift ledger", () => {
     // evidence. The frozen replay has no such receipt; the semantic assertion
     // below still verifies its only re-derived difference is role analysis.
     "lib/creative-decision-engine/engine.ts",
+    // Workspace removal excludes hidden businesses from scheduled discovery.
+    "lib/creative-decision-engine/feature-flags.ts",
     // The 2026-09-21 recommendation-readiness repair separates a supported
     // economic Cut from permission to execute when campaign role is unknown.
     "lib/creative-decision-engine/campaign-label-guard.ts",

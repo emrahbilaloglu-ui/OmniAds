@@ -1,5 +1,5 @@
 {
-  "manifestHash": "3a5acdc6dd80cd00c06e645a9775d8137e1d00e87ed92dffbaf912265fb9d84c",
+  "manifestHash": "2d64d4eb72a62b8819c113c6217b68f6cbb815579e56424e76ae15cd75e0ea6f",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -3436,7 +3436,7 @@
     },
     {
       "path": "scripts/creative-decision-center/generalized-pit-replay.test.ts",
-      "sha256": "eb2619ecd17421bbd38ac611caebf6b371bc9048cad097f9c4ab2ec9211ff52f"
+      "sha256": "1ffb9dc9bc9398ad3c39e4ec59c97014fb4630f1ccace6f616e7dfd6bfb8b176"
     },
     {
       "path": "scripts/creative-decision-center/generate-demo-native-canonical-fixture.ts",

@@ -2,7 +2,6 @@ import { getDb, runDbTransaction } from "@/lib/db";
 import {
   getIntegration,
   providerConnectionGenerationTokenFromIntegration,
-  upsertIntegration,
 } from "@/lib/integrations";
 import { GOOGLE_CONFIG } from "@/lib/oauth/google-config";
 import { SEARCH_CONSOLE_REQUIRED_GOOGLE_SCOPE } from "@/lib/provider-read-capability";
@@ -169,12 +168,12 @@ export async function verifySearchConsoleReconnectGrant(
   return { accessToken, refreshToken, tokenExpiresAt, scopes: scopes.join(" ") };
 }
 
-export async function persistSearchConsoleReconnect(
+export async function withLockedSearchConsoleReconnect<TResult>(
   businessId: string,
   context: ReconnectContext,
-  grant: VerifiedGrant,
-): Promise<void> {
-  await runDbTransaction(async () => {
+  apply: (current: ReconnectContext) => Promise<TResult>,
+): Promise<TResult> {
+  return runDbTransaction(async () => {
     const sql = getDb();
     // Search Console selection locks its connection before Google authority.
     // Use the same order and re-read both after acquiring those locks.
@@ -193,14 +192,6 @@ export async function persistSearchConsoleReconnect(
     ) {
       throw new SearchConsoleReconnectError("changed");
     }
-    await upsertIntegration({
-      businessId,
-      provider: "google",
-      status: "connected",
-      providerAccountId: current.subject,
-      providerAccountName: current.googleName,
-      expectedConnectionGeneration: context.state.googleGeneration,
-      ...grant,
-    });
+    return apply(current);
   });
 }

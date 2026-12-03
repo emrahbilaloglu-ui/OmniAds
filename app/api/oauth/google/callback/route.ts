@@ -11,11 +11,11 @@ import { logRuntimeDebug } from "@/lib/runtime-logging";
 import {
   isSearchConsoleReconnectState,
   matchesSearchConsoleReconnectState,
-  persistSearchConsoleReconnect,
   readSearchConsoleReconnectContext,
   SearchConsoleReconnectError,
   type SearchConsoleReconnectState,
   verifySearchConsoleReconnectGrant,
+  withLockedSearchConsoleReconnect,
 } from "@/lib/oauth/search-console-reconnect";
 
 const searchConsoleReconnectMessages = {
@@ -210,7 +210,15 @@ export async function GET(request: NextRequest) {
 
     if (reconnectContext) {
       const grant = await verifySearchConsoleReconnectGrant(reconnectContext, tokenRes.ok, tokenData);
-      await persistSearchConsoleReconnect(businessId, reconnectContext, grant);
+      await withLockedSearchConsoleReconnect(businessId, reconnectContext, (current) => upsertIntegration({
+        businessId,
+        provider: "google",
+        status: "connected",
+        providerAccountId: current.subject,
+        providerAccountName: current.googleName,
+        expectedConnectionGeneration: current.state.googleGeneration,
+        ...grant,
+      }));
       return redirectAfterGoogleOAuth(buildFrontendCallbackUrl({
         provider: "search_console",
         status: "success",

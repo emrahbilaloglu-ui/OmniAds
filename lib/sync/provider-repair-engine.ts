@@ -1,4 +1,5 @@
 import {
+  enqueueGoogleAdsAdvisorGapRepairs,
   enqueueGoogleAdsScheduledWork,
   refreshGoogleAdsSyncStateForBusiness,
   syncGoogleAdsRange,
@@ -419,10 +420,8 @@ async function buildGoogleAdvisorRecentGapRepairs(input: {
   const [repairs, freshness] = await Promise.all([
     Promise.all(
       scopes.map(async (scope) => {
-        // DATA AVAILABILITY. A date with zero rows needs a first fetch whatever
-        // its freshness, so this planner legitimately reads row existence and
-        // is deliberately unchanged. It is the CONCLUSION drawn when it finds
-        // nothing — "the window is fine" — that moved to the evidence below.
+        // Coverage accepts a completed partition even when its provider
+        // response was empty. Recency is established separately below.
         const coveredDates = new Set(
           await googleAdsWarehouse
             .getGoogleAdsCoveredDates({
@@ -662,25 +661,13 @@ export async function runGoogleAdsRepairCycle(
         ),
       )
     : [];
-  const queuedRecentGapRepairs = repairAdmissionAllowed
-    ? await Promise.all(
-        advisorRecentGapRepairs.repairs.flatMap((repair) =>
-          repair.ranges.map((range) =>
-            syncGoogleAdsRange({
-              businessId,
-              startDate: range.startDate,
-              endDate: range.endDate,
-              syncType: "repair_window",
-              triggerSource:
-                range.startDate === range.endDate
-                  ? `repair_recent_day:${repair.scope}`
-                  : `repair_recent_window:${repair.scope}`,
-              scopes: [repair.scope],
-            }).catch(() => null),
-          ),
-        ),
-      )
-    : [];
+  const queuedRecentGapRepairs = repairAdmissionAllowed && advisorRecentGapRepairs.repairs.length > 0
+    ? await enqueueGoogleAdsAdvisorGapRepairs({
+        businessId,
+        startDate: advisorRecentGapRepairs.advisorWindowStart,
+        endDate: advisorRecentGapRepairs.advisorWindowEnd,
+      }).catch(() => null)
+    : null;
   await refreshGoogleAdsSyncStateForBusiness({
     businessId,
     scopes: ["account_daily", "campaign_daily", "search_term_daily", "product_daily"],
@@ -896,10 +883,10 @@ export async function runGoogleAdsRepairCycle(
           missingDates: entry.missingDates,
           ranges: entry.ranges,
         })),
-        queuedRecentGapRepairs: queuedRecentGapRepairs.filter(Boolean).length,
+        queuedRecentGapRepairs: queuedRecentGapRepairs?.queuedRecent ?? 0,
         /**
          * The freshness verdict behind this cycle's recency claim. An empty
-         * `recentGapRepairScopes` means "no zero-row day", nothing more — read
+         * `recentGapRepairScopes` means coverage exists, nothing more — read
          * these fields for whether the window is actually settled.
          */
         recentSurfaceFreshness: advisorRecentGapRepairs.freshness,

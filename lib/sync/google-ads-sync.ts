@@ -2283,7 +2283,13 @@ export async function getGoogleAdsFullSyncPriorityState(input: {
 async function enqueueGoogleAdsRecentRepairPartitions(input: {
   businessId: string;
   policy: Awaited<ReturnType<typeof getGoogleAdsIncidentPolicy>>;
+  advisorWindow?: { startDate: string; endDate: string };
 }) {
+  const advisorWindow = input.advisorWindow;
+  const handleCoverageReadError = (error: unknown): string[] => {
+    if (advisorWindow) throw error;
+    return [];
+  };
   const emptyGapCounts = Object.fromEntries(
     GOOGLE_ADS_RECENT_SELF_HEAL_SCOPES.map((scope) => [scope, 0]),
   ) as Record<GoogleAdsWarehouseScope, number>;
@@ -2296,7 +2302,7 @@ async function enqueueGoogleAdsRecentRepairPartitions(input: {
   }
 
   const accountIds = await getConnectedAssignedGoogleAccounts(input.businessId).catch(
-    () => [],
+    handleCoverageReadError,
   );
   if (accountIds.length === 0) {
     return {
@@ -2305,36 +2311,46 @@ async function enqueueGoogleAdsRecentRepairPartitions(input: {
     };
   }
 
-  const { yesterday } = await computeHistoricalTargets(input.businessId);
-  const recentStart = addDaysToIsoDate(
-    yesterday,
-    -(GOOGLE_ADS_RECENT_EXTENDED_RECOVERY_DAYS - 1),
-  );
+  const recentEnd = advisorWindow?.endDate ??
+    (await computeHistoricalTargets(input.businessId)).yesterday;
+  const recentStart = advisorWindow?.startDate ??
+    addDaysToIsoDate(recentEnd, -(GOOGLE_ADS_RECENT_EXTENDED_RECOVERY_DAYS - 1));
+  const scopes = advisorWindow
+    ? GOOGLE_ADS_ADVISOR_PRIMARY_PRIORITY_SCOPES
+    : GOOGLE_ADS_RECENT_SELF_HEAL_SCOPES;
   const gapCountsByScope = { ...emptyGapCounts };
   let queuedRecent = 0;
 
   for (const providerAccountId of accountIds) {
-    for (const scope of GOOGLE_ADS_RECENT_SELF_HEAL_SCOPES) {
+    const boundary = advisorWindow
+      ? await resolveTrustedGoogleAdsBoundary({ businessId: input.businessId, providerAccountId })
+      : null;
+    if (advisorWindow && !boundary) continue;
+    const endDate = boundary && boundary.previousDate < recentEnd
+      ? boundary.previousDate
+      : recentEnd;
+    if (endDate < recentStart) continue;
+    for (const scope of scopes) {
       const [coveredDates, activeDates] = await Promise.all([
         getGoogleAdsCoveredDates({
           scope,
           businessId: input.businessId,
           providerAccountId,
           startDate: recentStart,
-          endDate: yesterday,
-        }).catch(() => []),
+          endDate,
+        }).catch(handleCoverageReadError),
         getGoogleAdsPartitionDates({
           businessId: input.businessId,
           providerAccountId,
           lane: "extended",
           scope,
           startDate: recentStart,
-          endDate: yesterday,
-          statuses: [...getGoogleAdsGapPlannerBlockingStatuses()],
-        }).catch(() => []),
+          endDate,
+          statuses: advisorWindow ? undefined : getGoogleAdsGapPlannerBlockingStatuses(),
+        }).catch(handleCoverageReadError),
       ]);
       const blocked = new Set([...coveredDates, ...activeDates]);
-      const missingDates = enumerateDays(recentStart, yesterday, true).filter(
+      const missingDates = enumerateDays(recentStart, endDate, true).filter(
         (date) => !blocked.has(date),
       );
       gapCountsByScope[scope] += missingDates.length;
@@ -2353,7 +2369,7 @@ async function enqueueGoogleAdsRecentRepairPartitions(input: {
           priority: 25,
           source: "recent_recovery",
           attemptCount: 0,
-        }).catch(() => null);
+        }, advisorWindow ? { insertOnly: true } : undefined).catch(() => null);
         if (row?.id) {
           queuedRecent++;
           queuedForScope++;
@@ -2366,6 +2382,24 @@ async function enqueueGoogleAdsRecentRepairPartitions(input: {
     queuedRecent,
     gapCountsByScope,
   };
+}
+
+export async function enqueueGoogleAdsAdvisorGapRepairs(input: {
+  businessId: string;
+  startDate: string;
+  endDate: string;
+}) {
+  assertSyncLaneEnabled("cron_enqueue");
+  assertSyncLaneEnabled("google_sync");
+  await assertSyncGrowthBoundary("google_enqueue_advisor_gap_repairs", { fresh: true });
+  const policy = await getGoogleAdsIncidentPolicy({ businessId: input.businessId });
+  // The durable consumer records a completed empty response. Inline range repair
+  // wrote neither daily rows nor a successful partition for that same response.
+  return enqueueGoogleAdsRecentRepairPartitions({
+    businessId: input.businessId,
+    policy,
+    advisorWindow: { startDate: input.startDate, endDate: input.endDate },
+  });
 }
 
 function isGoogleAdsRecentRepairScope(scope: GoogleAdsWarehouseScope) {

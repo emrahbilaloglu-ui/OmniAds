@@ -676,6 +676,28 @@ describe("google ads warehouse ownership safety", () => {
     expect(query).toContain("WHERE NOT (");
   });
 
+  it("enqueues a missing advisor partition without refreshing an existing checkpoint", async () => {
+    const sql = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      expect(strings.join("?")).toContain(") AND NOT ?");
+      expect(values.at(-1)).toBe(true);
+      return [{ id: "partition-new", status: "queued" }];
+    });
+    vi.mocked(db.getDb).mockReturnValue(sql as never);
+
+    await expect(queueGoogleAdsSyncPartition({
+      businessId: "biz-1",
+      providerAccountId: "acct-1",
+      lane: "extended",
+      scope: "product_daily",
+      partitionDate: "2026-04-01",
+      status: "queued",
+      priority: 25,
+      source: "recent_recovery",
+      attemptCount: 0,
+    }, { insertOnly: true })).resolves.toEqual({ id: "partition-new", status: "queued" });
+    expect(sql).toHaveBeenCalledTimes(1);
+  });
+
   it("quarantines queued Google Ads terminal action-required partitions", async () => {
     const queries: string[] = [];
     const sql = vi.fn(async (strings: TemplateStringsArray) => {

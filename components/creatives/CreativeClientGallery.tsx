@@ -14,6 +14,7 @@ const COPY = {
     period: "Date range",
     days: "{n} days",
     custom: "Custom dates",
+    referencePeriod: "Target period",
     start: "Start date",
     end: "End date",
     apply: "Apply",
@@ -25,7 +26,7 @@ const COPY = {
     purchases: "Meta-attributed purchases",
     first: "First observed in period",
     seen: "{n} verified delivery days",
-    target: "Shared reference",
+    target: "Sender’s reference",
     compare: "Compare",
     remove: "Remove from comparison",
     comparison: "Creative comparison",
@@ -37,7 +38,7 @@ const COPY = {
       below_target: "Below target",
       insufficient_data: "Insufficient data",
       partial_data: "Partial data",
-      no_target: "Target undefined",
+      no_target: "No target for this period",
     },
   },
   tr: {
@@ -45,6 +46,7 @@ const COPY = {
     period: "Tarih aralığı",
     days: "{n} gün",
     custom: "Özel tarihler",
+    referencePeriod: "Hedef dönemi",
     start: "Başlangıç tarihi",
     end: "Bitiş tarihi",
     apply: "Uygula",
@@ -56,7 +58,7 @@ const COPY = {
     purchases: "Meta’nın atfettiği satın alma",
     first: "Dönemde ilk görülen yayın",
     seen: "{n} doğrulanmış yayın günü",
-    target: "Paylaşılan hedef",
+    target: "Gönderenin hedefi",
     compare: "Karşılaştır",
     remove: "Karşılaştırmadan çıkar",
     comparison: "Kreatif karşılaştırması",
@@ -68,7 +70,7 @@ const COPY = {
       below_target: "Hedefin gerisinde",
       insufficient_data: "Veri yetersiz",
       partial_data: "Kısmi veri",
-      no_target: "Hedef tanımsız",
+      no_target: "Bu dönem için hedef yok",
     },
   },
 } as const;
@@ -201,10 +203,11 @@ function CreativeCard({
 }
 
 export default function CreativeClientGallery({
-  data, range, lastClosedDate, locale,
+  data, range, referenceRange, lastClosedDate, locale,
 }: {
   data: CreativeClientPerformance;
   range: GalleryRange;
+  referenceRange: GalleryRange | null;
   lastClosedDate: string;
   locale: Locale;
 }) {
@@ -248,6 +251,14 @@ export default function CreativeClientGallery({
                   {t.days.replace("{n}", preset)}
                 </a>
               ))}
+              {referenceRange && (
+                <a
+                  href={`?start=${referenceRange.start}&end=${referenceRange.end}`}
+                  className={control}
+                >
+                  {t.referencePeriod}
+                </a>
+              )}
             </nav>
             <div className="space-y-1 text-sm">
               <p className="font-medium tabular-nums">

@@ -67,6 +67,11 @@ export default async function ShareCreativePage({
       if (!account) return <PublicShareUnavailable />;
       const lastClosedDate = getLastClosedGalleryDate(account.timeZone);
       const { range, invalid } = resolveGalleryRange(query, lastClosedDate);
+      const reference = payload.gallery.cpaReference;
+      const referencePeriod = reference && resolveGalleryRange({
+        start: reference.startDate,
+        end: reference.endDate < lastClosedDate ? reference.endDate : lastClosedDate,
+      }, lastClosedDate);
       const gallery = await readCreativeClientPerformance({
         share: payload, startDate: range.start, endDate: range.end,
       });
@@ -83,7 +88,13 @@ export default async function ShareCreativePage({
                 : "Invalid date range. Showing the last 28 completed days."}
             </p>
           )}
-          <CreativeClientGallery data={gallery} range={range} lastClosedDate={lastClosedDate} locale={locale} />
+          <CreativeClientGallery
+            data={gallery}
+            range={range}
+            referenceRange={referencePeriod && !referencePeriod.invalid ? referencePeriod.range : null}
+            lastClosedDate={lastClosedDate}
+            locale={locale}
+          />
         </>
       );
     } catch {

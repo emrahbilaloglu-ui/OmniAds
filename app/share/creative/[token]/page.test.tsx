@@ -7,8 +7,17 @@ import type { SharePayload } from "@/components/creatives/shareCreativeTypes";
 vi.mock("@/lib/creative-share-store", () => ({
   getCreativeShareSnapshot: vi.fn(),
 }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: () => ({ value: "en" }) }),
+  headers: async () => new Headers(),
+}));
+vi.mock("@/lib/creative-client-performance", () => ({
+  getCreativeClientAccountContext: vi.fn(),
+  readCreativeClientPerformance: vi.fn(),
+}));
 
 const shareStore = await import("@/lib/creative-share-store");
+const galleryReader = await import("@/lib/creative-client-performance");
 const { default: ShareCreativePage } = await import(
   "@/app/share/creative/[token]/page"
 );
@@ -99,5 +108,34 @@ describe("/share/creative/[token]", () => {
     expect(html).toContain('data-public-share="unavailable"');
     expect(html).not.toContain("database detail");
     expect(html).not.toContain(TOKEN);
+  });
+
+  it("links only to the sender reference's closed dates and keeps stored identities private", async () => {
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    const start = day(8);
+    const end = day(1);
+    vi.mocked(shareStore.getCreativeShareSnapshot).mockResolvedValue({
+      ...buyerPayload(),
+      businessId: "private-workspace",
+      providerAccountId: "private-account",
+      gallery: {
+        version: 1,
+        creativeScopes: [{ shareCreativeId: "internal_creative", providerCreativeIds: ["123456789"] }],
+        cpaReference: { value: 200, currency: "TRY", startDate: start, endDate: day(0) },
+      },
+    });
+    vi.mocked(galleryReader.getCreativeClientAccountContext).mockResolvedValue({
+      timeZone: "UTC", accountName: "Shared account",
+    });
+    vi.mocked(galleryReader.readCreativeClientPerformance).mockResolvedValue({
+      name: "Gallery", accountName: "Shared account", currency: "TRY",
+      coverage: { coveredDays: 1, requestedDays: 28 }, creatives: [],
+    });
+    const page = await ShareCreativePage({ params: Promise.resolve({ token: TOKEN }) });
+    const html = renderToStaticMarkup(page);
+    expect(html).toContain("Target period");
+    expect(html).toContain(`?start=${start}&amp;end=${end}`);
+    expect(html).not.toMatch(/private-workspace|private-account|123456789|internal_creative/);
+    expect(html).not.toContain("/messages");
   });
 });

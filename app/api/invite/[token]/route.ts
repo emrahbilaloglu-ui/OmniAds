@@ -27,10 +27,21 @@ export async function GET(
   const wsIds = invite.workspace_ids && invite.workspace_ids.length > 0
     ? invite.workspace_ids
     : [invite.business_id];
+  const allIds = [...new Set([...wsIds, invite.business_id])];
   const sql = getDb();
-  const wsRows = (await sql`
-    SELECT id, name FROM businesses WHERE id = ANY(${wsIds})
+  const activeRows = (await sql`
+    SELECT b.id, b.name FROM businesses b
+    WHERE b.id = ANY(${allIds}) AND NOT EXISTS (
+      SELECT 1 FROM business_deletion_jobs j WHERE j.business_ref_id=b.id AND j.hidden_at IS NOT NULL
+    )
   `) as Array<{ id: string; name: string }>;
+  if (activeRows.length !== allIds.length) {
+    return NextResponse.json(
+      { error: "not_found", message: tr("Invite link is invalid.", "Davet linki geçersiz.") },
+      { status: 404 }
+    );
+  }
+  const wsRows = activeRows.filter((row) => wsIds.includes(row.id));
 
   return NextResponse.json({
     invite: {

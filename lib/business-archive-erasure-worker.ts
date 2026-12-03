@@ -2,7 +2,8 @@ import { getDb, withPinnedDbClient } from "@/lib/db";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import { assertSyncLaneEnabled } from "@/lib/sync/global-kill-switch";
 import { DbGrowthFenceRefusal, evaluateDbGrowthFence } from "@/lib/sync/db-growth-fence";
-import { BUSINESS_ERASURE_LOCK_NAMESPACE } from "@/lib/business-deletion";
+import { BUSINESS_ERASURE_DUE_SQL, BUSINESS_ERASURE_LOCK_NAMESPACE, BUSINESS_ERASURE_PRISTINE_SQL,
+  hasKnownBusinessErasureRunnerLease } from "@/lib/business-deletion";
 import { isDemoBusinessId } from "@/lib/demo-business";
 import { archiveNeed,resolveBusinessArchiveConfiguration,BUSINESS_ARCHIVE_TENANT_ROUTING_DIRECTORY } from "@/lib/business-archive-configuration";
 import { prepareTenantArchiveErasurePlan,applyTenantArchiveErasurePlan,validateTenantArchiveErasurePlan,
@@ -21,7 +22,8 @@ export async function runBusinessArchiveErasureTick() {
   if (!ready.ready) return { outcome: "schema_not_ready" };
   // No disk/DB capacity census on an empty queue. This read grants no admission
   // or claim: both are checked again below on the lock-owning backend.
-  if(!(await getDb().query("SELECT 1 FROM business_deletion_jobs WHERE hidden_at IS NOT NULL LIMIT 1")).length)
+  if (!(await getDb().query(`SELECT 1 FROM business_deletion_jobs
+    WHERE hidden_at IS NOT NULL AND ${BUSINESS_ERASURE_DUE_SQL} LIMIT 1`)).length)
     return {outcome:"idle"};
   const capacity = await evaluateDbGrowthFence();
   if (capacity.physical?.admitted !== true || capacity.overridden
@@ -39,17 +41,21 @@ export async function runBusinessArchiveErasureTick() {
       // Serialize the entire archive -> DB saga, including owner-blocked jobs.
       // A later erasure must not collect an archived-only shared key while an
       // earlier durable checkpoint still needs its original frozen-row proof.
-      const {rows:[first]}=await client.query<{business_ref_id:string;status:string;prepared:boolean}>(
-        `SELECT business_ref_id,status,COALESCE((archive_state->>'prepared')::boolean,false) AS prepared
-         FROM business_deletion_jobs WHERE hidden_at IS NOT NULL ORDER BY created_at,business_ref_id LIMIT 1`);
+      const {rows:[first]}=await client.query<{business_ref_id:string;attempt_id:string;status:string;prepared:boolean;pristine:boolean}>(
+        `SELECT business_ref_id,attempt_id,status,COALESCE((archive_state->>'prepared')::boolean,false) AS prepared,
+           ${BUSINESS_ERASURE_PRISTINE_SQL} AS pristine
+         FROM business_deletion_jobs WHERE hidden_at IS NOT NULL AND ${BUSINESS_ERASURE_DUE_SQL}
+         ORDER BY created_at,business_ref_id LIMIT 1`);
       if(!first)return {outcome:"idle"};
       if(first.status==="failed")return {outcome:"owner_attention"};
       if(first.prepared)return {outcome:"awaiting_database"};
+      if(first.pristine && await hasKnownBusinessErasureRunnerLease(client))return {outcome:"busy"};
       const { rows: [job] } = await client.query<{ business_ref_id: string; attempt_id: string; archive_state: BusinessArchiveErasureState | null; erasure_started_at: string; archive_attempts: number }>(
         `UPDATE business_deletion_jobs SET status='running',archive_attempts=archive_attempts+1,
-          erasure_started_at=COALESCE(erasure_started_at,now()),updated_at=now(),error_code=NULL,error_tables='{}'
-         WHERE business_ref_id=$1::uuid AND status IN ('queued','running') AND archive_attempts<3
-           AND COALESCE((archive_state->>'prepared')::boolean,false)=false RETURNING *`,[first.business_ref_id]);
+          erasure_started_at=COALESCE(erasure_started_at,clock_timestamp()),updated_at=now(),error_code=NULL,error_tables='{}'
+         WHERE business_ref_id=$1::uuid AND attempt_id=$2::uuid AND hidden_at IS NOT NULL AND ${BUSINESS_ERASURE_DUE_SQL}
+           AND status IN ('queued','running') AND archive_attempts<3
+           AND COALESCE((archive_state->>'prepared')::boolean,false)=false RETURNING *`,[first.business_ref_id,first.attempt_id]);
       if (!job) return { outcome: "idle" };
       let phase = "planning";
       try {

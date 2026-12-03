@@ -4,6 +4,7 @@ import { createBusinessWithAdminMembership } from "@/lib/account-store";
 import { resolveBusinessContext } from "@/lib/business-context";
 import { isReviewerEmail } from "@/lib/reviewer-access";
 import { resolveRequestLanguage } from "@/lib/request-language";
+import { listRestorableBusinessDeletions } from "@/lib/business-deletion-jobs";
 
 interface CreateBusinessBody {
   name?: string;
@@ -46,6 +47,22 @@ export async function POST(request: NextRequest) {
   }
   if (!name) {
     return NextResponse.json({ error: "invalid_payload", message: language === "tr" ? "Business adi zorunludur." : "Business name is required." }, { status: 400 });
+  }
+  try {
+    const removed = await listRestorableBusinessDeletions(session.user.id, { ownedName: name });
+    if (removed.length > 0) {
+      return NextResponse.json({
+        error: "business_restorable",
+        message: language === "tr"
+          ? "Bu adla kaldırılmış bir işletmeniz var. Kayıtlarını ve bağlantılarını korumak için Kaldırılan işletmeler listesinden geri alın."
+          : "You have a recently removed business with this name. Restore it from Recently removed businesses to keep its records and connections.",
+      }, { status: 409, headers: { "Cache-Control": "private, no-store" } });
+    }
+  } catch {
+    return NextResponse.json({
+      error: "business_create_unavailable",
+      message: language === "tr" ? "İşletme şu anda oluşturulamıyor. Tekrar deneyin." : "Business creation is temporarily unavailable. Try again.",
+    }, { status: 503 });
   }
   const business = await createBusinessWithAdminMembership({
     name,

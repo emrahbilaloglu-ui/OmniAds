@@ -1,6 +1,8 @@
 import { getDb } from "@/lib/db";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 
+const ACTIVE_BUSINESS_TABLES = ["businesses", "business_deletion_jobs"];
+
 export interface ActiveBusinessRow {
   id: string;
   name: string;
@@ -42,7 +44,7 @@ export async function readActiveBusinesses(
 ): Promise<ActiveBusinessesRead> {
   let readiness: Awaited<ReturnType<typeof getDbSchemaReadiness>>;
   try {
-    readiness = await getDbSchemaReadiness({ tables: ["businesses"] });
+    readiness = await getDbSchemaReadiness({ tables: ACTIVE_BUSINESS_TABLES });
   } catch (error) {
     return {
       ok: false,
@@ -55,7 +57,7 @@ export async function readActiveBusinesses(
     return {
       ok: false,
       reason: "schema_not_ready",
-      message: "the businesses table is not ready",
+      message: "the active-business directory is not ready",
       error: null,
     };
   }
@@ -82,12 +84,30 @@ export async function getActiveBusinesses(
   options?: GetActiveBusinessesOptions,
 ) {
   const readiness = await getDbSchemaReadiness({
-    tables: ["businesses"],
+    tables: ACTIVE_BUSINESS_TABLES,
   }).catch(() => null);
   if (!readiness?.ready) {
     return [];
   }
   return queryActiveBusinesses(limit, options);
+}
+
+/** Recheck before starting work that was discovered earlier in a batch. */
+export async function isBusinessAvailableForAutomaticWork(businessId: string): Promise<boolean> {
+  const sql = getDb();
+  const [row] = await sql`
+    SELECT EXISTS (
+      SELECT 1
+      FROM businesses b
+      WHERE b.id = ${businessId}::uuid
+        AND b.is_demo_business = FALSE
+        AND NOT EXISTS (
+          SELECT 1 FROM business_deletion_jobs j
+          WHERE j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+        )
+    ) AS active
+  ` as Array<{ active: boolean }>;
+  return row?.active === true;
 }
 
 async function queryActiveBusinesses(
@@ -109,8 +129,12 @@ async function queryActiveBusinesses(
           ELSE 1
         END AS priority_group,
         COALESCE(array_position(${prioritizedIds}::text[], id::text), 2147483647) AS priority_rank
-      FROM businesses
-      WHERE is_demo_business = FALSE
+      FROM businesses b
+      WHERE b.is_demo_business = FALSE
+        AND NOT EXISTS (
+          SELECT 1 FROM business_deletion_jobs j
+          WHERE j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+        )
     )
     SELECT id, name
     FROM ranked_businesses

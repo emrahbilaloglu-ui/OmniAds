@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { Client } from "pg";
-import { BUSINESS_ERASURE_LOCK_NAMESPACE } from "../../lib/business-deletion";
+import { BUSINESS_ERASURE_DUE_SQL,BUSINESS_ERASURE_LOCK_NAMESPACE } from "../../lib/business-deletion";
 import { archiveCanonical,archiveDigest,resolveBusinessArchiveConfiguration } from "../../lib/business-archive-configuration";
 import { cleanupOwnedColdSession } from "../../lib/native-cold-session";
 import { evaluateLaneAdmission } from "../../lib/sync/global-kill-switch";
@@ -36,9 +36,14 @@ async function state(){try{const s=await coldJson<ColdControllerState>(coldPath(
   need(s.contract==="native-cold-controller.v1"&&s.vetoes.length<=64&&s.reads.length<=256&&s.observations.length<=96,"FINITE_COLD_CONTROLLER_JOURNAL");return s;
 }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;return empty();}}
 async function noHidden(db:Client,s?:ColdUnitState){
-  const r=await db.query("SELECT 1 FROM business_deletion_jobs WHERE hidden_at IS NOT NULL LIMIT 1");
+  const r=await db.query(`SELECT 1 FROM business_deletion_jobs
+    WHERE hidden_at IS NOT NULL AND ${BUSINESS_ERASURE_DUE_SQL} LIMIT 1`);
   need(r.rows.length===0,"BUSINESS_ERASURE_TAKES_PRIORITY");
-  if(s)need((await db.query("SELECT 1 FROM businesses WHERE id=$1::uuid",[s.businessId])).rows.length===1,"SOURCE_BUSINESS_STILL_EXISTS");
+  if(s)need(await coldBusinessAvailable(db,s.businessId),"SOURCE_BUSINESS_STILL_AVAILABLE");
+}
+async function coldBusinessAvailable(db:Client,businessId:string){
+  return (await db.query(`SELECT 1 FROM businesses b WHERE b.id=$1::uuid
+    AND NOT EXISTS (SELECT 1 FROM business_deletion_jobs j WHERE j.business_ref_id=b.id AND j.hidden_at IS NOT NULL)`,[businessId])).rows.length===1;
 }
 const isRetirementDispatched=(s:ColdUnitState)=>["retiring","retired","readback","complete"].includes(s.phase);
 /** One finite original. Reuses the erasure publisher exclusion and existing
@@ -73,6 +78,7 @@ export async function runNativeColdLifecycleTick(stopping:()=>boolean=()=>false)
       const selected=await selectClosedDayCandidates(db,{cursor:global.cursor,limit:64,cutoffObservedAt:new Date().toISOString(),maxEvaluations:3200});
       for(const candidate of selected.candidates){
         global.cursor={asOfDate:candidate.generation.asOfDate,jobRunId:candidate.generation.jobRunId};
+        if(!await coldBusinessAvailable(db,candidate.generation.businessId))continue;
         const veto=candidate.metadataVeto??await readColdOwnerHold(candidate.generation);
         if(veto){global.vetoes.push({generation:candidate.generation,reason:veto,observedAt:new Date().toISOString()});
           global.vetoes=global.vetoes.slice(-64);continue;}

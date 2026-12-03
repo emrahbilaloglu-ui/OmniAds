@@ -3,6 +3,10 @@ import { GOOGLE_CONFIG } from "@/lib/oauth/google-config";
 import crypto from "crypto";
 import { requireBusinessAccess } from "@/lib/access";
 import { sanitizeNextPath } from "@/lib/auth-routing";
+import {
+  readSearchConsoleReconnectContext,
+  SEARCH_CONSOLE_RECONNECT_SCOPES,
+} from "@/lib/oauth/search-console-reconnect";
 
 /**
  * GET /api/oauth/google/start?businessId=...
@@ -33,24 +37,35 @@ export async function GET(request: NextRequest) {
   });
   if ("error" in access) return access.error;
 
+  let searchConsoleReconnect;
+  try {
+    searchConsoleReconnect = oauthProvider === "search_console"
+      ? await readSearchConsoleReconnectContext(businessId)
+      : null;
+  } catch {
+    return NextResponse.json({ error: "search_console_reconnect_unavailable" }, { status: 409 });
+  }
+
   // Generate a random state that encodes the businessId
   const statePayload = JSON.stringify({
     businessId,
     provider: oauthProvider,
     returnTo,
     nonce: crypto.randomBytes(16).toString("hex"),
+    ...(searchConsoleReconnect ? { searchConsoleReconnect: searchConsoleReconnect.state } : {}),
   });
   const state = Buffer.from(statePayload).toString("base64url");
 
   const params = new URLSearchParams({
     client_id: GOOGLE_CONFIG.clientId,
     redirect_uri: GOOGLE_CONFIG.redirectUri,
-    scope: GOOGLE_CONFIG.scopes.join(" "),
+    scope: (searchConsoleReconnect ? SEARCH_CONSOLE_RECONNECT_SCOPES : GOOGLE_CONFIG.scopes).join(" "),
     response_type: "code",
     access_type: "offline",
-    prompt: "consent", // Force consent to always get refresh_token
+    prompt: searchConsoleReconnect ? "select_account consent" : "consent",
     state,
   });
+  if (searchConsoleReconnect) params.set("include_granted_scopes", "false");
 
   const authorizationUrl = `${GOOGLE_CONFIG.authUrl}?${params.toString()}`;
 

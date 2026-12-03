@@ -11,6 +11,8 @@ import { AuthSurface } from "@/components/auth/auth-surface";
 import { AuthOnboardingArc } from "@/components/auth/onboarding-arc";
 import { CURRENCY_OPTIONS } from "@/components/business/BusinessForm";
 import { acceptBusinessDeletion } from "@/lib/business-deletion-client";
+import { RecentlyRemovedBusinesses } from "@/components/business/RecentlyRemovedBusinesses";
+import { usePreferencesStore } from "@/store/preferences-store";
 
 /** The same ISO 4217 shape `PATCH /api/businesses/{id}` refuses on the server. */
 const ISO_4217_ALPHABETIC = /^[A-Z]{3}$/;
@@ -28,6 +30,7 @@ interface WorkspaceRow {
 
 export default function SelectBusinessPage() {
   const router = useRouter();
+  const tr = usePreferencesStore((state) => state.language) === "tr";
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const businesses = useAppStore((state) => state.businesses);
@@ -41,6 +44,7 @@ export default function SelectBusinessPage() {
   const [confirmInput, setConfirmInput] = useState("");
   const [deleteLoading, setDeleteLoading] = useState(false);
   const removedIds = useRef(new Set<string>());
+  const [removals, setRemovals] = useState(0);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [roleByBusinessId, setRoleByBusinessId] = useState<Record<string, string>>({});
   const [editBusinessId, setEditBusinessId] = useState<string | null>(null);
@@ -57,19 +61,6 @@ export default function SelectBusinessPage() {
     [businesses, editBusinessId]
   );
   const isDemoOnlyWorkspace = businesses.length === 1 && Boolean(businesses[0]?.isDemoBusiness);
-
-  const hasLinkedData = useMemo(() => {
-    if (!confirmBusiness) return false;
-    const integrations = byBusinessId[confirmBusiness.id];
-    const hasConnectedIntegration = integrations
-      ? Object.values(integrations).some((item) => item.status !== "disconnected")
-      : false;
-    const assignedCount = Object.values(assignedAccountsByBusiness[confirmBusiness.id] ?? {}).reduce(
-      (sum, ids) => sum + (ids?.length ?? 0),
-      0
-    );
-    return hasConnectedIntegration || assignedCount > 0;
-  }, [assignedAccountsByBusiness, byBusinessId, confirmBusiness]);
 
   /**
    * Reads each workspace's membership role from the endpoint the store is built
@@ -250,7 +241,7 @@ export default function SelectBusinessPage() {
       const response = await fetch(`/api/businesses/${encodeURIComponent(confirmBusiness.id)}`, {
         method: "DELETE",
       });
-      const payload = (await response.json().catch(() => null)) as { message?: string; status?: string; monitorTicket?: string } | null;
+      const payload = (await response.json().catch(() => null)) as { message?: string; status?: string } | null;
       if (!response.ok) {
         throw new Error(payload?.message ?? "Could not delete business.");
       }
@@ -263,7 +254,8 @@ export default function SelectBusinessPage() {
         setConfirmBusinessId(null);
         setConfirmInput("");
         setDeleteLoading(false);
-        setFeedback({ type: "success", message: "Business removed." });
+        setRemovals((count) => count + 1);
+        setFeedback({ type: "success", message: tr ? "İşletme kaldırıldı." : "Business removed." });
         void readWorkspaces();
         return;
       }
@@ -401,6 +393,15 @@ export default function SelectBusinessPage() {
           </button>
         )}
 
+        <RecentlyRemovedBusinesses
+          refreshKey={removals}
+          onRestored={(businessId) => {
+            removedIds.current.delete(businessId);
+            void readWorkspaces();
+            setFeedback({ type: "success", message: tr ? "İşletme geri alındı." : "Business restored." });
+          }}
+        />
+
         {editBusiness ? (
           <div className="ad-auth-alert" data-workspace-edit-form="">
             <p>
@@ -456,10 +457,19 @@ export default function SelectBusinessPage() {
         {confirmBusiness ? (
           <div className="ad-auth-alert ad-auth-alert-caution">
             <p>
-              Delete requires typing <span className="font-semibold">{confirmBusiness.name}</span>.
-              Permanently removes this business and all its stored data from Adsecute, including decision history and report copies. Your Meta, Google and Shopify accounts are unchanged.
+              {tr ? "Kaldırmak için işletme adını yazın" : "Type the business name to remove"}{" "}
+              <span className="font-semibold">{confirmBusiness.name}</span>.
             </p>
-            {hasLinkedData ? <p className="mt-1">This also removes the business's connected data.</p> : null}
+            <p className="mt-2">
+              {tr
+                ? "İşletme hemen gizlenir. 15 gün içinde mevcut verileri ve bağlantılarıyla geri alabilirsiniz. Süre dolduğunda Adsecute’taki verileri kalıcı olarak silinir."
+                : "The business is hidden immediately. You can restore it with its data and connections for 15 days. After that, its Adsecute data is permanently deleted."}
+            </p>
+            <p className="mt-2 ad-auth-mono">
+              {tr
+                ? "Ortak felaket kurtarma yedekleri kendi saklama süreleri sonunda silinir."
+                : "Shared disaster-recovery backups expire on their own retention schedule."}
+            </p>
             <label className="ad-auth-label mt-3">
               Type business name
               <input

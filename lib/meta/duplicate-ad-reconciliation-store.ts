@@ -2742,6 +2742,14 @@ LEFT JOIN LATERAL (
 ) latest_scan ON TRUE
 WHERE action_log.action = 'duplicate'
   AND action_log.source = 'manual_operator_v1'
+  AND EXISTS (
+    SELECT 1 FROM businesses b
+    WHERE b.id::text = action_log.business_id::text
+      AND NOT EXISTS (
+        SELECT 1 FROM business_deletion_jobs j
+        WHERE j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+      )
+  )
   AND action_log.status IN ('pending', 'silent_failure')
   AND action_log.provider_account_ref_id IS NOT NULL
   AND action_log.provider_account_id IS NOT NULL

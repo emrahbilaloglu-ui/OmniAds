@@ -47,6 +47,12 @@ export async function POST(request: NextRequest) {
   const access = await requireBusinessAccess({ request, businessId, minRole: "admin" });
   if ("error" in access) return access.error;
 
+  for (const workspaceId of new Set(workspaceIds)) {
+    if (workspaceId === businessId) continue;
+    const targetAccess = await requireBusinessAccess({ request, businessId: workspaceId, minRole: "admin" });
+    if ("error" in targetAccess) return targetAccess.error;
+  }
+
   const created = [];
   for (const email of emails) {
     const invite = await createInvite({
@@ -56,6 +62,12 @@ export async function POST(request: NextRequest) {
       invitedByUserId: access.session.user.id,
       workspaceIds: workspaceIds.length > 0 ? workspaceIds : undefined,
     });
+    if (!invite) {
+      return NextResponse.json({
+        error: "workspace_unavailable",
+        message: language === "tr" ? "Davetin bir işletmesine artık erişilemiyor." : "A workspace in this invite is no longer available.",
+      }, { status: 409 });
+    }
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? request.nextUrl.origin;
     created.push({
       ...invite,

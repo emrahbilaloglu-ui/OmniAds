@@ -559,6 +559,10 @@ export async function readConnectedGoogleAdsControlPlaneBusinesses() {
       -- be counted; binding rows are never deleted, so without this a deselect
       -- is invisible to scheduling.
       AND bpa.is_selected
+      AND NOT EXISTS (
+        SELECT 1 FROM business_deletion_jobs j
+        WHERE j.business_ref_id = business.id AND j.hidden_at IS NOT NULL
+      )
     GROUP BY
       bpa.business_id,
       business.name,

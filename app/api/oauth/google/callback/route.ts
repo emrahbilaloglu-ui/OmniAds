@@ -8,6 +8,50 @@ import { resolveRequestLanguage } from "@/lib/request-language";
 import { scheduleAfterProviderConnect } from "@/lib/oauth/post-connect-schedule";
 import { enqueueGoogleAdsScheduledWork } from "@/lib/sync/google-ads-sync";
 import { logRuntimeDebug } from "@/lib/runtime-logging";
+import {
+  isSearchConsoleReconnectState,
+  matchesSearchConsoleReconnectState,
+  readSearchConsoleReconnectContext,
+  SearchConsoleReconnectError,
+  type SearchConsoleReconnectState,
+  verifySearchConsoleReconnectGrant,
+  withLockedSearchConsoleReconnect,
+} from "@/lib/oauth/search-console-reconnect";
+
+const searchConsoleReconnectMessages = {
+  ineligible: [
+    "This Search Console connection is not eligible for a scoped reconnect.",
+    "Bu Search Console bağlantısı sınırlı yetkiyle yeniden bağlanmaya uygun değil.",
+  ],
+  changed: [
+    "This Search Console connection changed. Start the reconnect again.",
+    "Search Console bağlantısı değişti. Yeniden bağlanmayı baştan başlatın.",
+  ],
+  missing_grant: [
+    "Google did not return a read-only Search Console grant for automatic sync.",
+    "Google, otomatik senkronizasyon için salt okunur Search Console yetkisi göndermedi.",
+  ],
+  wrong_account: [
+    "Choose the Google account previously connected to this Search Console site.",
+    "Bu Search Console mülküne daha önce bağlanan Google hesabını seçin.",
+  ],
+  site_unavailable: [
+    "The Google account cannot read the previously selected Search Console site.",
+    "Google hesabı daha önce seçilen Search Console mülkünü okuyamıyor.",
+  ],
+} as const;
+
+function redirectAfterGoogleOAuth(url: string) {
+  const response = NextResponse.redirect(url);
+  response.cookies.set("google_oauth_state", "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: 0,
+    path: "/",
+  });
+  return response;
+}
 
 /**
  * GET /api/oauth/google/callback?code=...&state=...
@@ -94,12 +138,19 @@ export async function GET(request: NextRequest) {
   let businessId: string;
   let oauthProvider: "google" | "search_console" = "google";
   let returnTo: string | null = null;
+  let searchConsoleReconnect: SearchConsoleReconnectState | null = null;
   try {
     const payload = JSON.parse(Buffer.from(state, "base64url").toString());
     businessId = payload.businessId;
     if (!businessId) throw new Error("No businessId in state payload");
     oauthProvider =
       payload.provider === "search_console" ? "search_console" : "google";
+    if (payload.searchConsoleReconnect !== undefined) {
+      if (oauthProvider !== "search_console" || !isSearchConsoleReconnectState(payload.searchConsoleReconnect)) {
+        throw new Error("Invalid Search Console reconnect state");
+      }
+      searchConsoleReconnect = payload.searchConsoleReconnect;
+    }
     returnTo = sanitizeNextPath(
       typeof payload.returnTo === "string" ? payload.returnTo : null,
     );
@@ -131,6 +182,15 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    const reconnectContext = searchConsoleReconnect
+      ? await readSearchConsoleReconnectContext(businessId)
+      : null;
+    if (
+      searchConsoleReconnect &&
+      !matchesSearchConsoleReconnectState(reconnectContext, searchConsoleReconnect)
+    ) {
+      throw new SearchConsoleReconnectError("changed");
+    }
     // ── Exchange code for tokens ───────────────────────────────
     const tokenRes = await fetch(GOOGLE_CONFIG.tokenUrl, {
       method: "POST",
@@ -144,7 +204,29 @@ export async function GET(request: NextRequest) {
       }),
     });
 
-    const tokenData = await tokenRes.json();
+    const tokenData = searchConsoleReconnect
+      ? await tokenRes.json().catch(() => null)
+      : await tokenRes.json();
+
+    if (reconnectContext) {
+      const grant = await verifySearchConsoleReconnectGrant(reconnectContext, tokenRes.ok, tokenData);
+      await withLockedSearchConsoleReconnect(businessId, reconnectContext, (current) => upsertIntegration({
+        businessId,
+        provider: "google",
+        status: "connected",
+        providerAccountId: current.subject,
+        providerAccountName: current.googleName,
+        expectedConnectionGeneration: current.state.googleGeneration,
+        ...grant,
+      }));
+      return redirectAfterGoogleOAuth(buildFrontendCallbackUrl({
+        provider: "search_console",
+        status: "success",
+        businessId,
+        returnTo,
+        integrationId: reconnectContext.searchConsoleIntegrationId,
+      }));
+    }
 
     if (tokenData.error) {
       throw new Error(
@@ -293,19 +375,19 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const response = NextResponse.redirect(finalRedirectUrl.toString());
-    // Clear the state cookie
-    response.cookies.set("google_oauth_state", "", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 0,
-      path: "/",
-    });
-    return response;
+    return redirectAfterGoogleOAuth(finalRedirectUrl.toString());
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : "Unknown error during Google OAuth.";
+    const localized = err instanceof SearchConsoleReconnectError
+      ? searchConsoleReconnectMessages[err.code]
+      : null;
+    const message = localized
+      ? tr(localized[0], localized[1])
+      : searchConsoleReconnect
+        ? tr(
+            "Could not complete the Search Console reconnect. Please try again.",
+            "Search Console yeniden bağlama işlemi tamamlanamadı. Lütfen tekrar deneyin.",
+          )
+        : err instanceof Error ? err.message : "Unknown error during Google OAuth.";
     console.error("[google-oauth-callback] error", { businessId, message, returnTo });
 
     return NextResponse.redirect(

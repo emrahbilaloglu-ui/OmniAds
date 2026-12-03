@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -20,7 +20,7 @@ vi.mock("@/lib/request-language", () => ({
   resolveRequestLanguage: () => Promise.resolve("en"),
 }));
 
-import { PATCH } from "@/app/api/team/invites/route";
+import { PATCH, POST } from "@/app/api/team/invites/route";
 
 function patch(body: Record<string, unknown>) {
   return new NextRequest("http://localhost/api/team/invites", {
@@ -93,4 +93,22 @@ describe("PATCH /api/team/invites", () => {
     expect(response.status).toBe(400);
     expect(mocks.requireBusinessAccess).not.toHaveBeenCalled();
   });
+});
+
+it("checks every grouped workspace before creating any invite", async () => {
+  vi.clearAllMocks();
+  mocks.requireBusinessAccess.mockResolvedValueOnce({
+    membership: { role: "admin" },
+    session: { user: { id: "user_1" } },
+  }).mockResolvedValueOnce({ error: NextResponse.json({ error: "forbidden" }, { status: 403 }) });
+  const response = await POST(new NextRequest("http://localhost/api/team/invites", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ businessId: "biz_1", emails: ["invitee@example.com"], workspaceIds: ["biz_1", "held"] }),
+  }));
+  expect(response.status).toBe(403);
+  expect(mocks.requireBusinessAccess).toHaveBeenLastCalledWith(expect.objectContaining({
+    businessId: "held", minRole: "admin",
+  }));
+  expect(mocks.createInvite).not.toHaveBeenCalled();
 });

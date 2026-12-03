@@ -1,3 +1,7 @@
+vi.mock("@/lib/sync/active-businesses", () => ({
+  isBusinessAvailableForAutomaticWork: vi.fn(async () => true),
+}));
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { admitScheduledDecisionWrite } from "../../jobs/scheduled-write-admission";
 
@@ -121,6 +125,17 @@ describe("runEngineV3ProducerChainForActiveBusinessesIfDue", () => {
     vi.mocked(decisionsJob.runDecisionsJob).mockResolvedValue(
       successDecisions as never,
     );
+  });
+
+  it("does not start a hidden tenant's scheduled decision chain", async () => {
+    const eligibility = await import("@/lib/sync/active-businesses");
+    vi.mocked(eligibility.isBusinessAvailableForAutomaticWork).mockResolvedValueOnce(false);
+    await runEngineV3ProducerChainForActiveBusinessesIfDue(
+      new Date("2026-05-08T03:10:00.000Z"),
+      [{ id: "biz_1", name: null }],
+    );
+    expect(campaignContextJob.runCampaignContextJob).not.toHaveBeenCalled();
+    expect(decisionsJob.runDecisionsJob).not.toHaveBeenCalled();
   });
 
   it("skips before the daily producer catch-up slot", async () => {

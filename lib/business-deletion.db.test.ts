@@ -6,7 +6,7 @@ import { Client } from "pg";
 import { addObservedProductionReferenceIndex, seedCalibration, seedGeneration, seedTenant } from "../scripts/native-storage-batch/owned-fixture";
 import { getDb, runDbTransaction, runPinnedDbTransaction, withPinnedDbClient } from "@/lib/db";
 import { BUSINESS_ERASURE_LOCK_NAMESPACE, BUSINESS_ERASURE_INPUT_KEY_PAGE_SQL, BusinessDeletionError, deleteBusinessWithData } from "@/lib/business-deletion";
-import { enqueueBusinessDeletion, runBusinessDeletionWorkerTick } from "@/lib/business-deletion-jobs";
+import { enqueueBusinessDeletion, listRestorableBusinessDeletions, restoreBusinessDeletion, retryBusinessDeletion, runBusinessDeletionWorkerTick } from "@/lib/business-deletion-jobs";
 import { BUSINESS_ERASURE_ROOT_STATEMENT_CAP_MS } from "@/lib/business-deletion-root";
 import { listUserBusinesses, findMembership } from "@/lib/access-membership";
 import { deleteBusinessReleaseReceipts, deleteBusinessWorkerHistory } from "@/lib/business-deletion-control-receipts";
@@ -57,6 +57,18 @@ async function fixture() {
 
 async function remains(id: string, table = "businesses", column = "id") {
   return (await getDb().query(`SELECT 1 FROM ${table} WHERE ${column} = $1 LIMIT 1`, [id])).length === 1;
+}
+
+async function expireRemovalWindow(businessId: string) {
+  await getDb().query(`UPDATE business_deletion_jobs SET
+    hidden_at=statement_timestamp()-interval '361 hours',restore_until_at=statement_timestamp()-interval '1 hour'
+    WHERE business_ref_id=$1::uuid`, [businessId]);
+}
+
+async function enqueueExpiredRemoval(businessId: string) {
+  const job = await enqueueBusinessDeletion(businessId);
+  await expireRemovalWindow(businessId);
+  return job;
 }
 
 // This recovery table is created by an optional normalization tool, so the
@@ -509,14 +521,25 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
     } finally { await getDb()`DROP TABLE business_delete_fk_fixture`; }
   });
 
-  it("does not delete while a provider runner owns a live lease", async () => {
+  it("defers an expired deletion while a provider runner owns a live lease and retries after its cooldown", async () => {
     const { businessId } = await fixture();
+    await enqueueExpiredRemoval(businessId);
     await getDb()`INSERT INTO sync_runner_leases (business_id, provider_scope, lease_owner, lease_expires_at)
       VALUES (${businessId}, 'meta', 'disposable-owner', now() + interval '10 minutes')`;
     try {
       await expect(deleteBusinessWithData(businessId)).rejects.toMatchObject({ code: "business_busy" });
+      expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"busy"});
+      const [pending]=await getDb()`SELECT status,attempts,erasure_started_at FROM business_deletion_jobs WHERE business_ref_id=${businessId}`;
+      expect(pending).toMatchObject({status:"queued",attempts:0,erasure_started_at:null});
+      // A saga already started before the lease arrived keeps the original
+      // deadline and uses the existing bounded retry path.
+      await getDb()`UPDATE business_deletion_jobs SET erasure_started_at=now() WHERE business_ref_id=${businessId}`;
+      expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"retry_scheduled",code:"business_busy"});
+      expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"idle"});
       expect(await remains(businessId, "memberships", "business_id")).toBe(true);
     } finally { await getDb()`DELETE FROM sync_runner_leases WHERE business_id=${businessId}`; }
+    await getDb()`UPDATE business_deletion_jobs SET updated_at=now()-interval '3 minutes' WHERE business_ref_id=${businessId}`;
+    expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"completed"});
   });
 
   it("refuses global writer exclusion while ANOTHER business has an active lease", async () => {
@@ -607,11 +630,14 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
     const [before]=await getDb()`SELECT to_jsonb(b)::text AS bytes FROM businesses b WHERE id=${businessId}`;
     expect((await listUserBusinesses(userId)).map(b=>b.id)).toContain(businessId);
     expect(await findMembership({userId,businessId})).not.toBeNull();
-    await enqueueBusinessDeletion(businessId);
+    const job=await enqueueBusinessDeletion(businessId);
+    expect(job.restore_until_at).not.toBeNull();
     expect((await listUserBusinesses(userId)).map(b=>b.id)).toEqual([otherId]);
     expect(await findMembership({userId,businessId})).toBeNull();
     const [after]=await getDb()`SELECT to_jsonb(b)::text AS bytes FROM businesses b WHERE id=${businessId}`;
     expect(after).toEqual(before);
+    expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"idle"});
+    await expireRemovalWindow(businessId);
     expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"completed"});
     expect(await remains(businessId)).toBe(false);
   });
@@ -620,11 +646,15 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
     const {businessId,otherId,userId}=await fixture();
     const first=await enqueueBusinessDeletion(businessId),again=await enqueueBusinessDeletion(businessId);
     expect(first.status).toBe("queued");expect(again.attempt_id).toBe(first.attempt_id);
+    expect(again.restore_until_at).toBe(first.restore_until_at);
     expect(await remains(businessId)).toBe(true);
     expect((await listUserBusinesses(userId)).map(b=>b.id)).toEqual([otherId]);
     expect(await findMembership({userId,businessId})).toBeNull();
     expect(await findMembership({userId,businessId:otherId})).not.toBeNull();
     const foreign=await getDb()`SELECT * FROM memberships WHERE business_id=${otherId}`;
+    expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"idle"});
+    await expireRemovalWindow(businessId);
+    expect(await restoreBusinessDeletion({businessId,actorUserId:userId})).toBe("not_restorable");
     expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"completed"});
     expect(await remains(businessId)).toBe(false);
     expect(await remains(businessId,"business_deletion_jobs","business_ref_id")).toBe(false);
@@ -632,11 +662,55 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
     expect(await getDb()`SELECT * FROM memberships WHERE business_id=${otherId}`).toEqual(foreign);
   });
 
-  it("marks a rolled-back job failed and retries only after a fresh authorized enqueue", async () => {
+  it("restores the same business and provider credentials only for its current active admin during the full 360 hour window", async () => {
+    const {businessId,userId}=await fixture();
+    const sql=getDb();
+    const [guest]=await sql`INSERT INTO users (name,email,password_hash)
+      VALUES ('Restore guest',${`${randomUUID()}@example.invalid`},'fixture') RETURNING id`;
+    await sql`INSERT INTO memberships (user_id,business_id,role,status) VALUES (${guest!.id},${businessId},'guest','active')`;
+    const readCredentials=()=>sql`SELECT c.id,ic.access_token FROM provider_connections c
+      JOIN integration_credentials ic ON ic.provider_connection_id=c.id WHERE c.business_id=${businessId}`;
+    const before=await readCredentials();
+    expect(before).toHaveLength(1);
+    const job=await enqueueBusinessDeletion(businessId);
+    const [duration]=await sql`SELECT extract(epoch FROM restore_until_at-hidden_at)::int AS seconds
+      FROM business_deletion_jobs WHERE business_ref_id=${businessId}`;
+    expect(duration?.seconds).toBe(360*3600);
+    expect(await listRestorableBusinessDeletions(userId,{ownedName:"  REMOVE THIS BUSINESS "}))
+      .toContainEqual({id:businessId,name:"Remove this business",restoreUntil:job.restore_until_at});
+    expect(await listRestorableBusinessDeletions(String(guest!.id))).toEqual([]);
+    expect(await restoreBusinessDeletion({businessId,actorUserId:String(guest!.id)})).toBe("not_found");
+    const claimant=new Client({connectionString:process.env.DATABASE_URL});
+    await claimant.connect();
+    try {
+      await claimant.query("BEGIN");
+      await claimant.query("SELECT 1 FROM business_deletion_jobs WHERE business_ref_id=$1::uuid FOR UPDATE",[businessId]);
+      expect(await restoreBusinessDeletion({businessId,actorUserId:userId})).toBe("busy");
+    } finally { await claimant.end(); }
+    await expect(deleteBusinessWithData(businessId)).rejects.toMatchObject({code:"business_busy",tables:["business_deletion_retention"]});
+    await expect(sql`UPDATE business_deletion_jobs SET archive_attempts=1 WHERE business_ref_id=${businessId}`)
+      .rejects.toMatchObject({code:"23514"});
+    expect(await restoreBusinessDeletion({businessId,actorUserId:userId})).toBe("restored");
+    expect(await remains(businessId)).toBe(true);
+    expect(await readCredentials()).toEqual(before);
+    expect(await findMembership({userId,businessId})).not.toBeNull();
+    expect(await remains(businessId,"business_deletion_jobs","business_ref_id")).toBe(false);
+    expect(await listRestorableBusinessDeletions(userId)).toEqual([]);
+    // The previous web image did not include the restore deadline in this INSERT.
+    const [legacy]=await sql`INSERT INTO business_deletion_jobs (business_ref_id,attempt_id,status,hidden_at)
+      VALUES (${businessId},${randomUUID()},'queued',now()) RETURNING restore_until_at`;
+    expect(legacy?.restore_until_at).not.toBeNull();
+    expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"idle"});
+    await expect(sql`UPDATE business_deletion_jobs SET restore_until_at=NULL WHERE business_ref_id=${businessId}`)
+      .rejects.toMatchObject({code:"23514"});
+    expect(await restoreBusinessDeletion({businessId,actorUserId:userId})).toBe("restored");
+  });
+
+  it("marks a rolled-back job failed and retries only after owner repair", async () => {
     const {businessId,otherId,userId}=await fixture();
     await getDb()`CREATE TABLE business_delete_job_fk_fixture(member_id uuid REFERENCES memberships(id) ON DELETE RESTRICT)`;
     await getDb()`INSERT INTO business_delete_job_fk_fixture SELECT id FROM memberships WHERE business_id=${businessId}`;
-    const first=await enqueueBusinessDeletion(businessId);
+    const first=await enqueueExpiredRemoval(businessId);
     try {
       expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"failed"});
       expect(await remains(businessId,"memberships","business_id")).toBe(true);
@@ -647,14 +721,14 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
       expect(await findMembership({userId,businessId})).toBeNull();
       expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"idle"});
     } finally { await getDb()`DROP TABLE business_delete_job_fk_fixture`; }
-    const retry=await enqueueBusinessDeletion(businessId);
+    const retry=await retryBusinessDeletion(businessId);
     expect(retry.attempt_id).not.toBe(first.attempt_id);
     expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"completed"});
     expect(await remains(businessId)).toBe(false);
   });
 
   it("rolls owned data and the job back when a root trigger silently skips removal",async()=>{
-    const {businessId}=await fixture();await enqueueBusinessDeletion(businessId);
+    const {businessId}=await fixture();await enqueueExpiredRemoval(businessId);
     await getDb()`CREATE FUNCTION business_delete_root_skip() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`;
     await getDb()`CREATE TRIGGER business_delete_root_skip BEFORE DELETE ON businesses FOR EACH ROW EXECUTE FUNCTION business_delete_root_skip()`;
     try {
@@ -667,12 +741,12 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
       await getDb()`DROP TRIGGER business_delete_root_skip ON businesses`;
       await getDb()`DROP FUNCTION business_delete_root_skip()`;
     }
-    await enqueueBusinessDeletion(businessId);
+    await retryBusinessDeletion(businessId);
     expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"completed"});
   });
 
   it("does not claim a queued job while a second session owns the global erasure lock", async () => {
-    const {businessId}=await fixture();await enqueueBusinessDeletion(businessId);
+    const {businessId}=await fixture();await enqueueExpiredRemoval(businessId);
     const blocker=new Client({connectionString:process.env.DATABASE_URL});await blocker.connect();
     try {
       await blocker.query("SELECT pg_advisory_lock($1::int,0)",[BUSINESS_ERASURE_LOCK_NAMESPACE]);
@@ -684,7 +758,7 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
   });
 
   it("stops automatic recovery after three interrupted attempts without deleting the business",async()=>{
-    const {businessId}=await fixture();await enqueueBusinessDeletion(businessId);
+    const {businessId}=await fixture();await enqueueExpiredRemoval(businessId);
     await getDb()`UPDATE business_deletion_jobs SET status='running',attempts=3 WHERE business_ref_id=${businessId}`;
     expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"interrupted"});
     const [job]=await getDb()`SELECT status,error_code FROM business_deletion_jobs WHERE business_ref_id=${businessId}`;
@@ -695,7 +769,7 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
   });
 
   it("recovers a running job after its actual pinned PostgreSQL backend is terminated, without leaving partial erasure", async () => {
-    const {businessId}=await fixture();await enqueueBusinessDeletion(businessId);
+    const {businessId}=await fixture();await enqueueExpiredRemoval(businessId);
     const observer=new Client({connectionString:process.env.DATABASE_URL});await observer.connect();
     const work=runBusinessDeletionWorkerTick().then(v=>({value:v}),e=>({error:e}));
     let killed=false;
@@ -1237,13 +1311,20 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
     let deletion: Promise<void> | undefined;
     try {
       await blocker.query("BEGIN");
+      const { rows: [{ pid }] } = await blocker.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
       await blocker.query("SELECT id FROM memberships WHERE business_id=$1 FOR UPDATE", [businessId]);
       deletion = deleteBusinessWithData(businessId);
       // Consume rejection immediately; the assertions below still observe it.
       void deletion.catch(() => undefined);
       let waiting = false;
-      for (let n = 0; n < 80 && !waiting; n++) {
-        const r = await competitor.query("SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query ILIKE 'DELETE FROM%memberships%'");
+      // The catalog/plan checks precede the real lock wait and can take longer
+      // on a fresh cluster. Match our blocker without shortening preparation's
+      // observation window to the length of the server-side lock timeout.
+      const observationDeadline = Date.now() + 6_000;
+      while (!waiting && Date.now() < observationDeadline) {
+        const r = await competitor.query(`SELECT 1 FROM pg_stat_activity
+          WHERE datname=current_database() AND wait_event_type='Lock'
+            AND query ILIKE '%DELETE FROM%memberships%' AND $1::int=ANY(pg_blocking_pids(pid))`, [pid]);
         waiting = r.rowCount === 1;
         if (!waiting) await new Promise(r => setTimeout(r, 10));
       }
@@ -1263,7 +1344,7 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
     }
   });
 
-  it("removes indirect report/audit copies and compact run metadata, preserving other business records", async () => {
+  it("removes indirect report, audit, invite and compact run references while preserving other business records", async () => {
     const { businessId, otherId, userId } = await fixture();
     for (const id of [businessId, otherId]) {
       await getDb()`INSERT INTO custom_report_share_snapshots(token,report_id,payload,expires_at)
@@ -1272,6 +1353,22 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
         VALUES (${userId},'business.plan_override','business',${id},'{}'::jsonb)`;
     }
     const before = await getDb()`SELECT * FROM custom_report_share_snapshots WHERE payload->>'businessId'=${otherId}`;
+    const sql = getDb();
+    const [extra] = await sql`INSERT INTO businesses (name,owner_id) VALUES ('Invite foreign target',${userId}) RETURNING id`;
+    const extraId = String(extra!.id);
+    const addInvite = async (primary: string, workspaceIds: string[] | null, status = "pending") => {
+      const [invite] = await sql.query<{ id: string }>(`INSERT INTO invites (email,business_id,role,token,status,workspace_ids)
+        VALUES ('invite-erasure@example.invalid',$1::uuid,'guest',$2,$3,$4::uuid[]) RETURNING id`, [primary, randomUUID(), status, workspaceIds]);
+      return invite!.id;
+    };
+    const ownedInvite = await addInvite(businessId,[otherId]);
+    const partiallyOwned = await addInvite(otherId,[extraId,businessId,businessId,otherId]);
+    const lastExplicit = await addInvite(otherId,[businessId]);
+    const accepted = await addInvite(otherId,[businessId],"accepted");
+    const unrelated = await addInvite(otherId,null);
+    const readInvites = () => sql.query<{ id: string; status: string; workspace_ids: string[] | null }>(`SELECT * FROM invites
+      WHERE id=ANY($1::uuid[]) ORDER BY id`, [[partiallyOwned,lastExplicit,accepted,unrelated]]);
+    const invitesBefore = await readInvites();
     await getDb()`CREATE SCHEMA IF NOT EXISTS adsecute_compact_20260726t0204z`;
     for (const table of ["keep_runs", "run_semantics"]) await getDb().query(`CREATE TABLE adsecute_compact_20260726t0204z.${table} AS SELECT id AS run_id FROM meta_entity_observation_runs WHERE business_id=$1 OR business_id=$2`, [businessId,otherId]);
     try {
@@ -1279,6 +1376,14 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
       expect(await getDb()`SELECT 1 FROM custom_report_share_snapshots WHERE payload->>'businessId'=${businessId}`).toHaveLength(0);
       expect(await getDb()`SELECT 1 FROM admin_audit_logs WHERE target_id=${businessId}`).toHaveLength(0);
       expect(await getDb()`SELECT * FROM custom_report_share_snapshots WHERE payload->>'businessId'=${otherId}`).toEqual(before);
+      expect(await remains(ownedInvite,"invites")).toBe(false);
+      expect(await readInvites()).toEqual(invitesBefore.map(invite => {
+        if (invite.id===partiallyOwned) return { ...invite, workspace_ids:[extraId,otherId] };
+        if (invite.id===lastExplicit) return { ...invite, status:"revoked", workspace_ids:[] };
+        if (invite.id===accepted) return { ...invite, workspace_ids:[] };
+        return invite;
+      }));
+      expect(await sql.query(`SELECT 1 FROM invites WHERE $1::uuid=ANY(workspace_ids)`, [businessId])).toEqual([]);
       for (const table of ["keep_runs", "run_semantics"]) expect(await getDb().query(`SELECT * FROM adsecute_compact_20260726t0204z.${table}`)).toHaveLength(1);
     } finally { await getDb()`DROP SCHEMA adsecute_compact_20260726t0204z CASCADE`; }
   });

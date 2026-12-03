@@ -576,6 +576,20 @@ describe("runAdapterLifecycleTick", () => {
     } as never);
   });
 
+  it("does not lease partitions when a discovered workspace is now unavailable", async () => {
+    const leasePartitions = vi.fn();
+    const result = await runAdapterLifecycleTick({
+      adapter: { providerScope: "meta", leasePartitions } as never,
+      businessId: "biz-hidden",
+      workerId: "worker",
+      leaseLimit: 2,
+      canStartWork: async () => false,
+    });
+
+    expect(result.failureReasons).toEqual(["business_unavailable"]);
+    expect(leasePartitions).not.toHaveBeenCalled();
+  });
+
   it("drives the shared lifecycle methods when a partition is leased", async () => {
     const calls: string[] = [];
     const leasePartitions = async (input: {

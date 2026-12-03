@@ -16,7 +16,7 @@ import { persistLocalNativeArchive } from "@/lib/creative-decision-engine/native
 import { assertNoBusinessNativeArchive } from "@/lib/business-deletion-files";
 import { prepareBusinessArchiveErasurePlan } from "@/lib/business-archive-erasure";
 import { runBusinessArchiveErasureTick } from "@/lib/business-archive-erasure-worker";
-import { enqueueBusinessDeletion, runBusinessDeletionWorkerTick } from "@/lib/business-deletion-jobs";
+import { enqueueBusinessDeletion, restoreBusinessDeletion, retryBusinessDeletion, runBusinessDeletionWorkerTick } from "@/lib/business-deletion-jobs";
 import { BUSINESS_ERASURE_LOCK_NAMESPACE, deleteBusinessWithData } from "@/lib/business-deletion";
 import { businessArchiveFixture } from "../scripts/fixtures/business-archive-erasure";
 import { addObservedProductionReferenceIndex, seedCalibration, seedGeneration, seedTenant } from "../scripts/native-storage-batch/owned-fixture";
@@ -87,6 +87,13 @@ async function tenantArchives(businessId:string,rows:(string|undefined)[],foreig
     catalog:{path:`filtered/${sha}.json`,sha256:sha},routing:{directory:"routing-cas-v1",sha256:delta.root.sha256}},await resolveBusinessArchiveConfiguration());
   return foreign!;
 }
+async function enqueueExpiredRemoval(businessId: string) {
+  await enqueueBusinessDeletion(businessId);
+  await getDb().query(`UPDATE business_deletion_jobs SET
+    hidden_at=statement_timestamp()-interval '361 hours',restore_until_at=statement_timestamp()-interval '1 hour'
+    WHERE business_ref_id=$1::uuid`, [businessId]);
+}
+
 describe.skipIf(!seam)("automatic archive erasure on the actual migrated PostgreSQL schema",()=>{
   let observedIndexAdded=false;
   beforeAll(async()=>{
@@ -130,11 +137,15 @@ describe.skipIf(!seam)("automatic archive erasure on the actual migrated Postgre
       await deleteBusinessWithData(id);
     }
   });
-  it("stores an additive nullable checkpoint and preserves existing jobs on an idempotent enqueue",async()=>{
-    const t=await tenant();await archive(t.id);const first=await enqueueBusinessDeletion(t.id),second=await enqueueBusinessDeletion(t.id);
+  it("leaves the archive untouched until expiry and keeps a repeated request restorable",async()=>{
+    const t=await tenant(),f=await archive(t.id);const first=await enqueueBusinessDeletion(t.id),second=await enqueueBusinessDeletion(t.id);
     expect(second.attempt_id).toBe(first.attempt_id);
+    expect(second.restore_until_at).toBe(first.restore_until_at);
+    expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"idle"});
     const [row]=await getDb().query("SELECT archive_state,archive_attempts,erasure_started_at,hidden_at IS NOT NULL AS hidden FROM business_deletion_jobs WHERE business_ref_id=$1::uuid",[t.id]);
     expect(row).toMatchObject({archive_state:null,archive_attempts:0,erasure_started_at:null,hidden:true});
+    expect(await restoreBusinessDeletion({businessId:t.id,actorUserId:t.user})).toBe("restored");
+    expect(await readFile(join(root,f.entry.object.key))).toEqual(f.bytes);
   });
   it("drains tenant pages before DB erasure, carries actual live orphan/shared keys and preserves foreign original bytes",async()=>{
     const t=await tenant(),db=new Client({connectionString:process.env.DATABASE_URL});await db.connect();
@@ -145,7 +156,7 @@ describe.skipIf(!seam)("automatic archive erasure on the actual migrated Postgre
       const {rows:[shared]}=await db.query("SELECT to_jsonb(i)::text b FROM engine_v3_ad_decision_input_evidence i JOIN engine_v3_ad_decision_evaluations e USING(contract_version,input_hash) WHERE e.business_ref_id=$1::uuid LIMIT 1",[foreign.business]);
       const orphan=await hotInput(),foreignBefore=(await db.query("SELECT to_jsonb(e)::text b FROM engine_v3_ad_decision_evaluations e WHERE business_ref_id=$1::uuid ORDER BY id",[foreign.business])).rows;
       const f=await tenantArchives(t.id,[orphan,shared.b,undefined,undefined,undefined],foreign.business);
-      const cipherBefore=await readFile(join(root,f.entry.object.key));await enqueueBusinessDeletion(t.id);
+      const cipherBefore=await readFile(join(root,f.entry.object.key));await enqueueExpiredRemoval(t.id);
       expect(await findMembership({userId:t.user,businessId:t.id})).toBeNull();
       expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"archive_page_completed"});
       expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"idle"});
@@ -161,7 +172,7 @@ describe.skipIf(!seam)("automatic archive erasure on the actual migrated Postgre
   },30_000);
   it("hides immediately, skips unprepared jobs, automatically purges archived-only hot inputs and cascades the checkpoint",async()=>{
     const t=await tenant(),input=JSON.parse(await hotInput()),f=await archive(t.id,JSON.stringify(input));
-    await enqueueBusinessDeletion(t.id);
+    await enqueueExpiredRemoval(t.id);
     expect((await listUserBusinesses(t.user)).some(b=>b.id===t.id)).toBe(false);expect(await findMembership({userId:t.user,businessId:t.id})).toBeNull();
     expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"idle"});
     expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"prepared"});
@@ -181,7 +192,7 @@ describe.skipIf(!seam)("automatic archive erasure on the actual migrated Postgre
       await seedGeneration(db,foreign,{date:"2026-09-23",clock:"2026-09-23T12:01:00Z",finishedAt:"2026-09-23T12:02:00Z",producer,perAccount:[1],tag:"archive-shared"});
       const {rows:[row]}=await db.query("SELECT to_jsonb(i)::text AS row_json FROM engine_v3_ad_decision_input_evidence i JOIN engine_v3_ad_decision_evaluations e USING(contract_version,input_hash) WHERE e.business_ref_id=$1::uuid LIMIT 1",[foreign.business]);
       const evaluations=(await db.query("SELECT to_jsonb(e)::text AS bytes FROM engine_v3_ad_decision_evaluations e WHERE business_ref_id=$1::uuid ORDER BY id",[foreign.business])).rows;
-      await archive(t.id,row.row_json);await enqueueBusinessDeletion(t.id);
+      await archive(t.id,row.row_json);await enqueueExpiredRemoval(t.id);
       expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"prepared"});expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"completed"});
       const input=JSON.parse(row.row_json);
       expect((await db.query("SELECT to_jsonb(i)::text AS row_json FROM engine_v3_ad_decision_input_evidence i WHERE contract_version=$1 AND input_hash=$2::character(64)",[input.contract_version,input.input_hash])).rows).toEqual([row]);
@@ -189,19 +200,21 @@ describe.skipIf(!seam)("automatic archive erasure on the actual migrated Postgre
     }finally{await db.end();}
   });
   it("refuses newly introduced input drift after archive preparation, keeps access closed, and preserves the plan on owner retry",async()=>{
-    const t=await tenant();await archive(t.id);await enqueueBusinessDeletion(t.id);expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"prepared"});
+    const t=await tenant();await archive(t.id);await enqueueExpiredRemoval(t.id);expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"prepared"});
     const [before]=await getDb().query("SELECT archive_state FROM business_deletion_jobs WHERE business_ref_id=$1::uuid",[t.id]);
     const key=before!.archive_state.plan.inputKeys[0];
     await getDb().query("INSERT INTO engine_v3_ad_decision_input_evidence(contract_version,input_hash,input_evidence_json) VALUES($1,$2::character(64),'{}'::jsonb)",[key.contractVersion,key.inputHash]);
     expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"failed"});
     const [failed]=await getDb().query("SELECT status,error_code,error_tables,archive_state FROM business_deletion_jobs WHERE business_ref_id=$1::uuid",[t.id]);
     expect(failed).toMatchObject({status:"failed",error_code:"scope_conflict",error_tables:["archived_input_source_drift"]});
-    expect(await findMembership({userId:t.user,businessId:t.id})).toBeNull();await enqueueBusinessDeletion(t.id);
+    expect(await findMembership({userId:t.user,businessId:t.id})).toBeNull();
+    expect(await restoreBusinessDeletion({businessId:t.id,actorUserId:t.user})).toBe("not_restorable");
+    await retryBusinessDeletion(t.id);
     const [retried]=await getDb().query("SELECT archive_state,archive_attempts,erasure_started_at FROM business_deletion_jobs WHERE business_ref_id=$1::uuid",[t.id]);
     expect(retried).toEqual({...before,archive_attempts:0,erasure_started_at:null});
   });
   it("resumes the durable plan after publication/unlink interruption without losing archived input keys",async()=>{
-    const t=await tenant();await archive(t.id,await hotInput());await enqueueBusinessDeletion(t.id);
+    const t=await tenant();await archive(t.id,await hotInput());await enqueueExpiredRemoval(t.id);
     const plan=await withPinnedDbClient(client=>prepareBusinessArchiveErasurePlan(t.id,client));
     // This fixture installation also replaces archive_state; the guard above
     // observes real claims, which leave their existing checkpoint unchanged.
@@ -213,18 +226,27 @@ describe.skipIf(!seam)("automatic archive erasure on the actual migrated Postgre
     expect(await getDb().query("SELECT 1 FROM business_deletion_jobs WHERE business_ref_id=$1::uuid",[t.id])).toEqual([]);
   });
   it("honors the shared global lock and aggregate deadline before any archive mutation",async()=>{
-    const t=await tenant(),f=await archive(t.id);await enqueueBusinessDeletion(t.id);
+    const t=await tenant(),f=await archive(t.id);await enqueueExpiredRemoval(t.id);
     const blocker=new Client({connectionString:process.env.DATABASE_URL});await blocker.connect();
     try{await blocker.query("SELECT pg_advisory_lock($1::int,0)",[BUSINESS_ERASURE_LOCK_NAMESPACE]);expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"busy"});}
     finally{await blocker.query("SELECT pg_advisory_unlock($1::int,0)",[BUSINESS_ERASURE_LOCK_NAMESPACE]);await blocker.end();}
+    const sql=getDb();
+    await sql`INSERT INTO sync_runner_leases (business_id,provider_scope,lease_owner,lease_expires_at)
+      VALUES (${t.id},'meta','disposable-archive-preflight',now()+interval '1 minute')`;
+    try {
+      expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"busy"});
+      const [pending]=await sql`SELECT status,archive_attempts,erasure_started_at,archive_state FROM business_deletion_jobs WHERE business_ref_id=${t.id}`;
+      expect(pending).toMatchObject({status:"queued",archive_attempts:0,erasure_started_at:null,archive_state:null});
+      expect(await readFile(join(root,f.entry.object.key))).toEqual(f.bytes);
+    } finally { await sql`DELETE FROM sync_runner_leases WHERE business_id=${t.id}`; }
     await getDb().query("UPDATE business_deletion_jobs SET erasure_started_at=now()-interval '31 minutes' WHERE business_ref_id=$1::uuid",[t.id]);
     expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"failed",phase:"planning"});
     expect(await readFile(join(root,f.entry.object.key))).toEqual(f.bytes);
-    await enqueueBusinessDeletion(t.id);expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"prepared"});expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"completed"});
+    await retryBusinessDeletion(t.id);expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"prepared"});expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"completed"});
   });
   it("serializes whole sagas so later preparation cannot consume an earlier frozen archived-only key",async()=>{
     const first=await tenant(),second=await tenant();await archive(first.id,await hotInput());
-    await enqueueBusinessDeletion(first.id);await enqueueBusinessDeletion(second.id);
+    await enqueueExpiredRemoval(first.id);await enqueueExpiredRemoval(second.id);
     expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"prepared"});
     expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"awaiting_database"});
     const [waiting]=await getDb().query("SELECT archive_state FROM business_deletion_jobs WHERE business_ref_id=$1::uuid",[second.id]);
@@ -232,7 +254,7 @@ describe.skipIf(!seam)("automatic archive erasure on the actual migrated Postgre
     expect(await runBusinessArchiveErasureTick()).toMatchObject({outcome:"prepared"});expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"completed"});
   });
   it("retains frozen archived-only keys when preparation is disabled for rollback and refuses unprepared persisted plans",async()=>{
-    const t=await tenant(),input=JSON.parse(await hotInput());await archive(t.id,JSON.stringify(input));await enqueueBusinessDeletion(t.id);
+    const t=await tenant(),input=JSON.parse(await hotInput());await archive(t.id,JSON.stringify(input));await enqueueExpiredRemoval(t.id);
     const plan=await withPinnedDbClient(client=>prepareBusinessArchiveErasurePlan(t.id,client));
     await getDb().query("UPDATE business_deletion_jobs SET archive_state=$2::jsonb WHERE business_ref_id=$1::uuid",[t.id,JSON.stringify({plan,prepared:false})]);
     vi.stubEnv("BUSINESS_ARCHIVE_ERASURE_ENABLED","false");

@@ -162,9 +162,10 @@ export async function DELETE(
 
   try {
     const job = await enqueueBusinessDeletion(businessId);
-    // The customer is offboarded at this durable acknowledgement. Cleanup
-    // status and errors belong to the application owner, not this client.
-    return NextResponse.json({ status: job.status }, { status: 202 });
+    return NextResponse.json({
+      status: job.status,
+      ...(job.restore_until_at ? { restoreUntil: job.restore_until_at } : {}),
+    }, { status: 202, headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof BusinessDeletionError) return NextResponse.json({ error: error.code,
       message: businessDeletionFailureMessage(error.code, language === "tr", error.tables) }, {

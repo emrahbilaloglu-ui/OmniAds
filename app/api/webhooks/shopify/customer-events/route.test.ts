@@ -37,6 +37,7 @@ vi.mock("@/lib/sync/db-growth-fence", async (importOriginal) => {
 });
 vi.mock("@/lib/db", () => ({
   getDb: vi.fn(),
+  runDbTransaction: async (run: () => Promise<unknown>) => run(),
 }));
 
 vi.mock("@/lib/db-schema-readiness", () => ({
@@ -103,6 +104,49 @@ describe("POST /api/webhooks/shopify/customer-events", () => {
     });
     expect(warehouse.upsertShopifyCustomerEvents).not.toHaveBeenCalled();
     expect(migrations.runMigrations).not.toHaveBeenCalled();
+  });
+
+  it("does not recreate customer events for an absent owner", async () => {
+    const select = vi.fn().mockResolvedValue([]);
+    vi.mocked(db.getDb).mockReturnValue(select as never);
+    const response = await POST(new NextRequest("http://localhost:3000/api/webhooks/shopify/customer-events", {
+      method: "POST",
+      headers: { "x-shopify-shop-domain": "test-shop.myshopify.com", "x-shopify-customer-events-secret": "test-webhook-secret" },
+      body: JSON.stringify({ eventId: "evt_hidden" }),
+    }));
+    expect(await response.json()).toEqual({ received: true, ignored: true });
+    const statement = select.mock.calls[0][0].join(" ");
+    expect(statement).toContain("JOIN businesses b");
+    expect(statement).toContain("j.hidden_at IS NOT NULL");
+    expect(statement).toContain("FOR KEY SHARE OF b");
+    expect(warehouse.upsertShopifyCustomerEvents).not.toHaveBeenCalled();
+  });
+
+  it("keeps only passive pixel data for a pristine restore window and stops when due", async () => {
+    const owner = [{ business_id: "biz_1", provider_account_id: "test-shop.myshopify.com" }];
+    const select = vi.fn()
+      .mockResolvedValueOnce(owner)
+      .mockResolvedValueOnce([{ hidden: true }])
+      .mockResolvedValueOnce([{ open: true }])
+      .mockResolvedValueOnce(owner)
+      .mockResolvedValueOnce([{ hidden: true }])
+      .mockResolvedValueOnce([{ open: false }]);
+    vi.mocked(db.getDb).mockReturnValue(select as never);
+    vi.mocked(warehouse.upsertShopifyCustomerEvents).mockResolvedValue(1);
+    const request = () => new NextRequest("http://localhost:3000/api/webhooks/shopify/customer-events", {
+      method: "POST",
+      headers: { "x-shopify-shop-domain": "test-shop.myshopify.com", "x-shopify-customer-events-secret": "test-webhook-secret" },
+      body: JSON.stringify({ eventId: "evt_1", eventType: "page_viewed", occurredAt: "2026-04-02T10:00:00.000Z" }),
+    });
+
+    expect(await (await POST(request())).json()).toEqual({ received: true, written: 1 });
+    expect(await (await POST(request())).json()).toEqual({ received: true, ignored: true });
+    expect(warehouse.upsertShopifyCustomerEvents).toHaveBeenCalledTimes(1);
+    expect(select.mock.calls[1][0].join(" ")).toContain("FOR SHARE");
+    const window = select.mock.calls[2][0].join(" ");
+    expect(window).toContain("j.restore_until_at > clock_timestamp()");
+    expect(window).toContain("j.archive_attempts = 0");
+    expect(window).toContain("j.erasure_started_at IS NULL");
   });
 
   it("stores Shopify customer events for a connected shop", async () => {

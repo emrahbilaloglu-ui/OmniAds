@@ -168,6 +168,10 @@ export async function listEnabledBusinessIds(
     LEFT JOIN business_engine_v3_flags flags
       ON flags.business_id = b.id
     WHERE COALESCE(flags.enabled, $1::boolean) = TRUE
+      AND NOT EXISTS (
+        SELECT 1 FROM business_deletion_jobs j
+        WHERE j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+      )
     ORDER BY b.created_at ASC, b.id ASC
     `,
     [envDefaults.enabled],

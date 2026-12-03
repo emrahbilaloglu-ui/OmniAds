@@ -1,3 +1,7 @@
+vi.mock("@/lib/sync/active-businesses", () => ({
+  isBusinessAvailableForAutomaticWork: vi.fn(async () => true),
+}));
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));

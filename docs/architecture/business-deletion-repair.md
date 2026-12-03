@@ -441,3 +441,31 @@ case and67-case registration remain. Final control-history exclusion may hold
 through this remaining budget, so fresh heartbeat/capacity after release is a
 separate acceptance requirement. The customer still leaves at durable202;
 physical status/errors belong to the application owner.
+
+## Restore window and scheduled tenant erasure
+
+An authorized removal hides the business immediately. PostgreSQL records a
+deadline exactly 360 hours after removal. The original business ID,
+memberships, provider connections, account selections and stored records remain
+in place. An active business admin can restore that ID from Recently removed
+businesses. The database checks current membership and the deadline when
+removing the pending job, under the same row lock used by erasure claims.
+Creating a business with the same name as one's own pending removal offers
+restoration of the existing workspace.
+
+The archive and database workers can claim the job beginning at the deadline.
+The first irreversible stage and the retry path keep the existing ownership,
+replica, physical admission and rollback guards. Live processing or a capacity
+refusal can delay completion. The archive and database phases must both finish
+before the work is complete. The database phase also removes the erased
+business ID from team invites whose primary business survives. It keeps the
+other workspace targets in order and revokes a pending invite whose last
+explicit target was removed. Existing legacy jobs with an absent restore
+deadline may already have destroyed external copies and remain on their original
+erasure path. The additive database guard and trigger protect new restore
+windows if an earlier image briefly overlaps deployment.
+
+Shared disaster-recovery snapshots and WAL age out under the separate backup
+policy. A snapshot taken during a restore window may contain that business.
+Treat any recovery from an older snapshot as requiring reconciliation of
+business removals before making the recovered database available.

@@ -1,5 +1,5 @@
 import { randomBytes } from "crypto";
-import { getDb } from "@/lib/db";
+import { getDb, runDbTransaction } from "@/lib/db";
 import { assertDbSchemaReady, getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import { MembershipRole } from "@/lib/auth";
 import type { AppLanguage } from "@/lib/i18n";
@@ -435,36 +435,42 @@ export async function createInvite(input: {
   token: string;
   created_at: string;
   expires_at: string;
-}> {
-  await assertAccountStoreTablesReady(["invites"], "account_store:create_invite");
-  const sql = getDb();
+} | null> {
+  await assertAccountStoreTablesReady(["invites", "businesses", "business_deletion_jobs"], "account_store:create_invite");
   const token = randomBytes(32).toString("hex");
-  const wsIds = input.workspaceIds && input.workspaceIds.length > 0 ? input.workspaceIds : null;
-  const rows = (await sql`
-    INSERT INTO invites (email, business_id, role, token, status, invited_by_user_id, expires_at, workspace_ids)
-    VALUES (
-      ${input.email.trim().toLowerCase()},
-      ${input.businessId},
-      ${input.role},
-      ${token},
-      'pending',
-      ${input.invitedByUserId},
-      ${new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()},
-      ${wsIds}
-    )
-    RETURNING id, token, created_at, expires_at
-  `) as Array<{
-    id: string;
-    token: string;
-    created_at: string;
-    expires_at: string;
-  }>;
-  return rows[0] as {
-    id: string;
-    token: string;
-    created_at: string;
-    expires_at: string;
-  };
+  const wsIds = input.workspaceIds?.length ? input.workspaceIds : null;
+  const targets = [...new Set([input.businessId, ...(wsIds ?? [])])];
+  return runDbTransaction(async () => {
+    const sql = getDb();
+    // Resolve targets after taking the same write lock used by an ordinary INSERT,
+    // so an erasure already holding the invites table cannot leave a stale array.
+    await sql.query("LOCK TABLE public.invites IN ROW EXCLUSIVE MODE");
+    const rows = (await sql`
+      INSERT INTO invites (email, business_id, role, token, status, invited_by_user_id, expires_at, workspace_ids)
+      SELECT
+        ${input.email.trim().toLowerCase()},
+        ${input.businessId},
+        ${input.role},
+        ${token},
+        'pending',
+        ${input.invitedByUserId},
+        ${new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()},
+        ${wsIds}
+      WHERE NOT EXISTS (
+        SELECT 1 FROM unnest(${targets}::uuid[]) target(id)
+        LEFT JOIN businesses b ON b.id = target.id
+        LEFT JOIN business_deletion_jobs j ON j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+        WHERE b.id IS NULL OR j.business_ref_id IS NOT NULL
+      )
+      RETURNING id, token, created_at, expires_at
+    `) as Array<{
+      id: string;
+      token: string;
+      created_at: string;
+      expires_at: string;
+    }>;
+    return rows[0] ?? null;
+  });
 }
 
 export async function listInvitesByBusiness(businessId: string) {
@@ -498,7 +504,7 @@ export async function listInvitesByBusiness(businessId: string) {
 
 export async function getInviteByToken(token: string) {
   const readiness = await getDbSchemaReadiness({
-    tables: ["invites"],
+    tables: ["invites", "businesses", "business_deletion_jobs"],
   }).catch(() => null);
   if (!readiness?.ready) {
     return null;
@@ -517,8 +523,14 @@ export async function getInviteByToken(token: string) {
       accepted_at,
       invited_by_user_id,
       workspace_ids
-    FROM invites
-    WHERE token = ${token}
+    FROM invites i
+    WHERE i.token = ${token}
+      AND NOT EXISTS (
+        SELECT 1 FROM unnest(array_append(COALESCE(i.workspace_ids, '{}'::uuid[]), i.business_id)) target(id)
+        LEFT JOIN businesses b ON b.id = target.id
+        LEFT JOIN business_deletion_jobs j ON j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+        WHERE b.id IS NULL OR j.business_ref_id IS NOT NULL
+      )
     LIMIT 1
   `) as Array<{
     id: string;

@@ -14,7 +14,7 @@ vi.mock("@/lib/sync/worker-health", () => ({
   heartbeatSyncWorker: mocks.heartbeat, acquireSyncRunnerLease: mocks.acquire,
   renewSyncRunnerLease: mocks.renew, releaseSyncRunnerLease: mocks.release,
 }));
-vi.mock("@/lib/sync/active-businesses", () => ({ readActiveBusinesses: mocks.discover, getActiveBusinesses: vi.fn() }));
+vi.mock("@/lib/sync/active-businesses", () => ({ readActiveBusinesses: mocks.discover, isBusinessAvailableForAutomaticWork: vi.fn(async () => true), getActiveBusinesses: vi.fn() }));
 vi.mock("@/lib/sync/retention", () => ({ pruneSyncLifecycleData: mocks.prune }));
 vi.mock("@/lib/google-ads/warehouse-retention", () => ({ executeGoogleAdsRetentionPolicy: mocks.googleRetention }));
 vi.mock("@/lib/meta/warehouse-retention", () => ({ executeMetaRetentionPolicy: mocks.metaRetention }));

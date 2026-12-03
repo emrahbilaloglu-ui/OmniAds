@@ -28,6 +28,7 @@ vi.mock("@/lib/sync/db-growth-fence", async (importOriginal) => {
 vi.mock("@/lib/sync/active-businesses", () => ({
   getActiveBusinesses,
   readActiveBusinesses,
+  isBusinessAvailableForAutomaticWork: vi.fn(async () => true),
 }));
 
 vi.mock("@/lib/sync/worker-health", () => ({

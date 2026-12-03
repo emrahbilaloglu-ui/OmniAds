@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getActiveBusinesses } from "@/lib/sync/active-businesses";
+import { getActiveBusinesses, isBusinessAvailableForAutomaticWork } from "@/lib/sync/active-businesses";
 
 const mocks = vi.hoisted(() => {
   const sqlTag = vi.fn();
@@ -39,6 +39,26 @@ describe("getActiveBusinesses", () => {
     );
     expect(prioritizedIds).toEqual(["biz-3", "biz-2", "biz-1"]);
     expect(effectiveLimit).toBe(3);
+  });
+
+  it("requires the removal marker and excludes hidden businesses before prioritization", async () => {
+    await getActiveBusinesses(2, { prioritizedIds: ["hidden"] });
+    expect(mocks.getDbSchemaReadiness).toHaveBeenCalledWith({
+      tables: ["businesses", "business_deletion_jobs"],
+    });
+    const [strings] = mocks.sqlTag.mock.calls[0];
+    const statement = strings.join(" ");
+    expect(statement).toContain("j.business_ref_id = b.id AND j.hidden_at IS NOT NULL");
+    expect(statement.indexOf("hidden_at")).toBeLessThan(statement.indexOf("LIMIT"));
+  });
+
+  it("rechecks business existence and the same marker at a work boundary", async () => {
+    mocks.sqlTag.mockResolvedValueOnce([{ active: false }]).mockResolvedValueOnce([{ active: true }]);
+    await expect(isBusinessAvailableForAutomaticWork("biz-1")).resolves.toBe(false);
+    await expect(isBusinessAvailableForAutomaticWork("biz-1")).resolves.toBe(true);
+    const [strings, businessId] = mocks.sqlTag.mock.calls[0];
+    expect(strings.join(" ")).toContain("j.business_ref_id = b.id AND j.hidden_at IS NOT NULL");
+    expect(businessId).toBe("biz-1");
   });
 
   it("keeps the requested limit when there are no prioritized businesses", async () => {

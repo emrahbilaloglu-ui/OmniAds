@@ -9,6 +9,7 @@ vi.mock("@/lib/creative-decision-engine/jobs/abandoned-native-runs", () => ({
 vi.mock("@/lib/sync/active-businesses", () => ({
   getActiveBusinesses: vi.fn(),
   readActiveBusinesses: vi.fn(),
+  isBusinessAvailableForAutomaticWork: vi.fn(async () => true),
 }));
 
 vi.mock("@/lib/sync/meta-sync", () => ({
@@ -636,6 +637,19 @@ describe("POST /api/sync/cron", () => {
       expect.any(Error),
     );
     spy.mockRestore();
+  });
+
+  it("does not start provider work for a workspace hidden after discovery", async () => {
+    vi.mocked(activeBusinesses.isBusinessAvailableForAutomaticWork).mockResolvedValueOnce(false);
+    const response = await POST(new NextRequest("http://localhost/api/sync/cron", {
+      method: "POST",
+      headers: { authorization: "Bearer secret" },
+    }));
+    const payload = await response.json();
+    expect(response.status).toBe(200);
+    expect(payload.attempted).toBe(0);
+    expect(metaSync.enqueueMetaScheduledWork).not.toHaveBeenCalled();
+    expect(googleSync.enqueueGoogleAdsScheduledWork).not.toHaveBeenCalled();
   });
 
   it("awaits duplicate reconciliation before the no-active-business response", async () => {

@@ -9,6 +9,7 @@
  * work with no source change.
  */
 import { getDb } from "@/lib/db";
+import { isBusinessAvailableForAutomaticWork } from "@/lib/sync/active-businesses";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import { readMetaReleaseGates } from "@/lib/meta/release-gates";
 import { resolveEffectiveMetaModes } from "@/lib/meta/automation-control-plane";
@@ -96,6 +97,8 @@ export async function runMetaBudgetAutomationSweepIfDue(
       "meta_automation_proposals",
       "meta_automation_business_controls",
       "meta_budget_write_journal",
+      "businesses",
+      "business_deletion_jobs",
     ],
   }).catch(() => null);
   if (!readiness?.ready) return { skipped: true, reason: "schema_not_ready" };
@@ -115,10 +118,19 @@ export async function runMetaBudgetAutomationSweepIfDue(
   const enabled = (await getDb().query(
     `SELECT business_id::text AS business_id,
             auto_execution_provider_account_id AS provider_account_id
-       FROM meta_automation_business_controls
+       FROM meta_automation_business_controls controls
       WHERE auto_execution_enabled = TRUE
         AND kill_switch_engaged = FALSE
-        AND auto_execution_provider_account_id IS NOT NULL`,
+        AND auto_execution_provider_account_id IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM businesses b
+          WHERE b.id = controls.business_id
+            AND b.is_demo_business = FALSE
+            AND NOT EXISTS (
+              SELECT 1 FROM business_deletion_jobs j
+              WHERE j.business_ref_id = b.id AND j.hidden_at IS NOT NULL
+            )
+        )`,
   ).catch(() => [])) as Array<{ business_id: string; provider_account_id: string }>;
   if (enabled.length === 0) return { skipped: true, reason: "no_business_enabled" };
 
@@ -126,7 +138,8 @@ export async function runMetaBudgetAutomationSweepIfDue(
   for (const row of enabled) {
     // Defense in depth: the query above already requires this, but a caller
     // must never be able to reach the claim/write path below on a null binding.
-    if (!row.provider_account_id) continue;
+    const canStartWork = () => isBusinessAvailableForAutomaticWork(row.business_id).catch(() => false);
+    if (!row.provider_account_id || !(await canStartWork())) continue;
     const providerAccountId = row.provider_account_id;
 
     const writeContext = await buildMetaBudgetWriteContextForProposal({
@@ -626,6 +639,7 @@ export async function runMetaBudgetAutomationSweepIfDue(
       dryRunOnly: verdict.dryRunOnly !== false,
       listEligibleProposals: async () => proposalIds.map((id) => ({ id })),
       claim: async (proposalId) => {
+        if (!(await canStartWork())) return null;
         const claim = await claimScheduledMetaAutomationProposal({
           businessId: row.business_id,
           providerAccountId,
@@ -664,7 +678,7 @@ export async function runMetaBudgetAutomationSweepIfDue(
           actorUserId: enablingActor,
           executionKind: "scheduled",
           markDispatchStarted: async (marked) =>
-            Boolean(await markMetaAutomationProposalDispatchStarted({
+            (await canStartWork()) && Boolean(await markMetaAutomationProposalDispatchStarted({
               businessId: marked.businessId,
               proposalId: marked.proposalId,
               claimToken: marked.claimToken,

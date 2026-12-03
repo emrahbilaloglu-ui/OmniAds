@@ -1,4 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { admitScheduledDecisionWrite } from "../../jobs/scheduled-write-admission";
+
+vi.mock("../../jobs/scheduled-write-admission", () => ({
+  admitScheduledDecisionWrite: vi.fn(async () => true),
+  SCHEDULED_DECISION_CAPACITY_DEFERRED: "capacity_deferred",
+}));
 
 vi.mock("@/lib/db", () => ({
   getDb: vi.fn(),
@@ -128,6 +134,46 @@ describe("runEngineV3ProducerChainForActiveBusinessesIfDue", () => {
       asOf: "2026-05-08",
     });
     expect(calibrationJob.runCalibrationJob).not.toHaveBeenCalled();
+    expect(admitScheduledDecisionWrite).not.toHaveBeenCalled();
+  });
+
+  it("defers before the first scheduled write and retries the due work when capacity returns", async () => {
+    vi.mocked(admitScheduledDecisionWrite).mockResolvedValueOnce(false);
+    const now = new Date("2026-05-08T03:10:00.000Z");
+    const businesses = [{ id: "biz_1", name: null }];
+
+    await expect(runEngineV3ProducerChainForActiveBusinessesIfDue(now, businesses))
+      .resolves.toMatchObject({ skipped: true, reason: "capacity_deferred", results: [] });
+    expect(campaignContextJob.runCampaignContextJob).not.toHaveBeenCalled();
+    expect(decisionsJob.runDecisionsJob).not.toHaveBeenCalled();
+
+    await expect(runEngineV3ProducerChainForActiveBusinessesIfDue(now, businesses))
+      .resolves.toMatchObject({ skipped: false });
+    expect(decisionsJob.runDecisionsJob).toHaveBeenCalledOnce();
+  });
+
+  it("stops after the last admitted stage if capacity tightens during the chain", async () => {
+    vi.mocked(admitScheduledDecisionWrite)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+
+    const result = await runEngineV3ProducerChainForActiveBusinessesIfDue(
+      new Date("2026-05-08T03:10:00.000Z"),
+      [{ id: "biz_1", name: null }],
+    );
+
+    expect(result).toMatchObject({
+      skipped: false,
+      reason: "capacity_deferred",
+      results: [{
+        calibration: { status: "success" },
+        lifecycle: { status: "skipped", errorMessage: "capacity_deferred" },
+        decisions: { status: "skipped", errorMessage: "capacity_deferred" },
+      }],
+    });
+    expect(lifecycleJob.runLifecycleJob).not.toHaveBeenCalled();
+    expect(decisionsJob.runDecisionsJob).not.toHaveBeenCalled();
   });
 
   it("runs at and after the daily producer catch-up slot", async () => {

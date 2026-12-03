@@ -1,4 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { admitScheduledDecisionWrite } from "../../jobs/scheduled-write-admission";
+
+vi.mock("../../jobs/scheduled-write-admission", () => ({
+  admitScheduledDecisionWrite: vi.fn(async () => true),
+  SCHEDULED_DECISION_CAPACITY_DEFERRED: "capacity_deferred",
+}));
 
 import {
   CONTROLLED_HYDRATION_VERSION,
@@ -1123,6 +1129,26 @@ describe("native ad decision outcome contract", () => {
         },
       ),
     ).rejects.toThrow("lookback must be at least 15 days");
+  });
+
+  it("yields the due native outcome batch before starting any writer", async () => {
+    vi.mocked(admitScheduledDecisionWrite)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(false);
+    const runJob = vi.fn();
+    const result = await runAdDecisionOutcomesJobForActiveBusinessesIfDue(
+      new Date("2026-07-12T04:20:00.000Z"),
+      [{ id: "business-1" }, { id: "business-2" }, { id: "business-3" }],
+      {
+        jobsDisabled: () => false,
+        inspectSchema: async () => ({ ready: true, missing: [] }),
+        readCompletedBusinessIds: async () => [],
+        runJob,
+      },
+    );
+
+    expect(result).toMatchObject({ skipped: true, reason: "capacity_deferred", results: [] });
+    expect(runJob).not.toHaveBeenCalled();
   });
 
   it("schedules each current business once with the exact 3d, 7d, and 14d windows", async () => {

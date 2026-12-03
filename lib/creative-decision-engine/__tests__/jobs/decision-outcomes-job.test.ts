@@ -86,9 +86,8 @@ describe("decision outcomes job SQL contracts", () => {
     expect(source).toContain("engineV3JobsDisabled");
     expect(source).toContain('reason: "jobs_disabled"');
     expect(source).toContain("pendingBusinesses.length === 0");
-    expect(source).toContain(
-      "pendingBusinesses.map(async (business) => ({",
-    );
+    const dispatch = source.slice(source.indexOf("for (const business of pendingBusinesses)"));
+    expect(dispatch).toMatch(/admitScheduledDecisionWrite\("scheduled_creative_outcomes"\)[\s\S]+await runDecisionOutcomesJob\(/);
     expect(source).toContain("getDbSchemaReadiness");
     expect(source).toContain("engine_v3_decision_outcomes_daily");
   });

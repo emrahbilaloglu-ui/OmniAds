@@ -18,6 +18,7 @@ import {
   type DecisionsJobResult,
 } from "./decisions-job";
 import { engineV3JobsDisabled } from "./job-switch";
+import { admitScheduledDecisionWrite, SCHEDULED_DECISION_CAPACITY_DEFERRED } from "./scheduled-write-admission";
 import {
   JOB_NAME as LIFECYCLE_JOB_NAME,
   runLifecycleJob,
@@ -47,6 +48,7 @@ export interface EngineV3ProducerChainDueResult {
     | "jobs_disabled"
     | "outside_slot"
     | "schema_not_ready"
+    | typeof SCHEDULED_DECISION_CAPACITY_DEFERRED
     | "no_verified_closed_day"
     | "already_ran"
     | "no_enabled_businesses";
@@ -264,22 +266,36 @@ async function runProducerChainForBusiness(input: {
     }),
   );
 
-  const calibration = await runCalibrationJob({
-    businessId: input.business.id,
-    asOf: input.asOf,
-    evaluationCutoffAt: input.evaluationCutoffAt,
-  }).catch(failedCalibrationResult);
+  const calibration: CalibrationJobResult = await admitScheduledDecisionWrite("scheduled_creative_calibration")
+    ? await runCalibrationJob({
+        businessId: input.business.id,
+        asOf: input.asOf,
+        evaluationCutoffAt: input.evaluationCutoffAt,
+      }).catch(failedCalibrationResult)
+    : {
+        jobRunId: "",
+        status: "skipped",
+        rowsWritten: 0,
+        durationMs: 0,
+        calibration: null,
+        errorMessage: SCHEDULED_DECISION_CAPACITY_DEFERRED,
+      };
 
+  const calibrationDeferred = calibration.errorMessage === SCHEDULED_DECISION_CAPACITY_DEFERRED;
   const calibrationSatisfied =
-    calibration.status === "success" ||
-    (await hasSuccessfulProducerJobRun({
-      businessId: input.business.id,
-      asOf: input.asOf,
-      jobName: CALIBRATION_JOB_NAME,
-      evaluationCutoffAt: input.evaluationCutoffAt,
-    }));
+    !calibrationDeferred &&
+    (calibration.status === "success" ||
+      (await hasSuccessfulProducerJobRun({
+        businessId: input.business.id,
+        asOf: input.asOf,
+        jobName: CALIBRATION_JOB_NAME,
+        evaluationCutoffAt: input.evaluationCutoffAt,
+      })));
 
   if (!calibrationSatisfied) {
+    const reason = calibrationDeferred
+      ? SCHEDULED_DECISION_CAPACITY_DEFERRED
+      : "upstream_calibration_not_success";
     return {
       businessId: input.business.id,
       asOf: input.asOf,
@@ -288,26 +304,33 @@ async function runProducerChainForBusiness(input: {
       calibration,
       lifecycle: skippedLifecycleResult({
         dependencyRunId: calibration.jobRunId || null,
-        errorMessage: "upstream_calibration_not_success",
+        errorMessage: reason,
       }),
-      decisions: skippedDecisionsResult("upstream_calibration_not_success"),
+      decisions: skippedDecisionsResult(reason),
     };
   }
 
-  const lifecycle = await runLifecycleJob({
-    businessId: input.business.id,
-    asOf: input.asOf,
-    evaluationCutoffAt: input.evaluationCutoffAt,
-  }).catch(failedLifecycleResult);
+  const lifecycle = await admitScheduledDecisionWrite("scheduled_creative_lifecycle")
+    ? await runLifecycleJob({
+        businessId: input.business.id,
+        asOf: input.asOf,
+        evaluationCutoffAt: input.evaluationCutoffAt,
+      }).catch(failedLifecycleResult)
+    : skippedLifecycleResult({
+        dependencyRunId: calibration.jobRunId || null,
+        errorMessage: SCHEDULED_DECISION_CAPACITY_DEFERRED,
+      });
 
+  const lifecycleDeferred = lifecycle.errorMessage === SCHEDULED_DECISION_CAPACITY_DEFERRED;
   const lifecycleSatisfied =
-    lifecycle.status === "success" ||
-    (await hasSuccessfulProducerJobRun({
-      businessId: input.business.id,
-      asOf: input.asOf,
-      jobName: LIFECYCLE_JOB_NAME,
-      evaluationCutoffAt: input.evaluationCutoffAt,
-    }));
+    !lifecycleDeferred &&
+    (lifecycle.status === "success" ||
+      (await hasSuccessfulProducerJobRun({
+        businessId: input.business.id,
+        asOf: input.asOf,
+        jobName: LIFECYCLE_JOB_NAME,
+        evaluationCutoffAt: input.evaluationCutoffAt,
+      })));
 
   if (!lifecycleSatisfied) {
     return {
@@ -317,15 +340,19 @@ async function runProducerChainForBusiness(input: {
       campaignContext,
       calibration,
       lifecycle,
-      decisions: skippedDecisionsResult("upstream_lifecycle_not_success"),
+      decisions: skippedDecisionsResult(lifecycleDeferred
+        ? SCHEDULED_DECISION_CAPACITY_DEFERRED
+        : "upstream_lifecycle_not_success"),
     };
   }
 
-  const decisions = await runDecisionsJob({
-    businessId: input.business.id,
-    asOf: input.asOf,
-    evaluationCutoffAt: input.evaluationCutoffAt,
-  }).catch(failedDecisionsResult);
+  const decisions = await admitScheduledDecisionWrite("scheduled_creative_decisions")
+    ? await runDecisionsJob({
+        businessId: input.business.id,
+        asOf: input.asOf,
+        evaluationCutoffAt: input.evaluationCutoffAt,
+      }).catch(failedDecisionsResult)
+    : skippedDecisionsResult(SCHEDULED_DECISION_CAPACITY_DEFERRED);
 
   return {
     businessId: input.business.id,
@@ -423,9 +450,26 @@ export async function runEngineV3ProducerChainForActiveBusinessesIfDue(
   // Operator-response scheduling is deferred until measurement repair gives it a consumer.
   // Keeping producer concurrency at one avoids adding pool pressure to provider sync ticks.
   for (const business of pendingBusinesses) {
-    results.push(await runProducerChainForBusiness({
+    if (!(await admitScheduledDecisionWrite("scheduled_creative_campaign_context"))) {
+      return {
+        skipped: results.length === 0,
+        reason: SCHEDULED_DECISION_CAPACITY_DEFERRED,
+        asOf: servedAsOf,
+        results,
+      };
+    }
+    const result = await runProducerChainForBusiness({
       business, asOf: business.asOf, evaluationCutoffAt: now.toISOString(),
-    }));
+    });
+    results.push(result);
+    if (result.decisions.errorMessage === SCHEDULED_DECISION_CAPACITY_DEFERRED) {
+      return {
+        skipped: false,
+        reason: SCHEDULED_DECISION_CAPACITY_DEFERRED,
+        asOf: servedAsOf,
+        results,
+      };
+    }
   }
 
   return { skipped: false, asOf: servedAsOf, results };

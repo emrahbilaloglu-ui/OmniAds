@@ -24,6 +24,7 @@ import {
 } from "../types";
 import { hashAdvisoryLock } from "./calibration-job";
 import { engineV3JobsDisabled } from "./job-switch";
+import { admitScheduledDecisionWrite, SCHEDULED_DECISION_CAPACITY_DEFERRED } from "./scheduled-write-admission";
 import { ENGINE_V3_JOB_TRANSACTION_TIMEOUT_MS } from "./job-runtime";
 
 export const AD_DECISION_OUTCOMES_JOB_NAME =
@@ -2455,6 +2456,7 @@ export interface AdDecisionOutcomesJobDueResult {
     | "jobs_disabled"
     | "outside_slot"
     | "schema_not_ready"
+    | typeof SCHEDULED_DECISION_CAPACITY_DEFERRED
     | "already_ran"
     | "no_active_businesses";
   missingSchema?: string[];
@@ -2928,10 +2930,16 @@ export async function runAdDecisionOutcomesJobForActiveBusinessesIfDue(
   // production businesses compete for the same history indexes at once.
   const results = new Array<NonNullable<AdDecisionOutcomesJobDueResult["results"]>[number]>(pending.length);
   let cursor = 0;
+  let deferred = false;
   await Promise.all(Array.from({ length: Math.min(2, pending.length) }, async () => {
-    while (cursor < pending.length) {
+    while (!deferred && cursor < pending.length) {
       const index = cursor++;
       const business = pending[index]!;
+      if (!(await admitScheduledDecisionWrite("scheduled_native_outcomes"))) {
+        deferred = true;
+        return;
+      }
+      if (deferred) return;
       results[index] = {
         businessId: business.id,
         businessName: business.name ?? null,
@@ -2943,6 +2951,15 @@ export async function runAdDecisionOutcomesJobForActiveBusinessesIfDue(
       };
     }
   }));
+  if (deferred) {
+    const completed = results.filter(Boolean);
+    return {
+      skipped: completed.length === 0,
+      reason: SCHEDULED_DECISION_CAPACITY_DEFERRED,
+      asOf,
+      results: completed,
+    };
+  }
   return { skipped: false, asOf, results };
 }
 

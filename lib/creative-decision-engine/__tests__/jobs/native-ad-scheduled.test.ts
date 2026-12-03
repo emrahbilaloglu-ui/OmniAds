@@ -1,6 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { admitScheduledDecisionWrite } from "../../jobs/scheduled-write-admission";
+
+vi.mock("../../jobs/scheduled-write-admission", () => ({
+  admitScheduledDecisionWrite: vi.fn(async () => true),
+  SCHEDULED_DECISION_CAPACITY_DEFERRED: "capacity_deferred",
+}));
 import {
   AD_CALIBRATION_JOB_NAME,
   type AdCalibrationJobResult,
@@ -279,6 +285,33 @@ function nativeJobRow(input: {
 }
 
 describe("native ad shadow scheduled chain", () => {
+  it("rechecks after calibration and withholds decisions and proposals if room tightens", async () => {
+    vi.mocked(admitScheduledDecisionWrite)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    const runDecisions = vi.fn(async () => decisionsResult());
+    const hasSuccessfulJob = vi.fn(async () => true);
+    const projectProposals = vi.fn(async () => ({ projected: 0, ran: true, withheld: null }));
+
+    const result = await runNativeAdShadowChainForActiveBusinessesIfDue(
+      NOW,
+      [BUSINESSES[0]],
+      options({ runDecisions, hasSuccessfulJob, projectProposals }),
+    );
+
+    expect(result).toMatchObject({
+      reason: "capacity_deferred",
+      results: [{
+        calibration: { status: "success" },
+        decisions: { status: "dependency_blocked", reason: "capacity_deferred" },
+        proposalProjection: { status: "dependency_blocked" },
+      }],
+    });
+    expect(runDecisions).not.toHaveBeenCalled();
+    expect(hasSuccessfulJob).not.toHaveBeenCalled();
+    expect(projectProposals).not.toHaveBeenCalled();
+  });
+
   it("runs only businesses with an assigned Meta account", async () => {
     const db = {
       query: vi.fn(async (_sql: string, _params?: unknown[]) => [

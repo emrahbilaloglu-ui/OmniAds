@@ -169,7 +169,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("/integrations route", () => {
   it("shows the last successful Meta data sync despite a recent connection update and failed run", () => {
@@ -214,6 +217,51 @@ describe("/integrations route", () => {
     const card = container.querySelector('article[data-provider="search_console"]')!;
     expect(card.textContent).toContain("Action required");
     expect(card.textContent).not.toContain("Connected");
+  });
+
+  it("offers the scoped Search Console reconnect without changing the selected site", async () => {
+    integrationsState.domainsByBusinessId = { biz_1: connectDomains(["search_console"]) };
+    integrationsState.byBusinessId = {
+      biz_1: { search_console: { providerAccountId: "sc-domain:aurora.example" } },
+    };
+    const requested = vi.fn(async (url: string) =>
+      url.includes("/api/google-search-console/sites")
+        ? Response.json({ error: "search_console_reconnect_required", message: "Please reconnect Google." }, { status: 401 })
+        : Response.json({})
+    );
+    vi.stubGlobal("fetch", requested);
+    const { container } = render(<IntegrationsPage />);
+    const card = container.querySelector('article[data-provider="search_console"]')!;
+    fireEvent.click(within(card as HTMLElement).getByRole("button", { name: "Manage" }));
+
+    const link = await screen.findByRole("link", { name: "Reconnect Search Console" });
+    const target = new URL(link.getAttribute("href")!, "https://adsecute.com");
+    expect(target.pathname).toBe("/api/oauth/google/start");
+    expect(target.searchParams.get("provider")).toBe("search_console");
+    expect(target.searchParams.get("reconnect")).toBe("1");
+    expect(target.searchParams.get("businessId")).toBe("biz_1");
+    expect(target.searchParams.get("returnTo")).toBe("/integrations");
+    expect(target.searchParams.has("siteUrl")).toBe(false);
+    expect(screen.queryByRole("button", { name: "Save Property" })).toBeNull();
+    expect(integrationsState.disconnect).not.toHaveBeenCalled();
+    expect(integrationsState.setConnected).not.toHaveBeenCalled();
+    expect(requested.mock.calls.some(([url]) => url.includes("/select-site"))).toBe(false);
+  });
+
+  it("does not offer a reconnect for a temporary Search Console listing failure", async () => {
+    integrationsState.domainsByBusinessId = { biz_1: connectDomains(["search_console"]) };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url.includes("/api/google-search-console/sites")
+        ? Response.json({ error: "search_console_sites_cooldown", message: "Try the listing again shortly." }, { status: 503 })
+        : Response.json({})
+    ));
+    const { container } = render(<IntegrationsPage />);
+    const card = container.querySelector('article[data-provider="search_console"]')!;
+    fireEvent.click(within(card as HTMLElement).getByRole("button", { name: "Manage" }));
+
+    expect(await screen.findByText("Try the listing again shortly.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Reconnect Search Console" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Save Property" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("does not call GA4 connected when no property has been selected", () => {

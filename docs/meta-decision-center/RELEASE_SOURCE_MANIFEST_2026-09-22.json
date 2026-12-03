@@ -1,5 +1,5 @@
 {
-  "manifestHash": "2d64d4eb72a62b8819c113c6217b68f6cbb815579e56424e76ae15cd75e0ea6f",
+  "manifestHash": "90320c4c4ee5250cc19a3bc9d26ae08afa2b010f47e513dbcd27dd0252114a5e",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -56,11 +56,11 @@
     },
     {
       "path": "app/(dashboard)/integrations/legacy-page.tsx",
-      "sha256": "dbf583482ca5e908cca7271b15dab1d8733e41bead82ed31b63ec183a81f3b3c"
+      "sha256": "52fd853e81800fbcc741f60daa29b86cafde25ad41f09f2815757120e9d782a8"
     },
     {
       "path": "app/(dashboard)/integrations/page.test.tsx",
-      "sha256": "9e25fa2e70df416e0f5d6ed4dbdeb54a837705d2872ed75d8d3367305f0e8ca9"
+      "sha256": "56e2e12bddffb5def25ffc28d41521026aade7e5a5888325e93a75716cfe3998"
     },
     {
       "path": "app/(dashboard)/overview/legacy-page.tsx",
@@ -436,11 +436,19 @@
     },
     {
       "path": "app/api/oauth/google/search-console-reconnect.test.ts",
-      "sha256": "96e033eb5cf181e6b3c37a72c458aab457c98727bdde463737b4c42ff7a24364"
+      "sha256": "44b6bde5001151a30e8648ffb9769e687d279a90109ee0f7e5cdec873f427708"
     },
     {
       "path": "app/api/oauth/google/start/route.ts",
-      "sha256": "4400643dea144f7e446764a82546ad11bae1d325f5aaa49c37e8dfc703774beb"
+      "sha256": "a90b15166e7f0a8c3c904f6da57ac2b9d4d75cf2624209768eb6a804beff24ee"
+    },
+    {
+      "path": "app/api/oauth/search_console/start/route.test.ts",
+      "sha256": "92f63f881a232ad57e9376a7df5947b56b1820bf941e5de7eb121b4a2c7adf13"
+    },
+    {
+      "path": "app/api/oauth/search_console/start/route.ts",
+      "sha256": "a2052c16d07a249e540775c31c519cb3e8ac1b974796caa7ee6bd28879119cd5"
     },
     {
       "path": "app/api/overview-summary/route.test.ts",
@@ -681,6 +689,10 @@
     {
       "path": "components/integrations/integrations-exact-adapter.ts",
       "sha256": "88f83bf58bcfebf60c8b973ecca787abf569bb6455967bf4913e6465faa0d4c7"
+    },
+    {
+      "path": "components/integrations/oauth.ts",
+      "sha256": "333cbfc8d145e946bb70502f40e7fd8dd74578979139690db236745c64f0cf49"
     },
     {
       "path": "components/launchpad/LaunchpadAddToExistingTarget.tsx",

@@ -17,7 +17,7 @@ export function getOAuthStartUrl(
   provider: IntegrationProvider,
   businessId: string,
   returnTo: string,
-  options?: { shop?: string },
+  options?: { shop?: string; searchConsoleReconnect?: boolean },
 ) {
   // GA4 uses a different route segment than the provider name
   const routeProvider =
@@ -26,9 +26,12 @@ export function getOAuthStartUrl(
       : provider === "search_console"
         ? "google"
         : provider;
+  const searchConsoleQuery = provider === "search_console"
+    ? `&provider=search_console${options?.searchConsoleReconnect ? "&reconnect=1" : ""}`
+    : "";
   const url = `/api/oauth/${routeProvider}/start?businessId=${businessId}&returnTo=${encodeURIComponent(
     returnTo,
-  )}${provider === "search_console" ? "&provider=search_console" : ""}`;
+  )}${searchConsoleQuery}`;
   if (options?.shop) {
     return `${url}&shop=${encodeURIComponent(options.shop)}`;
   }

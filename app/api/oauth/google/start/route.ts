@@ -46,6 +46,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "search_console_reconnect_unavailable" }, { status: 409 });
   }
 
+  // Manage requests must preserve the selected site; the broad initial
+  // Connect flow does not carry the proof required to do that.
+  if (oauthProvider === "search_console" && searchParams.get("reconnect") === "1" && !searchConsoleReconnect) {
+    return NextResponse.json({ error: "search_console_reconnect_unavailable" }, { status: 409 });
+  }
+
   // Generate a random state that encodes the businessId
   const statePayload = JSON.stringify({
     businessId,

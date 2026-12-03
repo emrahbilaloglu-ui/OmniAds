@@ -19,11 +19,13 @@ export async function GET(request: NextRequest) {
     minRole: "collaborator",
   });
   if ("error" in access) return access.error;
-  const target = new URL("/api/oauth/google/start", request.nextUrl.origin);
-  target.searchParams.set("businessId", businessId);
-  target.searchParams.set("provider", "search_console");
-  // Forwarded so the operator lands back where they started the reconnect.
+  const params = new URLSearchParams({ businessId, provider: "search_console" });
   const returnTo = sanitizeNextPath(searchParams.get("returnTo"));
-  if (returnTo) target.searchParams.set("returnTo", returnTo);
-  return NextResponse.redirect(target.toString());
+  if (returnTo) params.set("returnTo", returnTo);
+
+  // The browser resolves this relative Location against the public origin.
+  return new NextResponse(null, {
+    status: 307,
+    headers: { Location: `/api/oauth/google/start?${params}` },
+  });
 }

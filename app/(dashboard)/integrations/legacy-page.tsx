@@ -92,6 +92,24 @@ interface SearchConsoleProperty {
   siteType?: "domain" | "url-prefix";
 }
 
+interface SearchConsolePropertyError {
+  message: string;
+  reconnectBusinessId?: string;
+}
+
+function getSearchConsolePropertyError(
+  payload: { error?: string; message?: string } | null,
+  fallback: string,
+  businessId: string,
+): SearchConsolePropertyError {
+  return {
+    message: payload?.message ?? fallback,
+    reconnectBusinessId: payload?.error === "search_console_reconnect_required"
+      ? businessId
+      : undefined,
+  };
+}
+
 async function fetchMetaStatus(businessId: string): Promise<MetaStatusResponse> {
   const params = new URLSearchParams({ businessId });
   const response = await fetch(`/api/meta/status?${params.toString()}`, {
@@ -308,7 +326,7 @@ export default function IntegrationsPage() {
   const [isPropertySelectorOpen, setIsPropertySelectorOpen] = useState(false);
   const [isLoadingProperties, setIsLoadingProperties] = useState(false);
   const [isSavingProperty, setIsSavingProperty] = useState(false);
-  const [propertyError, setPropertyError] = useState<string | null>(null);
+  const [propertyError, setPropertyError] = useState<SearchConsolePropertyError | null>(null);
   const [properties, setProperties] = useState<SearchConsoleProperty[]>([]);
   const [selectedPropertyUrl, setSelectedPropertyUrl] = useState("");
   const [viewStateLogCache] = useState(() => new Map<string, string>());
@@ -427,6 +445,8 @@ export default function IntegrationsPage() {
   const openSearchConsoleSelector = useCallback(async () => {
     if (!businessId || !integrations) return;
     setPropertyError(null);
+    setProperties([]);
+    setSelectedPropertyUrl("");
     setIsLoadingProperties(true);
     setIsPropertySelectorOpen(true);
     try {
@@ -435,10 +455,11 @@ export default function IntegrationsPage() {
       );
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
-        setPropertyError(
-          (payload as { message?: string } | null)?.message ??
-            "Could not load Search Console properties.",
-        );
+        setPropertyError(getSearchConsolePropertyError(
+          payload,
+          "Could not load Search Console properties.",
+          businessId,
+        ));
         setProperties([]);
         return;
       }
@@ -454,7 +475,7 @@ export default function IntegrationsPage() {
       setSelectedPropertyUrl(existingProperty || rows[0]?.siteUrl || "");
     } catch {
       setProperties([]);
-      setPropertyError("Could not load Search Console properties.");
+      setPropertyError({ message: "Could not load Search Console properties." });
     } finally {
       setIsLoadingProperties(false);
     }
@@ -505,10 +526,11 @@ export default function IntegrationsPage() {
       );
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
-        setPropertyError(
-          (payload as { message?: string } | null)?.message ??
-            "Could not save selected property.",
-        );
+        setPropertyError(getSearchConsolePropertyError(
+          payload,
+          "Could not save selected property.",
+          businessId,
+        ));
         return;
       }
 
@@ -540,7 +562,7 @@ export default function IntegrationsPage() {
       );
       closeSearchConsoleSelector();
     } catch {
-      setPropertyError("Could not save selected property.");
+      setPropertyError({ message: "Could not save selected property." });
     } finally {
       setIsSavingProperty(false);
     }
@@ -802,7 +824,7 @@ export default function IntegrationsPage() {
                 <p className="text-sm text-[var(--adc-ink3)]">
                   Loading properties...
                 </p>
-              ) : properties.length === 0 ? (
+              ) : properties.length === 0 && !propertyError ? (
                 <p className="text-sm text-[var(--adc-ink3)]">
                   No Search Console properties found for this connection.
                 </p>
@@ -826,7 +848,7 @@ export default function IntegrationsPage() {
 
             {propertyError ? (
               <p className="mt-3 rounded-md border border-[var(--adc-danger-bd)] bg-[var(--adc-danger-bg)] px-3 py-2 text-xs text-[var(--adc-danger-fg)]">
-                {propertyError}
+                {propertyError.message}
               </p>
             ) : null}
 
@@ -850,14 +872,24 @@ export default function IntegrationsPage() {
               >
                 Cancel
               </Button>
-              <Button
-                onClick={saveSearchConsoleProperty}
-                disabled={
-                  isLoadingProperties || isSavingProperty || !selectedPropertyUrl
-                }
-              >
-                {isSavingProperty ? "Saving..." : "Save Property"}
-              </Button>
+              {propertyError?.reconnectBusinessId === businessId ? (
+                <Button asChild>
+                  <a href={getOAuthStartUrl("search_console", businessId, returnTo, {
+                    searchConsoleReconnect: true,
+                  })}>
+                    Reconnect Search Console
+                  </a>
+                </Button>
+              ) : (
+                <Button
+                  onClick={saveSearchConsoleProperty}
+                  disabled={
+                    isLoadingProperties || isSavingProperty || !selectedPropertyUrl
+                  }
+                >
+                  {isSavingProperty ? "Saving..." : "Save Property"}
+                </Button>
+              )}
             </div>
           </div>
         </div>

@@ -52,11 +52,12 @@ const tokens = {
   scope: `openid ${searchScope} ${identityScope}`,
 };
 
-function startRequest(provider: "google" | "search_console") {
+function startRequest(provider: "google" | "search_console", reconnect = false) {
   const url = new URL("https://app.example.test/api/oauth/google/start");
   url.searchParams.set("businessId", "business");
   url.searchParams.set("provider", provider);
   url.searchParams.set("returnTo", returnTo);
+  if (reconnect) url.searchParams.set("reconnect", "1");
   return new NextRequest(url);
 }
 
@@ -105,8 +106,17 @@ describe("Search Console selected-site reconnect", () => {
     vi.restoreAllMocks();
   });
 
+  it("does not fall back to a broad grant for an ineligible Manage reconnect", async () => {
+    vi.mocked(getIntegration).mockImplementation(async (_businessId, provider) =>
+      (provider === "google" ? { ...originalGoogle, status: "connected" } : selectedSearchConsole) as never);
+    const response = await start(startRequest("search_console", true));
+    expect(response.status).toBe(409);
+    expect(response.headers.has("location")).toBe(false);
+    expect(await response.json()).toEqual({ error: "search_console_reconnect_unavailable" });
+  });
+
   it("uses the registered Google redirect and asks only for the read-only site and identity grant", async () => {
-    const response = await start(startRequest("search_console"));
+    const response = await start(startRequest("search_console", true));
     const authorization = redirect(response);
     const state = JSON.parse(Buffer.from(authorization.searchParams.get("state")!, "base64url").toString());
 

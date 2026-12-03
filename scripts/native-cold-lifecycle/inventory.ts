@@ -17,6 +17,7 @@ export async function buildColdSourceInventory(root=ROOT):Promise<Inventory>{
     "lib/native-cold-erasure.ts","lib/native-cold-session.ts","lib/business-deletion-jobs.ts",
     "lib/native-cold-owner-status.ts","lib/admin-system-capacity.ts","app/admin/system-capacity/legacy-page.tsx",
     "lib/creative-decision-engine/native-tenant-catalog.ts","lib/creative-decision-engine/native-tenant-catalog-store.ts",
+    "lib/creative-decision-engine/jobs/scheduled-write-admission.ts",
     "lib/sync/global-kill-switch.ts","lib/sync/raw-payload-storage.ts","lib/sync/raw-payload-compaction.ts",
     "lib/sync/raw-payload-reusable-space.ts","lib/sync/worker-health.ts",
     "lib/meta/status-types.ts","lib/meta/decision-pipeline-health.ts","lib/db-jit-scope.ts",

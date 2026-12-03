@@ -128,8 +128,8 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/ad-decision-outcomes-job.ts",
-      "sha256": "50b569567473057c316afe84926ff001fb2dabab3410694e7c8d1bfb8619a865",
-      "bytes": 182544
+      "sha256": "df07029c009b443aa0c661d1d3b6bce160660371dcd44b5c351a8b87af256c87",
+      "bytes": 183118
     },
     {
       "path": "lib/creative-decision-engine/jobs/ad-decisions-job.ts",
@@ -150,6 +150,11 @@
       "path": "lib/creative-decision-engine/jobs/native-decision-reuse.ts",
       "sha256": "1261dc1adcc888063cd31e13cca75ad040358f2a1f1ff3ae6c6816766dd106ef",
       "bytes": 15625
+    },
+    {
+      "path": "lib/creative-decision-engine/jobs/scheduled-write-admission.ts",
+      "sha256": "d05224ec02c13f58c3e91fd78ed1d16dc1bef4c787dae0b427c7a80924ac9130",
+      "bytes": 1498
     },
     {
       "path": "lib/creative-decision-engine/native-archive-pin-census.ts",
@@ -643,8 +648,8 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/inventory.ts",
-      "sha256": "81e42937367003068db9b3540137d40560c66ad6aeb63de617b7ace90c8a0100",
-      "bytes": 4110
+      "sha256": "c2f32f96c8607fc0a9edb1ad3726210f4bfa2efe8e0edbdd3b8b1cd7f42a178d",
+      "bytes": 4180
     },
     {
       "path": "scripts/native-cold-lifecycle/mirror-endpoint.py",
@@ -842,5 +847,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "e35d975db407e0adc872aaa604d8d53fcae64d2d5096d83b935fcf10480fd2cc"
+  "sourceInventorySha256": "908e8efa31615156f7a5e329a3adfaf713348ab0f0beb19532068802f89db610"
 }

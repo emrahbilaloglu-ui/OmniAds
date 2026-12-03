@@ -44,14 +44,16 @@ async function freePort() {
 // startup" unless LC_ALL is set to a valid locale. Inheriting the ambient
 // environment is enough to fail on macOS, which is why this seam looked like a
 // stable baseline failure when it is actually a harness bug.
-function run(command: string, args: string[], env = process.env) {
+function run(command: string, args: string[], logFile?: string) {
   const result = spawnSync(command, args, {
     encoding: "utf8",
-    env: { ...env, LC_ALL: "C" },
+    env: { ...process.env, LC_ALL: "C" },
   });
   if (result.status !== 0) {
+    const serverLog =
+      logFile && fs.existsSync(logFile) ? `\n${fs.readFileSync(logFile, "utf8")}` : "";
     throw new Error(
-      `${command} ${args.join(" ")} failed:\n${result.stdout}\n${result.stderr}`,
+      `${command} ${args.join(" ")} failed:\n${result.stdout}\n${result.stderr}${serverLog}`,
     );
   }
   return result.stdout;
@@ -118,16 +120,20 @@ async function main() {
       "--no-locale",
       "--encoding=UTF8",
     ]);
-    run(pgCtl, [
-      "-D",
-      dataDir,
-      "-l",
+    run(
+      pgCtl,
+      [
+        "-D",
+        dataDir,
+        "-l",
+        logFile,
+        "-o",
+        `-F -h 127.0.0.1 -p ${port} -c unix_socket_directories=''`,
+        "-w",
+        "start",
+      ],
       logFile,
-      "-o",
-      `-F -h 127.0.0.1 -p ${port}`,
-      "-w",
-      "start",
-    ]);
+    );
     started = true;
     run(createdb, [
       "-h",

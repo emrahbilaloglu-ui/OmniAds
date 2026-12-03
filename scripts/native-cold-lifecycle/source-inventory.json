@@ -518,8 +518,8 @@
     },
     {
       "path": "scripts/ephemeral-postgres-controlled-experiment-registry-seam-child.ts",
-      "sha256": "db0c9c72ae017e99ff5fbb8b73729970d79b9221fa2a501fc38ba27f3d7cb9b5",
-      "bytes": 54016
+      "sha256": "b8e097eb9340132013056fb1ff4bed2d1746e0f00ee77772c89e38c323d01847",
+      "bytes": 54227
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
@@ -842,5 +842,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "9e9f78c067bf5e64c130120046b4047ef8506be10b11f96b381146795317a328"
+  "sourceInventorySha256": "e35d975db407e0adc872aaa604d8d53fcae64d2d5096d83b935fcf10480fd2cc"
 }

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "0d531e460d60cebc1ff31d68bfd18f34b17395f5fce780d6b388876b94426414",
+  "manifestHash": "372b16b5ec1feaf56de709f360e278e75906d440775093bececef835a230c863",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1344,7 +1344,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/ad-calibration-job.test.ts",
-      "sha256": "946e98d9618be0f01d52fe4c844c3e55b383108e4a9ec0f8098ff1ebe1696a42"
+      "sha256": "6348b533000482c2e15fddfd75f1326d148d0ab395352450a75278072a696a90"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/ad-calibration-migration-shape.test.ts",
@@ -3365,6 +3365,10 @@
     {
       "path": "scripts/ephemeral-postgres-census-least-privilege-seam.ts",
       "sha256": "c6d5f7e63e57c588079c5e129f0b8462a56d8361ddb349577214082015448b79"
+    },
+    {
+      "path": "scripts/ephemeral-postgres-controlled-experiment-registry-seam-child.ts",
+      "sha256": "b8e097eb9340132013056fb1ff4bed2d1746e0f00ee77772c89e38c323d01847"
     },
     {
       "path": "scripts/ephemeral-postgres-creative-null-presence-seam-child.ts",

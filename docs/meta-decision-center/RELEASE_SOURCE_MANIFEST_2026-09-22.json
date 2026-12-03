@@ -1,5 +1,5 @@
 {
-  "manifestHash": "30fefad07665b96cfc393c80a50ce0bf671138be649a83b96dc42245c9995ab4",
+  "manifestHash": "cd9e424fa2c75b3812f751c29831cf6feedca09121c8e6cfa5c352aecc2b16ee",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -37,6 +37,10 @@
     {
       "path": ".github/workflows/automation-capability-toggle-integration.test.ts",
       "sha256": "b1d42731490ee2a3b0e22bbbb9c13e3b91239dec1402d333ddd753a09bb3b0b0"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "sha256": "3f5f8310b74b521b59b51a9b8670200cef903a51f20782ab619ed382bad21c05"
     },
     {
       "path": ".github/workflows/post-deploy-verify.yml",

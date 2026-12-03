@@ -197,8 +197,9 @@ jobs:
       - name: Install PostgreSQL
         run: |
           sudo apt-get update
-          sudo apt-get install --yes postgresql
-          echo "EPHEMERAL_PG_BIN_DIR=$(pg_config --bindir)" >> "$GITHUB_ENV"
+          # Use the same PostgreSQL major as production and the local seam.
+          sudo apt-get install --yes postgresql-16
+          echo "EPHEMERAL_PG_BIN_DIR=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
 
       # ONE canonical sequence, shared with `npm run verify:pre-push`.
       #

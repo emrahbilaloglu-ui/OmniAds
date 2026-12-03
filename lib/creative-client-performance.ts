@@ -4,10 +4,11 @@ import type {
 } from "@/components/creatives/shareCreativeTypes";
 import { galleryDayNumber, GALLERY_MAX_DAYS } from "@/lib/creative-client-gallery-dates";
 import { normalizeCreativeShareToken } from "@/lib/creative-share-link";
-import { getDbWithTimeout, isTimeoutDbError } from "@/lib/db";
+import { getDbWithTimeout } from "@/lib/db";
 import { runWithDbJitDisabled } from "@/lib/db-jit-scope";
 import { creativeDaySourceMembershipSql } from "@/lib/meta/creative-day-decision-admission";
 import { buildMetaCreativeDayPurchasesSql } from "@/lib/meta/creative-day-purchase-evidence";
+import { classifyDecisionDateFallback } from "@/lib/meta/decision-date-fallback";
 import { isSupportedIanaTimeZone } from "@/lib/meta/provider-local-day";
 
 const READ_TIMEOUT_MS = 4_500;
@@ -447,7 +448,9 @@ export async function readCreativeClientPerformance(input: {
       [...authorization, startDate, endDate, selections.providerIds],
     ));
   } catch (error) {
-    if (!isTimeoutDbError(error)) throw error;
+    const queryTimedOut = classifyDecisionDateFallback(error) === "timeout" ||
+      (error instanceof Error && error.message.startsWith("Database query timed out after "));
+    if (!queryTimedOut) throw error;
     // A slow report and an expired or revoked grant have different outcomes.
     // Recheck the same persisted grant before rendering any previews.
     const auth = await getDbWithTimeout(AUTHORIZATION_TIMEOUT_MS).query<{ account_name: string | null }>(

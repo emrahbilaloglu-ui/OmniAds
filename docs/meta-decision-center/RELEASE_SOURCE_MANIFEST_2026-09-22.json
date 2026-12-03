@@ -1,5 +1,5 @@
 {
-  "manifestHash": "f0b853b24773d372e1c308f32a9283b625f3bb01ae6791a6a6011b115a9405fe",
+  "manifestHash": "c1a31bdfa8866adcc1c89638267ae7ec7edb6355f00767876b41c684f6408a6c",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1400,11 +1400,11 @@
     },
     {
       "path": "lib/creative-client-performance.test.ts",
-      "sha256": "ba1271a7ed9ecef4498440cd868f58280edb1ceb0ab94236d82261193f51b471"
+      "sha256": "7836dd5221acaa93ca505b78a78200b624f5ed87e74d2d68fae4ab171db10cb9"
     },
     {
       "path": "lib/creative-client-performance.ts",
-      "sha256": "7ac589e2e11253460e9ae725185af8ac6679c9059dae344d68aa798cfa9f0e9f"
+      "sha256": "ee3aae10c578d1f8fc3b07573122b060151c211ca429b34dbfaa1a4c5e1aa10a"
     },
     {
       "path": "lib/creative-decision-center/__tests__/v3-bridge.test.ts",
@@ -2180,7 +2180,7 @@
     },
     {
       "path": "lib/db.ts",
-      "sha256": "7eef455d4311066a69850c9b58210fc4f95d826dac647df208c0d52acce16e4e"
+      "sha256": "315860d12c3fc92da2f22ae6b84cdf3d4a40945750f3a4a61f1155d74f3798ec"
     },
     {
       "path": "lib/decision-workflow-store.ts",

@@ -3,10 +3,7 @@ import type { SharePayload } from "@/components/creatives/shareCreativeTypes";
 import { getCreativeClientAccountContext, readCreativeClientPerformance } from "./creative-client-performance";
 
 const query = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/db", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/db")>(),
-  getDbWithTimeout: () => ({ query }),
-}));
+vi.mock("@/lib/db", () => ({ getDbWithTimeout: () => ({ query }) }));
 
 const share: SharePayload = {
   token: "a".repeat(32),
@@ -237,6 +234,15 @@ describe("creative client performance", () => {
     query.mockResolvedValueOnce([]);
 
     await expect(readCreativeClientPerformance({ share, ...dates })).resolves.toBeNull();
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not use the earlier snapshot if re-authorization itself times out", async () => {
+    const timeout = new Error("Database query timed out after 900ms.");
+    query.mockRejectedValueOnce(new Error("Database query timed out after 4500ms."));
+    query.mockRejectedValueOnce(timeout);
+
+    await expect(readCreativeClientPerformance({ share, ...dates })).rejects.toBe(timeout);
     expect(query).toHaveBeenCalledTimes(2);
   });
 

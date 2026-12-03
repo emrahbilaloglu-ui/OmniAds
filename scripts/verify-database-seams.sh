@@ -74,8 +74,7 @@ npm run test:migrations-from-zero
 
 stage "Disaster-recovery backup and restore seam"
 npm run test:dr-restore-seam
-
-stage "Scoped core recovery-point erasure"
+# The production core-dump format uses a separate scoped erasure projector.
 ADSECUTE_TEST_PG_BIN="${EPHEMERAL_PG_BIN_DIR:-${ADSECUTE_TEST_PG_BIN:-}}" \
   python3 deploy/db/adsecute-core-tenant-project.test.py
 python3 deploy/db/adsecute-core-backup-erasure.test.py

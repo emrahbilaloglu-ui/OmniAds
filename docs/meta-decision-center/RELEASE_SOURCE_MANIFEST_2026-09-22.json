@@ -1,5 +1,5 @@
 {
-  "manifestHash": "4a91bfb80292a24e6e3e293fdd1bec6932ed7355593417b65121831fbf3bcba5",
+  "manifestHash": "554a86407e88fc532952c01b6c0d6a655fd7d4840981d212daf4a57dd21fb4a2",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -4164,7 +4164,7 @@
     },
     {
       "path": "scripts/verify-database-seams.sh",
-      "sha256": "8ed2abc436f76b1e5bffd96e402cbf531a7ef5d9973b8691cbee96e9fd182848"
+      "sha256": "77ed8782824084c2eb2e0caad1d99c0dd9738544eb4c19edb1c2a594b669ef03"
     },
     {
       "path": "scripts/verify-native-historical-worker-package.mjs",

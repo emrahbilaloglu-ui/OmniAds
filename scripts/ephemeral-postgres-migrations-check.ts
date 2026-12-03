@@ -2593,11 +2593,14 @@ async function assertDecisionEvaluationProvenance(
         "Snapshot evaluation FK allowed authoritative provenance deletion.",
       );
     } catch (error) {
-      const code =
-        typeof error === "object" && error != null && "code" in error
-          ? String((error as { code?: unknown }).code ?? "")
-          : "";
-      if (code !== "23503") throw error;
+      const violation = error as { code?: string; constraint?: string } | null;
+      // PostgreSQL 18 distinguishes RESTRICT from other foreign key violations.
+      if (
+        (violation?.code !== "23503" && violation?.code !== "23001") ||
+        violation.constraint !== "engine_v3_decision_snapshots_daily_evaluation_fk"
+      ) {
+        throw error;
+      }
     } finally {
       await client.query("ROLLBACK TO SAVEPOINT immutable_evaluation");
     }

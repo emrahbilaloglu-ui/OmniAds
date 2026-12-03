@@ -1,5 +1,5 @@
 {
-  "manifestHash": "1042db96af676e1191d4573d0dfa3832b41e76dfb0f1137fe2a3c3a171a3f7bd",
+  "manifestHash": "4b811623dca9f1d1523f54948e1ce6cc469dbf1dd7266e8703db28bdd6c13886",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -952,11 +952,11 @@
     },
     {
       "path": "deploy/db/adsecute-core-backup-erasure.py",
-      "sha256": "482e08e81d88d5d3996b693ac73df0df6732bbf8b81bd74eeebe1b63ad0fbc90"
+      "sha256": "95715f84ec6d0287738e93b9a4ff015b95ab93a3e854179c065c5c571901da32"
     },
     {
       "path": "deploy/db/adsecute-core-backup-erasure.test.py",
-      "sha256": "786abac7b83aef9987de27403c039fab357361472859e5632a8d3e5b1ff1c54c"
+      "sha256": "f7a9454089c121439dc9e9a9bf255eee5ea993a14dadad8d51c50d44a9166f30"
     },
     {
       "path": "deploy/db/adsecute-core-tenant-project.py",
@@ -976,7 +976,7 @@
     },
     {
       "path": "deploy/db/systemd/adsecute-db-core-backup.service.d/erasure.conf",
-      "sha256": "bf5082e8b0bc5ee4bd4ec334e712cc330eb86aaca89695b2deb9e841624152ec"
+      "sha256": "f26c87444b5e4d14f9996fe9a690aac8da74f067f6ad69b9dbf109c5e3ffaa3d"
     },
     {
       "path": "docker-compose.yml",
@@ -1164,7 +1164,7 @@
     },
     {
       "path": "docs/self-hosted-db-ops.md",
-      "sha256": "7b949017ad5fb1c523a86bb2df4a3c3d0c1052d051e622a5a3ed58c4ae527ca6"
+      "sha256": "cddebc0c21cf717f440b9c6e53ef00493f90d122800783e17bb69f9f7104ef06"
     },
     {
       "path": "hooks/currency-support.ts",

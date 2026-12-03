@@ -29,6 +29,7 @@ class CoreBackupErasureTest(unittest.TestCase):
     def receipt(self, due=(), live=(), visible=(), pending=()):
         return SimpleNamespace(stdout=json.dumps({
             "observed_at": "2026-12-03T15:00:00+00:00",
+            "source_id": "2353385961478043639:16384",
             "due": due, "pending": pending, "live": live, "visible": visible,
         }))
 
@@ -48,15 +49,26 @@ class CoreBackupErasureTest(unittest.TestCase):
                 erasure.collect(self.legacy, self.state)
 
     def test_restore_preflight_refuses_expired_pending_backup_data(self):
-        self.state.write_text(json.dumps({"due": [], "pending": [
+        removal_state = {"due": [], "pending": [
             {"id": REMOVED, "hidden_at": "2026-11-01T12:00:00+00:00", "due_at": "2026-11-16T12:00:00+00:00"},
-        ]}))
+        ]}
+        self.state.write_text(json.dumps(removal_state))
         dst = self.root / "replay.sql"
         args = SimpleNamespace(backup_root=self.root, point="20261109T032500Z", pending_sql=dst)
-        with patch.object(erasure, "verify_point"), patch.object(erasure, "matching_ids", return_value=[REMOVED]) as match:
+        with patch.object(erasure, "verify_point"), patch.object(erasure, "collect", return_value=removal_state), \
+             patch.object(erasure, "matching_ids", return_value=[REMOVED]) as match:
             with self.assertRaisesRegex(ValueError, "contains expired business data"):
                 erasure.prepare_restore(args, self.state)
         self.assertEqual(match.call_args.args[1], {erasure.identify(REMOVED)})
+        self.assertFalse(dst.exists())
+
+    def test_restore_preflight_does_not_promote_using_stale_state(self):
+        self.state.write_text(json.dumps({"due": [], "pending": []}))
+        dst = self.root / "replay.sql"
+        args = SimpleNamespace(backup_root=self.root, point="20261109T032500Z", pending_sql=dst)
+        with patch.object(erasure, "verify_point"), patch.object(erasure, "collect", side_effect=OSError("source unavailable")):
+            with self.assertRaises(OSError):
+                erasure.prepare_restore(args, self.state)
         self.assertFalse(dst.exists())
 
     def test_uuid_matching_is_case_insensitive_and_targeted(self):

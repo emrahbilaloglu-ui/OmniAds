@@ -29,9 +29,14 @@ RECEIPTS = """
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '5s';
-LOCK TABLE public.business_deletion_jobs IN SHARE MODE;
+-- A restore first obtains ROW SHARE (SELECT FOR UPDATE), then deletes the
+-- row with a fresh statement clock. Wait for both steps to finish, while
+-- leaving normal business and job reads available.
+LOCK TABLE public.business_deletion_jobs IN EXCLUSIVE MODE;
 SELECT json_build_object(
   'observed_at', statement_timestamp(),
+  'source_id', (SELECT system_identifier::text FROM pg_catalog.pg_control_system())
+    || ':' || (SELECT oid::text FROM pg_catalog.pg_database WHERE datname=current_database()),
   'due', COALESCE((SELECT json_agg(i.target_key)
     FROM public.business_backup_erasure_intents i
     WHERE i.due_at <= statement_timestamp()), '[]'::json),
@@ -48,6 +53,10 @@ COMMIT;
 """
 
 
+class SwapDurabilityError(OSError):
+    pass
+
+
 def checksum(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -59,6 +68,13 @@ def sync_directory(path):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def sync_point(path):
+    for name in (*DIGESTED, CHECKSUMS):
+        with (path / name).open("rb") as stream:
+            os.fsync(stream.fileno())
+    sync_directory(path)
 
 
 def owner_write(path, content):
@@ -113,6 +129,9 @@ def collect(legacy_ids, state_path):
         input=RECEIPTS, text=True, capture_output=True, check=True, timeout=12,
     )
     live = json.loads(result.stdout)
+    previous = json.loads(state_path.read_text()) if state_path.exists() else {}
+    if previous.get("source_id") and live["source_id"] != previous["source_id"]:
+        raise ValueError("recovery source database identity changed")
     live_keys = {identify(value) for value in live.pop("live")}
     visible_keys = {identify(value) for value in live.pop("visible")}
     due = set(live["due"])
@@ -121,7 +140,6 @@ def collect(legacy_ids, state_path):
         if legacy & live_keys:
             raise ValueError("legacy cleanup target is still present in production")
         due.update(legacy)
-    previous = json.loads(state_path.read_text()) if state_path.exists() else {}
     due.update(previous.get("due", []))
     if any(not KEY.fullmatch(value) for value in due):
         raise ValueError("invalid erasure receipt")
@@ -194,8 +212,11 @@ def exchange(left, right):
     if rename(-100, os.fsencode(left), -100, os.fsencode(right), 2) != 0:
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error))
-    sync_directory(left.parent)
-    sync_directory(right.parent)
+    try:
+        sync_directory(left.parent)
+        sync_directory(right.parent)
+    except OSError as error:
+        raise SwapDurabilityError("recovery point exchange requires reconciliation") from error
 
 
 def scrub(point, due, projector, stage, verified):
@@ -221,7 +242,7 @@ def scrub(point, due, projector, stage, verified):
         raise ValueError("a scheduled workspace is still present in the staged backup")
     clock = point.stat()
     os.utime(candidate, ns=(clock.st_atime_ns, clock.st_mtime_ns))
-    sync_directory(candidate)
+    sync_point(candidate)
     exchange(point, candidate)
     shutil.rmtree(private_dir)
     verified[point.name] = point_digest(updated)
@@ -250,7 +271,9 @@ def capture(args, state_path, stage):
     destination = args.backup_root / "daily" / new_point.name
     if destination.exists():
         raise ValueError("recovery point already exists")
+    sync_point(new_point)
     os.rename(new_point, destination)
+    sync_directory(new_point.parent)
     sync_directory(destination.parent)
     link = stage / "latest"
     link.symlink_to(destination)
@@ -264,7 +287,11 @@ def prepare_restore(args, state_path):
         raise ValueError("a recovery-point name and pending SQL path are required")
     point = args.backup_root / "daily" / args.point
     verify_point(point)
-    state = json.loads(state_path.read_text())
+    if not state_path.is_file():
+        raise ValueError("the established recovery-source state is missing")
+    # A cached observation may miss a newly hidden or restored business.
+    # Reconcile with the established source before a point can be promoted.
+    state = collect(None, state_path)
     now = datetime.now(timezone.utc)
     due = set(state["due"])
     pending = []
@@ -322,6 +349,16 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         if args.operation == "prepare-restore":
             return prepare_restore(args, state_path)
+        if args.operation != "check":
+            for stale in args.backup_root.glob(".core-erasure-*"):
+                if stale.is_dir() and not stale.is_symlink():
+                    # An interrupted exchange can leave the original here. Check
+                    # the current point before removing any private staged copy.
+                    for candidate in stale.glob("exchange-*/*"):
+                        current = args.backup_root / "daily" / candidate.name
+                        if current.exists():
+                            verify_point(current)
+                    shutil.rmtree(stale)
         state = collect(args.legacy_retired_ids, state_path)
         due = set(state["due"])
         existing = points(args.backup_root)
@@ -329,11 +366,9 @@ def main():
             checks = [bool(verify_point(point)) and bool(matching_ids(point, due)) for point in existing]
             print(json.dumps({"points": len(existing), "points_with_due_data": sum(checks)}))
             return 1 if any(checks) else 0
-        for stale in args.backup_root.glob(".core-erasure-*"):
-            if stale.is_dir() and not stale.is_symlink():
-                shutil.rmtree(stale)
-        with tempfile.TemporaryDirectory(prefix=".core-erasure-", dir=args.backup_root) as work:
-            stage = Path(work)
+        stage = Path(tempfile.mkdtemp(prefix=".core-erasure-", dir=args.backup_root))
+        remove_stage = True
+        try:
             verified = state["verified"]
             changed = sum(scrub(point, due, args.projector, stage, verified) for point in existing)
             owner_write(state_path, json.dumps(state, separators=(",", ":")) + "\n")
@@ -350,6 +385,12 @@ def main():
             names = {point.name for point in points(args.backup_root)}
             state["verified"] = {name: value for name, value in verified.items() if name in names}
             owner_write(state_path, json.dumps(state, separators=(",", ":")) + "\n")
+        except SwapDurabilityError:
+            remove_stage = False
+            raise
+        finally:
+            if remove_stage:
+                shutil.rmtree(stage)
         print(json.dumps({"points_checked": len(existing), "points_sanitized": changed,
                           "pending_removals": len(state["pending"])}))
     return 0

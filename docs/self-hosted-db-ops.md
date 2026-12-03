@@ -21,9 +21,13 @@ directories. It preserves the original timestamps and other artifact files.
 The new point is published after its due targets have been checked. A visible
 business previously marked due or an unsupported artifact stops the operation.
 
+Keep the established source's application writers fenced through promotion.
 Before opening a recovered database to traffic, run
 `adsecute-core-backup-erasure prepare-restore --point <UTC-point> --pending-sql <private-path>`
-on the backup host. This refuses a point that contains an expired workspace.
+on the backup host. It checks the established source database for changes
+since the last timer run and refuses a point that contains an expired workspace.
+If the established source is unavailable, keep the recovery isolated until
+its removal state has been independently reconciled.
 Load a passing point in an isolated PostgreSQL 16 recovery database with the
 current migration schema, then apply the generated pending SQL using
 `psql -v ON_ERROR_STOP=1` before traffic or workers start. It reapplies the

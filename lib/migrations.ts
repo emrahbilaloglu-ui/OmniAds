@@ -4494,7 +4494,7 @@ export async function runMigrations(options?: {
           // New offboarding commits this marker before returning HTTP 202.
           sql`ALTER TABLE business_deletion_jobs ADD COLUMN IF NOT EXISTS hidden_at TIMESTAMPTZ`,
           // Nullable checkpoints are additive; the job/root cascade removes
-          // them on complete erasure. No completed business tombstone remains.
+          // them on complete erasure. No completed job row remains.
           sql`ALTER TABLE business_deletion_jobs ADD COLUMN IF NOT EXISTS archive_state JSONB`,
           sql`ALTER TABLE business_deletion_jobs ADD COLUMN IF NOT EXISTS archive_attempts INTEGER NOT NULL DEFAULT 0`,
           sql`ALTER TABLE business_deletion_jobs ADD COLUMN IF NOT EXISTS erasure_started_at TIMESTAMPTZ`,
@@ -4543,6 +4543,73 @@ export async function runMigrations(options?: {
               BEFORE INSERT OR UPDATE OF hidden_at,restore_until_at ON public.business_deletion_jobs
               FOR EACH ROW EXECUTE FUNCTION public.adsecute_set_business_restore_deadline();
             END IF;
+          END $$`,
+          // The backup projector needs a minimum due-intent receipt even
+          // after the owning job and business are physically removed.
+          sql`CREATE TABLE IF NOT EXISTS public.business_backup_erasure_intents (
+            target_key TEXT NOT NULL CHECK (target_key ~ '^[0-9a-f]{64}$'),
+            hidden_at TIMESTAMPTZ NOT NULL,
+            due_at TIMESTAMPTZ NOT NULL CHECK (due_at>=hidden_at),
+            PRIMARY KEY (target_key,hidden_at)
+          )`,
+          sql`CREATE INDEX IF NOT EXISTS idx_business_backup_erasure_intents_due
+            ON public.business_backup_erasure_intents (due_at,target_key,hidden_at)`,
+          sql`REVOKE ALL ON TABLE public.business_backup_erasure_intents FROM PUBLIC`,
+          sql`CREATE OR REPLACE FUNCTION public.adsecute_sync_business_backup_erasure_intent()
+          RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+          DECLARE target TEXT;
+          BEGIN
+            IF TG_RELID<>'public.business_deletion_jobs'::regclass THEN RAISE EXCEPTION 'invalid erasure intent source'; END IF;
+            IF TG_OP='DELETE' THEN
+              -- A root FK cascade has no visible parent. A due or previously
+              -- started job retains its receipt even if the job is removed.
+              IF OLD.hidden_at IS NOT NULL AND OLD.restore_until_at>statement_timestamp()
+                AND OLD.status='queued' AND OLD.attempts=0 AND OLD.archive_attempts=0
+                AND OLD.started_at IS NULL AND OLD.erasure_started_at IS NULL AND OLD.archive_state IS NULL
+                AND EXISTS (SELECT 1 FROM public.businesses WHERE id=OLD.business_ref_id) THEN
+                DELETE FROM public.business_backup_erasure_intents
+                WHERE target_key=encode(sha256(convert_to(lower(OLD.business_ref_id::text),'UTF8')),'hex')
+                  AND hidden_at=OLD.hidden_at AND due_at=OLD.restore_until_at;
+              END IF;
+              RETURN OLD;
+            END IF;
+
+            IF NEW.hidden_at IS NULL THEN RETURN NEW; END IF;
+            target:=encode(sha256(convert_to(lower(NEW.business_ref_id::text),'UTF8')),'hex');
+            IF TG_OP='UPDATE' AND OLD.hidden_at IS DISTINCT FROM NEW.hidden_at
+              AND OLD.restore_until_at>statement_timestamp() AND OLD.status='queued'
+              AND OLD.attempts=0 AND OLD.archive_attempts=0 AND OLD.started_at IS NULL
+              AND OLD.erasure_started_at IS NULL AND OLD.archive_state IS NULL THEN
+              DELETE FROM public.business_backup_erasure_intents
+              WHERE target_key=target AND hidden_at=OLD.hidden_at AND due_at=OLD.restore_until_at;
+            END IF;
+            INSERT INTO public.business_backup_erasure_intents AS intents (target_key,hidden_at,due_at)
+            VALUES (target,NEW.hidden_at,COALESCE(NEW.restore_until_at,NEW.hidden_at))
+            ON CONFLICT (target_key,hidden_at) DO UPDATE SET due_at=LEAST(intents.due_at,EXCLUDED.due_at)
+              WHERE intents.due_at>EXCLUDED.due_at;
+            RETURN NEW;
+          END $$`,
+          sql`REVOKE ALL ON FUNCTION public.adsecute_sync_business_backup_erasure_intent() FROM PUBLIC`,
+          sql`DO $$ BEGIN
+            LOCK TABLE public.business_deletion_jobs IN SHARE ROW EXCLUSIVE MODE;
+            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.business_deletion_jobs'::regclass
+              AND tgname='business_deletion_jobs_backup_intent_sync') THEN
+              CREATE TRIGGER business_deletion_jobs_backup_intent_sync
+              AFTER INSERT OR UPDATE OF hidden_at,restore_until_at ON public.business_deletion_jobs
+              FOR EACH ROW EXECUTE FUNCTION public.adsecute_sync_business_backup_erasure_intent();
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.business_deletion_jobs'::regclass
+              AND tgname='business_deletion_jobs_backup_intent_restore') THEN
+              CREATE TRIGGER business_deletion_jobs_backup_intent_restore
+              AFTER DELETE ON public.business_deletion_jobs
+              FOR EACH ROW EXECUTE FUNCTION public.adsecute_sync_business_backup_erasure_intent();
+            END IF;
+            INSERT INTO public.business_backup_erasure_intents AS intents (target_key,hidden_at,due_at)
+            SELECT encode(sha256(convert_to(lower(business_ref_id::text),'UTF8')),'hex'),hidden_at,
+              COALESCE(restore_until_at,hidden_at)
+            FROM public.business_deletion_jobs WHERE hidden_at IS NOT NULL
+            ON CONFLICT (target_key,hidden_at) DO UPDATE SET due_at=LEAST(intents.due_at,EXCLUDED.due_at)
+              WHERE intents.due_at>EXCLUDED.due_at;
           END $$`,
           sql`CREATE TABLE IF NOT EXISTS creative_share_snapshots (
           id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),

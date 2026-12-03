@@ -1,6 +1,6 @@
 import { hashAdvisoryLock } from "@/lib/creative-decision-engine/jobs/advisory-lock";
 import { NATIVE_AD_ENGINE_VERSION } from "@/lib/creative-decision-engine/types";
-import { randomUUID, randomBytes } from "node:crypto";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "pg";
 import { addObservedProductionReferenceIndex, seedCalibration, seedGeneration, seedTenant } from "../scripts/native-storage-batch/owned-fixture";
@@ -704,6 +704,68 @@ describe.skipIf(!seam)("business deletion on the full migrated PostgreSQL schema
     await expect(sql`UPDATE business_deletion_jobs SET restore_until_at=NULL WHERE business_ref_id=${businessId}`)
       .rejects.toMatchObject({code:"23514"});
     expect(await restoreBusinessDeletion({businessId,actorUserId:userId})).toBe("restored");
+  });
+
+  it("maintains exact backup erasure receipts across runtime offboarding, restore, expiry and root cascade", async () => {
+    const {businessId,userId}=await fixture();
+    const sql=getDb();
+    const targetKey=(id:string)=>createHash("sha256").update(id.toLowerCase()).digest("hex");
+    const receipts=(id:string)=>sql.query<{hidden_at:string;due_at:string}>(`SELECT hidden_at::text,due_at::text
+      FROM public.business_backup_erasure_intents WHERE target_key=$1 ORDER BY hidden_at`,[targetKey(id)]);
+    const role=`receipt_runtime_${randomBytes(6).toString("hex")}`;
+    await sql.query(`CREATE ROLE ${role} NOLOGIN`);
+    try {
+      await sql.query(`GRANT USAGE ON SCHEMA public TO ${role};
+        GRANT SELECT,INSERT,UPDATE,DELETE ON public.business_deletion_jobs TO ${role};
+        GRANT SELECT ON public.businesses TO ${role}; GRANT SELECT,UPDATE ON public.memberships,public.users TO ${role}`);
+      const runtime=<T>(fn:()=>Promise<T>)=>runDbTransaction(async()=>{
+        await getDb().query(`SET LOCAL ROLE ${role}`);
+        return fn();
+      });
+      await runtime(async()=>{
+        const [privileges]=await getDb().query(`SELECT
+          has_table_privilege(current_user,'public.business_backup_erasure_intents','SELECT') AS can_read,
+          has_table_privilege(current_user,'public.business_backup_erasure_intents','INSERT,UPDATE,DELETE') AS can_write,
+          has_function_privilege(current_user,'public.adsecute_sync_business_backup_erasure_intent()','EXECUTE') AS can_invoke`);
+        expect(privileges).toEqual({can_read:false,can_write:false,can_invoke:false});
+        await enqueueBusinessDeletion(businessId);
+      });
+      const first=await receipts(businessId);
+      expect(first).toHaveLength(1);
+      expect(Date.parse(first[0]!.due_at)-Date.parse(first[0]!.hidden_at)).toBe(360*3600_000);
+      expect(await runtime(()=>restoreBusinessDeletion({businessId,actorUserId:userId}))).toBe("restored");
+      expect(await receipts(businessId)).toEqual([]);
+
+      await runtime(()=>enqueueBusinessDeletion(businessId));
+      const next=await receipts(businessId);
+      expect(next).toHaveLength(1);
+      expect(next[0]!.hidden_at).not.toBe(first[0]!.hidden_at);
+      await expireRemovalWindow(businessId);
+      const expired=await receipts(businessId);
+      expect(expired).toHaveLength(1);
+      expect(Date.parse(expired[0]!.due_at)).toBeLessThan(Date.now());
+      expect(await restoreBusinessDeletion({businessId,actorUserId:userId})).toBe("not_restorable");
+      expect(await runBusinessDeletionWorkerTick()).toMatchObject({outcome:"completed"});
+      expect(await remains(businessId)).toBe(false);
+      expect(await receipts(businessId)).toEqual(expired);
+
+      const [legacy]=await sql`INSERT INTO businesses (name,owner_id) VALUES ('Legacy receipt fixture',${userId}) RETURNING id`;
+      const legacyId=String(legacy!.id);
+      await runtime(async()=>{
+        await getDb().query(`INSERT INTO public.business_deletion_jobs (business_ref_id,attempt_id,status)
+          VALUES ($1::uuid,$2::uuid,'failed')`,[legacyId,randomUUID()]);
+        await getDb().query(`UPDATE public.business_deletion_jobs SET hidden_at=now()-interval '1 day'
+          WHERE business_ref_id=$1::uuid`,[legacyId]);
+      });
+      const legacyReceipt=await receipts(legacyId);
+      expect(legacyReceipt).toHaveLength(1);
+      expect(legacyReceipt[0]!.due_at).toBe(legacyReceipt[0]!.hidden_at);
+      await sql`DELETE FROM businesses WHERE id=${legacyId}`;
+      expect(await remains(legacyId,"business_deletion_jobs","business_ref_id")).toBe(false);
+      expect(await receipts(legacyId)).toEqual(legacyReceipt);
+    } finally {
+      await sql.query(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
+    }
   });
 
   it("marks a rolled-back job failed and retries only after owner repair", async () => {

@@ -40,7 +40,7 @@ describe("sync cron receipt", () => {
   it("answers a failed read with ok:false and a non-2xx status", () => {
     const branch = source.slice(
       source.indexOf("if (!businessRead.ok)"),
-      source.indexOf("const businesses = businessRead.businesses"),
+      source.indexOf("const discoveredBusinesses = businessRead.businesses"),
     );
     expect(branch, "expected a fail-closed branch for an unreadable list").toBeTruthy();
     expect(branch).toContain("ok: false");
@@ -50,7 +50,7 @@ describe("sync cron receipt", () => {
 
   it("still treats a genuine empty list as a success", () => {
     const branch = source.slice(
-      source.indexOf("if (businesses.length === 0)"),
+      source.indexOf("if (discoveredBusinesses.length === 0)"),
       source.indexOf("const cronStartedAt = new Date()"),
     );
     expect(branch).toContain("ok: true");

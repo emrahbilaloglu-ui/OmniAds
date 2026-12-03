@@ -1,5 +1,5 @@
 {
-  "manifestHash": "d1b1d792edaea6fcd8ccbbaff16353e6412a20f407a0e8c39dc6ce42f45ca326",
+  "manifestHash": "3a5acdc6dd80cd00c06e645a9775d8137e1d00e87ed92dffbaf912265fb9d84c",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -452,7 +452,7 @@
     },
     {
       "path": "app/api/sync/cron/cron-receipt-truthfulness.test.ts",
-      "sha256": "270ed7f3ac6e616eb029da4caed6bfc18d2ecb4ed181e4d0ccfdde09217724f1"
+      "sha256": "4287a8a231b75ccdaede6e09e4c5d0c524823350025734badaae1ccd5074054e"
     },
     {
       "path": "app/api/sync/cron/route.test.ts",

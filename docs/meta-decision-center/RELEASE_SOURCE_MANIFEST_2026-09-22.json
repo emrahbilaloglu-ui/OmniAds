@@ -1,5 +1,5 @@
 {
-  "manifestHash": "ffc0b4df45ff1ffb80fcf3bf64ac740b003801316a349b4d9a9ba79f7cb299e5",
+  "manifestHash": "30fefad07665b96cfc393c80a50ce0bf671138be649a83b96dc42245c9995ab4",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -3196,7 +3196,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "8df4304edfa372c9d2c071f4c4cfe53673283cfd50c1a7f6d9f22cf16f0abc25"
+      "sha256": "0cb93e16ead0959e91bf6a090537fd9e284fa4f117cd585bd1a007f064bf20c7"
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",

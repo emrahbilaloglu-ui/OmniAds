@@ -617,7 +617,20 @@
 
 .expiryOptions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.shareModeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.shareModeRow .sectionLabel {
+  margin: 0;
 }
 
 .expiryChip,
@@ -629,6 +642,11 @@
   font-weight: 600;
   cursor: pointer;
   font-family: inherit;
+}
+
+.expiryChip:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .expiryChip {
@@ -745,11 +763,17 @@
   color: #68707f;
 }
 
-.noteCard textarea {
+.cpaLabel {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0e1526;
+}
+
+.noteCard textarea,
+.cpaLabel input {
   width: 100%;
   margin-top: 7px;
-  min-height: 54px;
-  resize: vertical;
   border-radius: 9px;
   border: 1px solid #e4e8f0;
   background: #f7f9fc;
@@ -761,7 +785,13 @@
   box-sizing: border-box;
 }
 
-.noteCard textarea:focus {
+.noteCard textarea {
+  min-height: 54px;
+  resize: vertical;
+}
+
+.noteCard textarea:focus,
+.cpaLabel input:focus {
   border-color: #2a5fe2;
 }
 

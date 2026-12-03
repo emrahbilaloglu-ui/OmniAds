@@ -39,6 +39,7 @@ export const SHARE_AUDIENCES = ["buyer", "creative_team", "external"] as const;
 export type ShareAudience = (typeof SHARE_AUDIENCES)[number];
 
 export interface CreativeShareLedgerEntry {
+  gallery?: boolean;
   token: string;
   title: string;
   audience: ShareAudience;
@@ -298,6 +299,11 @@ export interface SharePayload {
   includeDecisionLanguage?: boolean;
   allowCsv?: boolean;
   snapshotOnly?: boolean;
+  gallery?: {
+    version: 1;
+    creativeScopes: Array<{ shareCreativeId: string; providerCreativeIds: string[] }>;
+    cpaReference?: { value: number; currency: string; startDate: string; endDate: string };
+  };
 
   creatives: SharePayloadCreative[];
   benchmarkCreatives?: SharePayloadCreative[];

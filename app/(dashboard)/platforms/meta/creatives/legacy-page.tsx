@@ -76,11 +76,15 @@ import {
   BUYER_ACKNOWLEDGEMENT_VALUE,
   BUYER_FINANCIAL_WARNING,
 } from "@/lib/zero-base/creative/share-acknowledgement";
+import { galleryDayNumber, GALLERY_MAX_DAYS } from "@/lib/creative-client-gallery-dates";
 import { resolveCreativeShareUrl } from "@/lib/creative-share-link";
+import { resolveMinorUnitExponent } from "@/lib/currency/iso-4217-minor-units";
 import { PUBLIC_METRICS } from "@/lib/zero-base/creative/public-share";
 import {
   ShareSnapshotModal,
   type ShareAudiencePresetViewModel,
+  type StudioShareExpiry,
+  type StudioShareMode,
   type ShareSnapshotPhase,
 } from "@/components/creatives/share/ShareSnapshotModal";
 import {
@@ -102,6 +106,9 @@ import { publishMetaSurfaceState } from "@/components/meta/meta-surface-state-li
 function finite(value: number | null | undefined) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
+
+type StudioShareLink = { token: string; url: string; expiresAt: string };
+const MAX_GALLERY_CPA_REFERENCE = 1_000_000_000;
 
 /**
  * The provider's delivery enum, cased for reading. Nothing is merged or
@@ -541,28 +548,25 @@ export default function MetaCreativeStudioPage({
   const topMetricIds = DEFAULT_TOP_METRIC_IDS;
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
 
-  // ---- Share a frozen snapshot: config -> creating -> failed | ready ----
+  // ---- Client share: config -> creating -> failed | ready ----
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [sharePhase, setSharePhase] = useState<ShareSnapshotPhase>("config");
+  const [shareMode, setShareMode] = useState<StudioShareMode>("gallery");
   const [shareAudience, setShareAudience] =
     useState<ShareAudience>("creative_team");
   const [buyerAcknowledged, setBuyerAcknowledged] = useState(false);
   const [buyerAckErrorShown, setBuyerAckErrorShown] = useState(false);
   const [shareCsv, setShareCsv] = useState(false);
-  const [shareExpiryDays, setShareExpiryDays] = useState<7 | 14 | 30>(7);
+  const [shareExpiryDays, setShareExpiryDays] = useState<StudioShareExpiry>(7);
   const [shareNote, setShareNote] = useState("");
+  const [galleryCpaInput, setGalleryCpaInput] = useState<{ scope: string; amount: string } | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
-  const [shareLink, setShareLink] = useState<{
-    token: string;
-    url: string;
-  } | null>(null);
+  const [shareLink, setShareLink] = useState<StudioShareLink | null>(null);
   const [shareCopyStatus, setShareCopyStatus] = useState<
     "idle" | "copied" | "failed"
   >("idle");
-  const shareRequestRef = useRef<Promise<{
-    token: string;
-    url: string;
-  } | null> | null>(null);
+  const shareRequestRef = useRef<Promise<StudioShareLink | null> | null>(null);
+  const galleryAttemptRef = useRef<{ scope: string; body: string; expiresAt: string } | null>(null);
 
   // ---- Shared links manager, and rotate / revoke / delete ----
   const [linksOpen, setLinksOpen] = useState(false);
@@ -884,6 +888,44 @@ export default function MetaCreativeStudioPage({
     () => allRows.filter((row) => selectedRowIds.includes(row.id)),
     [allRows, selectedRowIds],
   );
+  const gallerySelection = selectedRows.flatMap((row) => {
+    const providerCreativeId = row.creativeId;
+    return providerCreativeId && /^[1-9]\d{0,31}$/.test(providerCreativeId) &&
+      row.sourceAdIdsComplete === true &&
+      row.sourceCreativeIds?.length === 1 &&
+      row.sourceCreativeIds[0] === providerCreativeId
+      ? [{ rowId: row.id, providerCreativeId }]
+      : [];
+  });
+  const galleryStart = galleryDayNumber(drStart);
+  const galleryEnd = galleryDayNumber(drEnd);
+  const galleryWindowValid =
+    galleryStart !== null && galleryEnd !== null &&
+    galleryEnd >= galleryStart && galleryEnd - galleryStart < GALLERY_MAX_DAYS;
+  const gallerySelectionExact = gallerySelection.length === selectedRows.length &&
+    new Set(gallerySelection.map(({ providerCreativeId }) => providerCreativeId)).size === selectedRows.length;
+  const galleryRefusalReason = selectedRows.length > 20
+    ? "Select up to 20 creatives to share a gallery."
+    : !gallerySelectionExact
+      ? "Select rows that each represent one distinct Meta creative."
+      : !galleryWindowValid
+        ? "Choose a Studio date range of up to 365 days to share a gallery."
+        : null;
+  const galleryShare = shareMode === "gallery";
+  const buyerShare = galleryShare || shareAudience === "buyer";
+  const firstCurrency = resolveMinorUnitExponent(selectedRows[0]?.currency);
+  const galleryCpaCurrency = firstCurrency.status === "resolved" &&
+    selectedRows.every((row) => row.currency === firstCurrency.currency)
+    ? firstCurrency.currency
+    : null;
+  const galleryCpaScope = JSON.stringify([businessId, providerAccountId, drStart, drEnd, galleryCpaCurrency]);
+  const galleryCpaAmount = galleryCpaInput?.scope === galleryCpaScope ? galleryCpaInput.amount : "";
+  const cpaText = galleryCpaAmount.trim();
+  const cpaValue = /^(?:\d+|\d*\.\d+)$/.test(cpaText) ? Number(cpaText) : Number.NaN;
+  const galleryCpaReference = galleryCpaCurrency && cpaValue > 0 && cpaValue <= MAX_GALLERY_CPA_REFERENCE
+    ? { value: cpaValue, currency: galleryCpaCurrency }
+    : null;
+  const galleryCpaInvalid = Boolean(cpaText && !galleryCpaReference);
 
   const queryClient = useQueryClient();
 
@@ -919,56 +961,82 @@ export default function MetaCreativeStudioPage({
       queryKey: ["creative-share-links", businessId, providerAccountId],
     });
 
-  // The Studio Share action mints an audience-aware, frozen snapshot link. The
-  // POST carries only backend-supported ShareLinkConfig fields — no fabricated
-  // config, and Tier-0 audiences structurally remove financial fields.
   const openShareModal = () => {
     setShareError(null);
     setShareLink(null);
     shareRequestRef.current = null;
+    galleryAttemptRef.current = null;
     setShareCopyStatus("idle");
     setSharePhase("config");
+    setShareMode(galleryRefusalReason ? "snapshot" : "gallery");
     setShareAudience("creative_team");
     setBuyerAcknowledged(false);
     setBuyerAckErrorShown(false);
     setShareCsv(false);
     setShareExpiryDays(7);
     setShareNote("");
+    setGalleryCpaInput(null);
     setShareModalOpen(true);
   };
 
   const shareExpiresAtIso = () =>
     new Date(Date.now() + shareExpiryDays * 24 * 60 * 60 * 1000).toISOString();
 
-  const submitShareCreate = async (): Promise<{
-    token: string;
-    url: string;
-  } | null> => {
+  const submitShareCreate = async (): Promise<StudioShareLink | null> => {
     if (shareRequestRef.current) return shareRequestRef.current;
     const request = (async () => {
       setShareError(null);
       try {
         const rows = selectedRows;
-        if (rows.length === 0) {
+        if (rows.length === 0 || !businessId || !providerAccountId || (galleryShare && galleryRefusalReason)) {
           throw new Error("Select at least one creative first.");
         }
-        const sharePolicy = resolveCreativeStudioSharePolicy({
-          audience: shareAudience,
-          selectedMetricIds: topMetricIds,
-          buyerDecisionLanguage: false,
-          allowCsv: shareCsv,
-          // This Studio payload has no campaign-name field. Keep the storage
-          // contract explicit instead of exposing a toggle that cannot change
-          // the recipient's output.
-          anonymizeCampaignNames: true,
-        });
-        const response = await fetch("/api/creatives/share", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json",
-          },
-          body: JSON.stringify({
+        let expiresAt = shareExpiresAtIso();
+        let body: string;
+        if (galleryShare) {
+          const orderedSelection = [...gallerySelection].sort((a, b) => a.rowId.localeCompare(b.rowId));
+          const scope = JSON.stringify([
+            businessId, providerAccountId, drStart, drEnd, orderedSelection, shareExpiryDays, galleryCpaReference,
+          ]);
+          if (galleryAttemptRef.current?.scope !== scope) {
+            galleryAttemptRef.current = {
+              scope,
+              expiresAt,
+              body: JSON.stringify({
+                gallery: true,
+                gallerySelection,
+                ...(galleryCpaReference ? { galleryCpaReference } : {}),
+                idempotencyKey: globalThis.crypto.randomUUID(),
+                title: "Creative gallery",
+                businessId,
+                providerAccountId,
+                startDate: drStart,
+                endDate: drEnd,
+                dateRange: `${drStart} - ${drEnd}`,
+                expiresAt,
+                metrics: [],
+                includeNotes: false,
+                audience: "buyer",
+                acknowledgement: BUYER_ACKNOWLEDGEMENT_VALUE,
+                includeCampaignNames: false,
+                includeDecisionLanguage: false,
+                allowCsv: false,
+                snapshotOnly: false,
+                selectedRowIds: gallerySelection.map(({ rowId }) => rowId),
+                creatives: rows.map(toCreatorTier0SharedCreative),
+              }),
+            };
+          }
+          ({ body, expiresAt } = galleryAttemptRef.current);
+        } else {
+          const sharePolicy = resolveCreativeStudioSharePolicy({
+            audience: shareAudience,
+            selectedMetricIds: topMetricIds,
+            buyerDecisionLanguage: false,
+            allowCsv: shareCsv,
+            anonymizeCampaignNames: true,
+          });
+          body = JSON.stringify({
             title: `Creative Studio snapshot · ${rows.length} creative${rows.length === 1 ? "" : "s"}`,
             businessId,
             providerAccountId,
@@ -996,13 +1064,31 @@ export default function MetaCreativeStudioPage({
                 ? toCreatorTier0SharedCreative(row)
                 : toSharedCreative(row),
             ),
-          }),
+          });
+        }
+        const response = await fetch("/api/creatives/share", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body,
         });
         const payload = (await response.json().catch(() => null)) as {
           token?: string;
           path?: string;
           url?: string;
+          expiresAt?: string;
+          error?: string;
         } | null;
+        if (galleryShare && payload?.error === "gallery_selection_unverified") {
+          setShareError("The selected creatives could not be verified for this period. Choose a different period or selection.");
+          return null;
+        }
+        if (galleryShare && payload?.error === "gallery_source_unavailable") {
+          setShareError("Meta creative data is temporarily unavailable. Retry to verify your selection.");
+          return null;
+        }
         if (!response.ok || !payload) {
           throw new Error(creativeShareFailureMessage("create"));
         }
@@ -1015,9 +1101,9 @@ export default function MetaCreativeStudioPage({
           throw new Error(creativeShareFailureMessage("create"));
         }
         invalidateSharedLinks();
-        return { token, url: absoluteUrl };
+        return { token, url: absoluteUrl, expiresAt: payload.expiresAt ?? expiresAt };
       } catch {
-        setShareError(creativeShareFailureMessage("create"));
+        setShareError(galleryShare ? null : creativeShareFailureMessage("create"));
         return null;
       }
     })();
@@ -1031,7 +1117,8 @@ export default function MetaCreativeStudioPage({
 
   const runShareCreate = async () => {
     if (sharePhase === "creating" || sharePhase === "ready") return;
-    if (shareAudience === "buyer" && !buyerAcknowledged) {
+    if (galleryShare && galleryCpaInvalid) return;
+    if (buyerShare && !buyerAcknowledged) {
       setBuyerAckErrorShown(true);
       setShareError("Confirm the financial-data notice to continue.");
       return;
@@ -1066,7 +1153,7 @@ export default function MetaCreativeStudioPage({
       return;
     }
     if (sharePhase === "creating") return;
-    if (shareAudience === "buyer" && !buyerAcknowledged) {
+    if (buyerShare && !buyerAcknowledged) {
       setBuyerAckErrorShown(true);
       setShareError("Confirm the financial-data notice to continue.");
       return;
@@ -1090,7 +1177,9 @@ export default function MetaCreativeStudioPage({
     else window.open(result.url, "_blank", "noopener,noreferrer");
   };
 
-  const handleShareNewSnapshot = () => {
+  const handleNewShare = () => {
+    galleryAttemptRef.current = null;
+    setGalleryCpaInput(null);
     setShareLink(null);
     setShareCopyStatus("idle");
     setShareError(null);
@@ -1389,7 +1478,7 @@ export default function MetaCreativeStudioPage({
     name: row.name,
     imageUrl: assetImageUrl(row),
   }));
-  const shareExpiresOnLabel = new Date(shareExpiresAtIso()).toLocaleDateString(
+  const shareExpiresOnLabel = new Date(shareLink?.expiresAt ?? shareExpiresAtIso()).toLocaleDateString(
     "en-US",
     {
       month: "short",
@@ -1401,16 +1490,20 @@ export default function MetaCreativeStudioPage({
     SHARE_AUDIENCE_PRESETS.find((preset) => preset.value === shareAudience)
       ?.name ?? shareAudience;
   const shareKeepChips = [
-    shareAudienceLabel,
+    galleryShare ? "Client gallery" : shareAudienceLabel,
     `${selectedRows.length} creative${selectedRows.length === 1 ? "" : "s"}`,
     `${shareExpiryDays}-day expiry`,
-    sharePolicyPreview.allowCsv ? "CSV on" : "CSV off",
+    ...(galleryShare ? [] : [sharePolicyPreview.allowCsv ? "CSV on" : "CSV off"]),
   ];
   const shareReadyMeta = shareLink
     ? [
-        { label: "Audience preset", value: shareAudienceLabel },
+        galleryShare
+          ? { label: "Link type", value: "Client gallery" }
+          : { label: "Audience preset", value: shareAudienceLabel },
         { label: "Creatives", value: String(selectedRows.length) },
-        { label: "Date range", value: `${drStart} – ${drEnd}` },
+        galleryShare
+          ? { label: "Default period", value: "Last 28 days" }
+          : { label: "Date range", value: `${drStart} – ${drEnd}` },
         {
           label: "Created",
           value: new Date().toLocaleString("en-US", {
@@ -1422,10 +1515,10 @@ export default function MetaCreativeStudioPage({
           }),
         },
         { label: "Expires", value: shareExpiresOnLabel },
-        {
+        ...(galleryShare ? [] : [{
           label: "CSV download",
           value: sharePolicyPreview.allowCsv ? "Allowed" : "Off",
-        },
+        }]),
       ]
     : [];
 
@@ -1442,8 +1535,9 @@ export default function MetaCreativeStudioPage({
       entry,
       url,
       audienceLabel:
-        SHARE_AUDIENCE_PRESETS.find((preset) => preset.value === entry.audience)
-          ?.name ?? entry.audience,
+        entry.gallery === true
+          ? "Client gallery"
+          : SHARE_AUDIENCE_PRESETS.find((preset) => preset.value === entry.audience)?.name ?? entry.audience,
       statusLabel:
         entry.status === "active"
           ? "Active"
@@ -1520,7 +1614,26 @@ export default function MetaCreativeStudioPage({
 
         {shareModalOpen ? (
           <ShareSnapshotModal
+            accountLabel={selectedProviderAccount?.name ?? null}
             audience={shareAudience}
+            mode={shareMode}
+            galleryRefusalReason={galleryRefusalReason}
+            galleryCpaCurrency={galleryCpaCurrency}
+            galleryCpaAmount={galleryCpaAmount}
+            galleryCpaInvalid={galleryCpaInvalid}
+            onGalleryCpaAmountChange={(amount) => setGalleryCpaInput({ scope: galleryCpaScope, amount })}
+            onModeChange={(nextMode) => {
+              if (nextMode === shareMode) return;
+              setShareMode(nextMode);
+              setBuyerAcknowledged(false);
+              setBuyerAckErrorShown(false);
+              setShareError(null);
+              setShareExpiryDays((days) =>
+                (nextMode === "gallery" && days === 30) || (nextMode === "snapshot" && days === 3)
+                  ? 7
+                  : days,
+              );
+            }}
             onAudienceChange={(nextAudience) => {
               setShareAudience(nextAudience);
               if (nextAudience !== "buyer") {
@@ -1530,7 +1643,7 @@ export default function MetaCreativeStudioPage({
             }}
             buyerAckErrorShown={buyerAckErrorShown}
             buyerAckOn={buyerAcknowledged}
-            buyerAckRequired={shareAudience === "buyer"}
+            buyerAckRequired={buyerShare}
             copyFailedShown={shareCopyStatus === "failed"}
             copyLabel={
               shareCopyStatus === "copied"
@@ -1567,7 +1680,7 @@ export default function MetaCreativeStudioPage({
             onCsvToggle={() => setShareCsv((value) => !value)}
             onExpiryChange={setShareExpiryDays}
             onManageLinks={() => setLinksOpen(true)}
-            onNewShare={handleShareNewSnapshot}
+            onNewShare={handleNewShare}
             onNoteChange={setShareNote}
             onOpenReady={() => {
               if (shareLink)

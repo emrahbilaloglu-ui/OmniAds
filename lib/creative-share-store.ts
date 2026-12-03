@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import {
   CREATOR_TIER_0_SHARE_METRIC_KEYS,
   SHARE_AUDIENCES,
@@ -327,14 +327,47 @@ export function sanitizeCreativeSharePayloadForRead(payload: SharePayload): Shar
 export async function createCreativeShareSnapshot(
   payload: CreateCreativeSharePayload,
   attribution: CreativeShareAttribution,
+  options: { idempotencyKey?: string } = {},
 ): Promise<{ token: string; payload: SharePayload }> {
   await ensureShareTable();
+  if (payload.gallery && options.idempotencyKey && /^[\w-]{1,100}$/.test(options.idempotencyKey)) {
+    const galleryRequestKey = createHash("sha256").update(JSON.stringify([
+      attribution.businessId, attribution.providerAccountId, attribution.createdBy,
+      options.idempotencyKey, payload.gallery, payload.dateRange, payload.expiresAt,
+    ])).digest("hex");
+    return runDbTransaction(async () => {
+      const sql = getDb();
+      await sql`SELECT pg_advisory_xact_lock(hashtextextended(${galleryRequestKey}, 0))`;
+      const rows = await sql`
+        SELECT payload FROM creative_share_snapshots
+        WHERE business_id::text = ${attribution.businessId}
+          AND provider_account_id = ${attribution.providerAccountId}
+          AND created_by::text = ${attribution.createdBy}
+          AND payload->>'galleryRequestKey' = ${galleryRequestKey}
+        ORDER BY created_at ASC
+        LIMIT 1
+      `;
+      const existing = parseSharePayload(rows[0]?.payload);
+      if (existing) return { token: existing.token, payload: existing };
+      return insertCreativeShareSnapshot(payload, attribution, galleryRequestKey);
+    });
+  }
+  return insertCreativeShareSnapshot(payload, attribution);
+}
+
+async function insertCreativeShareSnapshot(
+  payload: CreateCreativeSharePayload,
+  attribution: CreativeShareAttribution,
+  galleryRequestKey?: string,
+): Promise<{ token: string; payload: SharePayload }> {
   const sql = getDb();
   const token = randomUUID().replace(/-/g, "");
-  const storedPayload = await hydrateShareMediaFromCache(
-    sanitizeCreativeSharePayloadForStorage(payload),
-    attribution.businessId,
-  );
+  const sanitized = sanitizeCreativeSharePayloadForStorage(payload);
+  // Gallery media was already resolved against the exact provider creative.
+  // A legacy Studio row ID is a name/format grouping, not a cache identity.
+  const storedPayload = sanitized.gallery
+    ? sanitized
+    : await hydrateShareMediaFromCache(sanitized, attribution.businessId);
   const snapshot: SharePayload = {
     ...storedPayload,
     token,
@@ -350,7 +383,7 @@ export async function createCreativeShareSnapshot(
     )
     VALUES (
       ${token},
-      ${JSON.stringify(snapshot)}::jsonb,
+      ${JSON.stringify(galleryRequestKey ? { ...snapshot, galleryRequestKey } : snapshot)}::jsonb,
       ${snapshot.expiresAt},
       ${attribution.businessId},
       ${attribution.providerAccountId},
@@ -438,6 +471,7 @@ function mapCreativeShareLedgerRow(
       : "active";
   return {
     token: row.token,
+    ...(parsed.gallery?.version === 1 ? { gallery: true } : {}),
     title: parsed.title?.trim() || "Creative Studio snapshot",
     audience,
     status,
@@ -490,7 +524,7 @@ export async function getCreativeShareSnapshot(
   }
   const sql = getDb();
   const rows = (await sql`
-    SELECT payload, expires_at, business_id, messages
+    SELECT payload, expires_at, business_id, provider_account_id, messages
     FROM creative_share_snapshots
     WHERE token = ${normalizedToken}
       AND revoked_at IS NULL
@@ -509,6 +543,7 @@ export async function getCreativeShareSnapshot(
     payload?: unknown;
     expires_at?: string;
     business_id?: string;
+    provider_account_id?: string;
     messages?: unknown;
   }>;
   const row = rows[0];
@@ -521,9 +556,16 @@ export async function getCreativeShareSnapshot(
 
   const parsedPayload = parseSharePayload(row.payload);
   if (!parsedPayload) return null;
+  if (parsedPayload.gallery && (
+    parsedPayload.gallery.version !== 1 ||
+    !row.business_id || row.business_id !== parsedPayload.businessId ||
+    !row.provider_account_id || row.provider_account_id !== parsedPayload.providerAccountId
+  )) return null;
   const sanitizedPayload = sanitizeCreativeSharePayloadForRead(parsedPayload);
   const messages = parseSharedMessages(row.messages);
-  const payload = sanitizedPayload
+  const payload = sanitizedPayload?.gallery
+    ? sanitizedPayload
+    : sanitizedPayload
     ? await hydrateShareMediaFromCache(
         { ...sanitizedPayload, messages },
         row.business_id?.trim() || sanitizedPayload.businessId?.trim() || "",
@@ -660,7 +702,7 @@ export async function rotateCreativeShareSnapshot(
     // Rotation preserves the frozen content and expiry, but creates a new
     // bearer link. Opens belong to the link, not the underlying snapshot, so
     // the new token starts at zero rather than inheriting the old URL's count.
-    const rotatedPayload: SharePayload = { ...parsed, token, openCount: 0 };
+    const rotatedPayload = { ...parsed, token, openCount: 0, galleryRequestKey: undefined };
     await sql`
       INSERT INTO creative_share_snapshots (
         token,
@@ -729,6 +771,7 @@ export async function appendCreativeShareMessage(input: {
     WHERE token = ${token}
       AND revoked_at IS NULL
       AND expires_at > NOW()
+      AND NOT (payload ? 'gallery')
       AND jsonb_array_length(messages) < ${SHARE_MESSAGE_LIMIT}
       -- A demo workspace has zero Meta write authority, and that holds for a
       -- row an anonymous recipient appends as much as for one an operator
@@ -763,6 +806,7 @@ export async function appendCreativeShareMessage(input: {
     SELECT expires_at, revoked_at, jsonb_array_length(messages) AS message_count
     FROM creative_share_snapshots
     WHERE token = ${token}
+      AND NOT (payload ? 'gallery')
 
       AND EXISTS (
         SELECT 1 FROM businesses b

@@ -21,6 +21,7 @@ import { fetchAssignedAccountIds } from "@/lib/meta/creatives-fetchers";
 import { resolveMetaCreativesAccountScope } from "@/lib/meta/creatives-warehouse";
 import { creativeSharePath } from "@/lib/creative-share-link";
 import { rejectIfMetaGateClosed } from "@/lib/meta/release-gate-guard";
+import { buildCreativeClientShare } from "@/lib/creative-client-gallery-selection";
 
 type CreateShareRequest = Omit<SharePayload, "token" | "createdAt">;
 const SHARE_METRIC_KEY_SET = new Set<string>(SHARE_METRIC_KEYS);
@@ -243,6 +244,15 @@ export async function POST(request: NextRequest) {
   // Only buyer-audience shares carry the client-facing "What we did and why" feed. We build it
   // from the real Meta write ledger here (never derived from analysis.actionLabel). An empty
   // feed leaves clientActions undefined so PublicCreativeSharePage hides the section honestly.
+  const galleryRequest = body as {
+    gallery?: unknown;
+    gallerySelection?: unknown;
+    startDate?: unknown;
+    endDate?: unknown;
+    idempotencyKey?: unknown;
+    galleryCpaReference?: unknown;
+  };
+  const wantsGallery = galleryRequest.gallery === true;
   const audience = resolveCreativeShareAudience(body.audience);
   if (!audience) {
     return NextResponse.json(
@@ -255,6 +265,12 @@ export async function POST(request: NextRequest) {
   // that outlives the conversation. The sender must acknowledge the limitation
   // explicitly; without it there is no share, rather than a share whose warning
   // was quietly dropped.
+  if (wantsGallery && audience !== "buyer") {
+    return NextResponse.json(
+      { error: "invalid_gallery_audience", message: "A client gallery requires the buyer audience." },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
+  }
   const acknowledged = requireShareAcknowledgement({
     audience,
     acknowledgement: (body as { acknowledgement?: unknown }).acknowledgement,
@@ -269,14 +285,47 @@ export async function POST(request: NextRequest) {
       { status: 400, headers: NO_STORE_HEADERS },
     );
   }
-  const payload: CreateShareRequest = {
-    ...body,
-    audience,
+  const attribution = {
     businessId: access.membership.businessId,
     providerAccountId: accountScope.providerAccountId,
-    clientActions: undefined,
+    createdBy: access.session.user.id,
   };
-  if (audience === "buyer") {
+  let payload: CreateShareRequest;
+  if (wantsGallery) {
+    let gallery: Awaited<ReturnType<typeof buildCreativeClientShare>>;
+    try {
+      gallery = await buildCreativeClientShare({
+        ...attribution,
+        startDate: galleryRequest.startDate,
+        endDate: galleryRequest.endDate,
+        expiresAt: body.expiresAt,
+        selection: galleryRequest.gallerySelection,
+        cpaReference: galleryRequest.galleryCpaReference,
+      });
+    } catch {
+      return NextResponse.json(
+        { error: "gallery_source_unavailable", message: "Creative identities could not be verified." },
+        { status: 503, headers: NO_STORE_HEADERS },
+      );
+    }
+    if (!gallery) {
+      return NextResponse.json(
+        { error: "gallery_selection_unverified", message: "Choose creatives with an exact Meta identity." },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+    payload = gallery;
+  } else {
+    payload = {
+      ...body,
+      audience,
+      businessId: attribution.businessId,
+      providerAccountId: attribution.providerAccountId,
+      gallery: undefined,
+      clientActions: undefined,
+    };
+  }
+  if (audience === "buyer" && !wantsGallery) {
     const clientActions = await buildBuyerClientActions({
       businessId: access.membership.businessId,
       providerAccountId: accountScope.providerAccountId,
@@ -284,11 +333,9 @@ export async function POST(request: NextRequest) {
     payload.clientActions = clientActions.length > 0 ? clientActions : undefined;
   }
 
-  const { token } = await createCreativeShareSnapshot(payload, {
-    businessId: access.membership.businessId,
-    providerAccountId: accountScope.providerAccountId,
-    createdBy: access.session.user.id,
-  });
+  const { token } = await (wantsGallery && typeof galleryRequest.idempotencyKey === "string"
+    ? createCreativeShareSnapshot(payload, attribution, { idempotencyKey: galleryRequest.idempotencyKey })
+    : createCreativeShareSnapshot(payload, attribution));
   const path = creativeSharePath(token);
   if (!path) {
     return NextResponse.json(

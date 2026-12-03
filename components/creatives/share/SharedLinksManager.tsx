@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * "Shared links" — every frozen snapshot this account has created, active,
+ * "Shared links" — every gallery and snapshot this account has shared, active,
  * expired or revoked, with rotate and revoke for the ones still active.
  *
  * Purely presentational: the caller owns the fetch, the rotate/revoke
@@ -55,8 +55,8 @@ export function SharedLinksManager({
       >
         <div className={styles.header}>
           <div className={styles.headerText}>
-            <p className={styles.eyebrow}>Creative Studio · Shared links</p>
-            <p className={styles.title}>Frozen snapshot links</p>
+            <p className={styles.eyebrow}>Creative Studio</p>
+            <p className={styles.title}>Shared links</p>
           </div>
           <span className={styles.countChip}>{rows.length} links</span>
           <button aria-label="Close" className={styles.closeButton} onClick={onClose} type="button">
@@ -66,10 +66,9 @@ export function SharedLinksManager({
 
         <div className={styles.body}>
           <p className={styles.intro}>
-            Every link is a frozen, read-only snapshot. Rotate replaces the
-            URL for the same content; revoke kills access immediately. A
-            revoked or expired link can be deleted to remove it from this
-            list.
+            Links give read-only access to a gallery or frozen snapshot. Rotate
+            to replace a link or revoke it to end access. Delete an expired or
+            revoked link to remove it from this list.
           </p>
 
           {loading ? <p className={styles.loading}>Loading shared links…</p> : null}
@@ -94,7 +93,7 @@ export function SharedLinksManager({
                   {row.statusLabel}
                 </span>
                 {row.entry.status === "active" && row.entry.creativeCount === 0 ? (
-                  <span className={styles.emptyWarnChip}>empty snapshot</span>
+                  <span className={styles.emptyWarnChip}>empty share</span>
                 ) : null}
               </div>
               <p className={styles.linkMeta}>{row.metaLine}</p>

@@ -33,7 +33,7 @@ export async function GET(
   const token = normalizeCreativeShareToken((await context.params).token);
   if (!token) return shareNotFoundResponse();
   const payload = await getCreativeShareSnapshot(token);
-  if (!payload) {
+  if (!payload || payload.gallery) {
     return shareNotFoundResponse();
   }
   // This endpoint is public. Return the same closed projection as the public

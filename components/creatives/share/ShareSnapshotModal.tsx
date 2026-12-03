@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * "Share a frozen snapshot" — the Creative Studio share modal.
+ * Creative Studio's client gallery and frozen snapshot share modal.
  *
  * Four phases, matching what the server actually does: `config` (the operator
  * is still choosing), `creating` (the POST is in flight and every control
@@ -20,6 +20,8 @@ import type { ShareAudience } from "@/components/creatives/shareCreativeTypes";
 import styles from "./ShareSnapshotModal.module.css";
 
 export type ShareSnapshotPhase = "config" | "creating" | "failed" | "ready";
+export type StudioShareMode = "gallery" | "snapshot";
+export type StudioShareExpiry = 3 | 7 | 14 | 30;
 
 export interface ShareAudiencePresetViewModel {
   value: ShareAudience;
@@ -43,11 +45,19 @@ export interface ShareReadyMetaRow {
 
 export interface ShareSnapshotModalProps {
   phase: ShareSnapshotPhase;
+  mode: StudioShareMode;
+  onModeChange: (mode: StudioShareMode) => void;
+  galleryRefusalReason: string | null;
+  galleryCpaCurrency: string | null;
+  galleryCpaAmount: string;
+  galleryCpaInvalid: boolean;
+  onGalleryCpaAmountChange: (amount: string) => void;
   presets: readonly ShareAudiencePresetViewModel[];
   audience: ShareAudience;
   onAudienceChange: (value: ShareAudience) => void;
 
   selectedCount: number;
+  accountLabel: string | null;
   thumbnails: readonly ShareThumbnailViewModel[];
   dateRangeLabel: string;
   frozenAsOfLabel: string;
@@ -64,8 +74,8 @@ export interface ShareSnapshotModalProps {
   csvOn: boolean;
   onCsvToggle: () => void;
 
-  expiryDays: 7 | 14 | 30;
-  onExpiryChange: (days: 7 | 14 | 30) => void;
+  expiryDays: StudioShareExpiry;
+  onExpiryChange: (days: StudioShareExpiry) => void;
   expiresOnLabel: string;
 
   note: string;
@@ -106,6 +116,8 @@ const SNAPSHOT_RULES = [
 export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const locked = props.phase === "creating";
+  const gallery = props.mode === "gallery";
+  const title = gallery ? "Share gallery" : "Share a frozen snapshot";
 
   useEffect(() => {
     if (locked) return;
@@ -123,7 +135,9 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
         ? "Share modal — creation failed"
         : props.phase === "ready"
           ? "Share modal — link ready"
-          : `Share modal — ${props.presets.find((preset) => preset.value === props.audience)?.name ?? "config"}`;
+          : gallery
+            ? "Share modal — client gallery"
+            : `Share modal — ${props.presets.find((preset) => preset.value === props.audience)?.name ?? "config"}`;
 
   return (
     <div
@@ -133,7 +147,7 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
       onClick={locked ? undefined : props.onClose}
     >
       <div
-        aria-label="Share a frozen snapshot"
+        aria-label={title}
         aria-modal="true"
         className={styles.dialog}
         data-testid="studio-share-modal"
@@ -143,10 +157,11 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
       >
         <div className={styles.header}>
           <div className={styles.headerText}>
-            <h2>Share a frozen snapshot</h2>
+            <h2>{title}</h2>
             <p>
-              A read-only link containing the selected creatives and only the
-              fields the chosen audience allows.
+              {gallery
+                ? "A read-only link to the selected creatives from this Meta account."
+                : "Share the selected creatives and metrics for a fixed period and collect feedback."}
             </p>
           </div>
           <button
@@ -154,7 +169,7 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
             className={styles.closeButton}
             disabled={locked}
             onClick={props.onClose}
-            title={locked ? "Locked while the snapshot is being created" : "Close"}
+            title={locked ? "Locked while the link is being created" : "Close"}
             type="button"
           >
             ✕
@@ -165,7 +180,7 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
           {props.phase === "config" ? (
             <ConfigPhase {...props} />
           ) : props.phase === "creating" ? (
-            <CreatingPhase />
+            <CreatingPhase gallery={gallery} />
           ) : props.phase === "failed" ? (
             <FailedPhase {...props} />
           ) : (
@@ -189,17 +204,19 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
               >
                 Cancel
               </button>
-              <button
-                className={styles.secondaryButton}
-                disabled={props.selectedCount === 0}
-                onClick={props.onPreview}
-                type="button"
-              >
-                Preview page
-              </button>
+              {gallery ? null : (
+                <button
+                  className={styles.secondaryButton}
+                  disabled={props.selectedCount === 0}
+                  onClick={props.onPreview}
+                  type="button"
+                >
+                  Preview page
+                </button>
+              )}
               <button
                 className={styles.primaryButton}
-                disabled={props.selectedCount === 0}
+                disabled={props.selectedCount === 0 || (gallery && (Boolean(props.galleryRefusalReason) || props.galleryCpaInvalid))}
                 onClick={props.onCreate}
                 type="button"
               >
@@ -211,7 +228,7 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
             <div className={styles.footerCentered}>
               <span className={styles.spinner} />
               <span className={styles.footerCreatingLabel}>
-                Creating frozen snapshot — controls locked
+                {gallery ? "Creating gallery link — controls locked" : "Creating frozen snapshot — controls locked"}
               </span>
             </div>
           ) : null}
@@ -251,8 +268,38 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
 
 function ConfigPhase(props: ShareSnapshotModalProps) {
   const overflowCount = Math.max(0, props.selectedCount - 4);
+  const gallery = props.mode === "gallery";
+  const expiryOptions = gallery ? ([3, 7, 14] as const) : ([7, 14, 30] as const);
+  const selectionDetail = gallery ? props.accountLabel : props.dateRangeLabel;
   return (
     <>
+      <div className={styles.expiryCard}>
+        <div className={styles.shareModeRow}>
+          <p className={styles.sectionLabel}>Link type</p>
+          <div className={styles.expiryOptions} aria-label="Link type" role="group">
+            <button
+              aria-pressed={gallery}
+              className={gallery ? styles.expiryChipSelected : styles.expiryChip}
+              disabled={Boolean(props.galleryRefusalReason)}
+              onClick={() => props.onModeChange("gallery")}
+              type="button"
+            >
+              Client gallery
+            </button>
+            <button
+              aria-pressed={!gallery}
+              className={gallery ? styles.expiryChip : styles.expiryChipSelected}
+              onClick={() => props.onModeChange("snapshot")}
+              type="button"
+            >
+              Frozen snapshot
+            </button>
+          </div>
+        </div>
+        {props.galleryRefusalReason ? (
+          <p className={styles.expiryNote} role="status">{props.galleryRefusalReason}</p>
+        ) : null}
+      </div>
       <div className={styles.selectionCard}>
         <div className={styles.selectionRow}>
           <div className={styles.thumbStack}>
@@ -273,102 +320,107 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
             <p className={styles.selectionCount}>
               {props.selectedCount} creative{props.selectedCount === 1 ? "" : "s"} selected
             </p>
-            <p className={styles.selectionRange}>{props.dateRangeLabel}</p>
+            {selectionDetail ? <p className={styles.selectionRange}>{selectionDetail}</p> : null}
           </div>
-          <span className={styles.frozenBadge}>
-            <FrozenIcon />
-            Frozen snapshot
-          </span>
+          {gallery ? null : (
+            <span className={styles.frozenBadge}>
+              <FrozenIcon />
+              Frozen snapshot
+            </span>
+          )}
         </div>
         <p className={styles.selectionNote}>
-          The link contains these creatives exactly as they exist right now —
-          data through {props.frozenAsOfLabel}. It never updates and it is not
-          a live dashboard. Campaign names and account identifiers are never
-          included.
+          {gallery
+            ? "Anyone with the link can view these creatives. The gallery starts at 28 days and lets viewers choose up to 365 days where data is available. You can revoke access from Shared links."
+            : `The link contains these creatives as they existed through ${props.frozenAsOfLabel}. Campaign names and account identifiers are excluded.`}
         </p>
       </div>
 
-      <div>
-        <p className={styles.sectionLabel}>Who is this link for?</p>
-        <div className={styles.presetGroup} role="radiogroup" aria-label="Audience preset">
-          {props.presets.map((preset) => {
-            const selected = preset.value === props.audience;
-            return (
-              <div
-                aria-checked={selected}
-                className={selected ? styles.presetCardSelected : styles.presetCard}
-                data-share-audience-option={preset.value}
-                key={preset.value}
-                onClick={() => props.onAudienceChange(preset.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    props.onAudienceChange(preset.value);
-                  }
-                }}
-                role="radio"
-                tabIndex={0}
-              >
-                <div className={styles.presetHead}>
-                  <span className={selected ? styles.presetDotSelected : styles.presetDot}>
-                    <span className={styles.presetDotInner} />
-                  </span>
-                  <span className={styles.presetName}>{preset.name}</span>
-                  {preset.badge ? (
-                    <span
-                      className={
-                        preset.badge === "Strictest"
-                          ? styles.presetBadgeStrict
-                          : styles.presetBadgeSafe
+      {gallery ? null : (
+        <>
+          <div>
+            <p className={styles.sectionLabel}>Who is this link for?</p>
+            <div className={styles.presetGroup} role="radiogroup" aria-label="Audience preset">
+              {props.presets.map((preset) => {
+                const selected = preset.value === props.audience;
+                return (
+                  <div
+                    aria-checked={selected}
+                    className={selected ? styles.presetCardSelected : styles.presetCard}
+                    data-share-audience-option={preset.value}
+                    key={preset.value}
+                    onClick={() => props.onAudienceChange(preset.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        props.onAudienceChange(preset.value);
                       }
-                    >
-                      {preset.badge}
-                    </span>
-                  ) : null}
-                  <span className={styles.presetTag}>{preset.tag}</span>
-                </div>
-                <p className={styles.presetWho}>{preset.who}</p>
-                <div className={styles.presetPoints}>
-                  {preset.points.map((point) => (
-                    <span className={styles.presetPoint} key={point}>
-                      {point}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+                    }}
+                    role="radio"
+                    tabIndex={0}
+                  >
+                    <div className={styles.presetHead}>
+                      <span className={selected ? styles.presetDotSelected : styles.presetDot}>
+                        <span className={styles.presetDotInner} />
+                      </span>
+                      <span className={styles.presetName}>{preset.name}</span>
+                      {preset.badge ? (
+                        <span
+                          className={
+                            preset.badge === "Strictest"
+                              ? styles.presetBadgeStrict
+                              : styles.presetBadgeSafe
+                          }
+                        >
+                          {preset.badge}
+                        </span>
+                      ) : null}
+                      <span className={styles.presetTag}>{preset.tag}</span>
+                    </div>
+                    <p className={styles.presetWho}>{preset.who}</p>
+                    <div className={styles.presetPoints}>
+                      {preset.points.map((point) => (
+                        <span className={styles.presetPoint} key={point}>
+                          {point}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
-      <div className={styles.previewCard} data-screen-label="Included / excluded preview">
-        <div className={styles.previewHead}>
-          <p>What the page will contain</p>
-          <span>updates with the preset</span>
-        </div>
-        <div className={styles.previewGrid}>
-          <div className={styles.previewIncluded}>
-            <p>Included</p>
-            {props.included.map((item) => (
-              <span className={styles.previewIncludedRow} key={item}>
-                <CheckIcon /> {item}
-              </span>
-            ))}
+          <div className={styles.previewCard} data-screen-label="Included / excluded preview">
+            <div className={styles.previewHead}>
+              <p>What the page will contain</p>
+              <span>updates with the preset</span>
+            </div>
+            <div className={styles.previewGrid}>
+              <div className={styles.previewIncluded}>
+                <p>Included</p>
+                {props.included.map((item) => (
+                  <span className={styles.previewIncludedRow} key={item}>
+                    <CheckIcon /> {item}
+                  </span>
+                ))}
+              </div>
+              <div className={styles.previewRemoved}>
+                <p>Removed entirely</p>
+                {props.removed.map((item) => (
+                  <span className={styles.previewRemovedRow} key={item}>
+                    – {item}
+                  </span>
+                ))}
+                <p className={styles.previewRemovedNote}>
+                  Removed sections disappear from the page — they are never shown
+                  as empty cells or dashes.
+                </p>
+              </div>
+            </div>
           </div>
-          <div className={styles.previewRemoved}>
-            <p>Removed entirely</p>
-            {props.removed.map((item) => (
-              <span className={styles.previewRemovedRow} key={item}>
-                – {item}
-              </span>
-            ))}
-            <p className={styles.previewRemovedNote}>
-              Removed sections disappear from the page — they are never shown
-              as empty cells or dashes.
-            </p>
-          </div>
-        </div>
-      </div>
+        </>
+      )}
 
       {props.buyerAckRequired ? (
         <div
@@ -380,9 +432,9 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
             <div className={styles.ackText}>
               <p className={styles.ackTitle}>Financial metrics are directional</p>
               <p className={styles.ackBody}>
-                Spend, revenue, ROAS and CPA are platform-attributed by Meta.
-                Store or finance reporting may differ — the shared page says
-                this to viewers too.
+                {gallery
+                  ? "Financial metrics come from Meta. Your store or finance reports may show different figures."
+                  : "Spend, revenue, ROAS and CPA are platform-attributed by Meta. Store or finance reporting may differ."}
               </p>
               <div
                 aria-checked={props.buyerAckOn}
@@ -406,7 +458,7 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
               </div>
               {props.buyerAckErrorShown ? (
                 <p className={styles.ackError}>
-                  Confirm the notice above to preview or create this link.
+                  {gallery ? "Confirm the notice above to create this link." : "Confirm the notice above to preview or create this link."}
                 </p>
               ) : null}
             </div>
@@ -414,12 +466,37 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
         </div>
       ) : null}
 
+      {gallery && props.galleryCpaCurrency ? (
+        <div className={styles.noteCard}>
+          <label className={styles.cpaLabel}>
+            Meta purchase CPA reference (optional)
+            <input
+              aria-describedby={props.galleryCpaInvalid ? "studio-gallery-cpa-scope studio-gallery-cpa-error" : "studio-gallery-cpa-scope"}
+              aria-invalid={props.galleryCpaInvalid}
+              inputMode="decimal"
+              onChange={(event) => props.onGalleryCpaAmountChange(event.target.value)}
+              type="text"
+              value={props.galleryCpaAmount}
+            />
+          </label>
+          <div className={styles.noteHint} id="studio-gallery-cpa-scope">
+            {props.galleryCpaCurrency} · {props.dateRangeLabel}. Shown for viewer periods within these dates.
+          </div>
+          {props.galleryCpaInvalid ? (
+            <div className={styles.footerError} id="studio-gallery-cpa-error">
+              Enter a number greater than 0 and no more than 1,000,000,000. Use a decimal point.
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className={styles.expiryCard}>
         <div className={styles.expiryRow}>
           <p>Link expires</p>
-          <div className={styles.expiryOptions} role="radiogroup" aria-label="Expiration">
-            {([7, 14, 30] as const).map((days) => (
+          <div className={styles.expiryOptions} role="group" aria-label="Expiration">
+            {expiryOptions.map((days) => (
               <button
+                aria-pressed={days === props.expiryDays}
                 className={days === props.expiryDays ? styles.expiryChipSelected : styles.expiryChip}
                 key={days}
                 onClick={() => props.onExpiryChange(days)}
@@ -433,7 +510,7 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
         <p className={styles.expiryNote}>Expires {props.expiresOnLabel}.</p>
       </div>
 
-      {props.csvShown ? (
+      {!gallery && props.csvShown ? (
         <div className={styles.csvCard}>
           <div className={styles.csvText}>
             <p>Allow CSV download</p>
@@ -470,45 +547,50 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
         </div>
       ) : null}
 
-      <div className={styles.noteCard}>
-        <p>
-          Note to viewers <span className={styles.noteOptional}>optional</span>
-        </p>
-        <textarea
-          onChange={(event) => props.onNoteChange(event.target.value)}
-          placeholder="e.g. Focus on the first 3 seconds — the weak hooks need a rebrief."
-          value={props.note}
-        />
-        <p className={styles.noteHint}>
-          Shown at the top of the shared page and starts the discussion
-          thread.
-        </p>
-      </div>
+      {gallery ? null : (
+        <>
+          <div className={styles.noteCard}>
+            <p>
+              Note to viewers <span className={styles.noteOptional}>optional</span>
+            </p>
+            <textarea
+              onChange={(event) => props.onNoteChange(event.target.value)}
+              placeholder="e.g. Focus on the first 3 seconds — the weak hooks need a rebrief."
+              value={props.note}
+            />
+            <p className={styles.noteHint}>
+              Shown at the top of the shared page and starts the discussion
+              thread.
+            </p>
+          </div>
 
-      <div className={styles.rulesCard}>
-        <p>What the shared view includes</p>
-        <div className={styles.rulesGrid}>
-          {SNAPSHOT_RULES.map((rule) => (
-            <span className={styles.rule} key={rule}>
-              <span className={styles.ruleDot} />
-              {rule}
-            </span>
-          ))}
-        </div>
-      </div>
+          <div className={styles.rulesCard}>
+            <p>What the shared view includes</p>
+            <div className={styles.rulesGrid}>
+              {SNAPSHOT_RULES.map((rule) => (
+                <span className={styles.rule} key={rule}>
+                  <span className={styles.ruleDot} />
+                  {rule}
+                </span>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
     </>
   );
 }
 
-function CreatingPhase() {
+function CreatingPhase({ gallery }: { gallery: boolean }) {
   return (
     <div className={styles.creatingWrap}>
       <div className={styles.creatingInner}>
         <span className={styles.creatingSpinner} />
-        <p className={styles.creatingTitle}>Creating frozen snapshot…</p>
+        <p className={styles.creatingTitle}>{gallery ? "Creating gallery link…" : "Creating frozen snapshot…"}</p>
         <p className={styles.creatingBody}>
-          Copying the selected creatives and their metrics as of right now.
-          The modal stays open until this finishes.
+          {gallery
+            ? "Verifying the selected creatives before creating the link."
+            : "Copying the selected creatives and their metrics as of right now."}
         </p>
         <div className={styles.creatingBar}>
           <span className={styles.creatingBarFill} />
@@ -527,11 +609,13 @@ function FailedPhase(props: ShareSnapshotModalProps) {
       <div className={styles.failedCard}>
         <FailedIcon />
         <div>
-          <p className={styles.failedTitle}>The snapshot couldn't be created</p>
+          <p className={styles.failedTitle}>
+            {props.mode === "gallery" ? "The gallery link couldn’t be confirmed" : "The snapshot couldn't be created"}
+          </p>
           <p className={styles.failedBody}>
-            A server error interrupted the freeze. No link was created and
-            nothing was shared. Your selection and settings are kept exactly
-            as they were — retry when ready.
+            {props.mode === "gallery"
+              ? props.errorMessage ?? "Your selection and settings are kept. Retry to recover this link."
+              : "A server error interrupted the freeze. No link was created and nothing was shared. Your selection and settings are kept exactly as they were."}
           </p>
         </div>
       </div>
@@ -557,7 +641,9 @@ function ReadyPhase(props: ShareSnapshotModalProps) {
           <CheckIcon />
         </span>
         <div>
-          <p className={styles.readyTitle}>Link ready — frozen and read-only</p>
+          <p className={styles.readyTitle}>
+            {props.mode === "gallery" ? "Gallery link ready" : "Link ready — frozen and read-only"}
+          </p>
           <p className={styles.readyCreated}>created {props.readyCreatedLabel}</p>
         </div>
       </div>
@@ -595,9 +681,9 @@ function ReadyPhase(props: ShareSnapshotModalProps) {
       </div>
       <div className={styles.readyChangeCard}>
         <p>
-          Changing the audience, expiry or selection creates a{" "}
-          <b>new frozen snapshot</b> with its own link — this one keeps
-          exactly what it holds now.
+          {props.mode === "gallery"
+            ? "Create a new link to share different creatives or change the expiry."
+            : "Changes to the audience, expiry or selection create a new frozen snapshot with its own link."}
         </p>
         <button className={styles.secondaryButton} onClick={props.onNewShare} type="button">
           New share with different settings

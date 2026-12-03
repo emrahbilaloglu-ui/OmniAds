@@ -28,7 +28,7 @@ export async function GET(
   if (!token) return unavailable();
 
   const payload = await getCreativeShareSnapshot(token).catch(() => null);
-  if (!payload) return unavailable();
+  if (!payload || payload.gallery) return unavailable();
   const share = toPublicShare(payload);
   if (!share.allowCsv) return unavailable();
 

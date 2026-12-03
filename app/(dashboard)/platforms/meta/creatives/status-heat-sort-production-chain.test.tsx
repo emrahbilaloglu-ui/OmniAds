@@ -509,12 +509,12 @@ afterEach(() => {
 });
 
 describe("Creative Studio frozen-share production flow", () => {
-  function renderOneSelectedCreative() {
+  function renderOneSelectedCreative(creativeId = "creative_share_1") {
     renderStudio({
       rows: buildApiRows([
         creativeDay({
-          creativeId: "creative_share_1",
-          adId: "ad_share_1",
+          creativeId,
+          adId: "1029000000000001",
           name: "Shareable hero",
           spend: 125,
           revenue: 375,
@@ -554,6 +554,8 @@ describe("Creative Studio frozen-share production flow", () => {
     await waitFor(() => expect(shareButton).not.toBeDisabled());
     fireEvent.click(shareButton);
     expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Client gallery" })).toBeDisabled();
+    expect(screen.getByText("Select rows that each represent one distinct Meta creative.")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Create link" }));
     await waitFor(() =>
@@ -667,6 +669,99 @@ describe("Creative Studio frozen-share production flow", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Close" })).not.toBeDisabled();
+  });
+
+  it("defaults to the buyer gallery for exact creative rows and retries the same scoped mint", async () => {
+    const token = "2".repeat(32);
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new Error("connection lost"))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ token }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const creativeId = "1029000000000012";
+    renderOneSelectedCreative(creativeId);
+
+    fireEvent.click(screen.getByRole("button", { name: "Share selected creatives with client" }));
+    expect(screen.getByRole("dialog", { name: "Share gallery" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Client gallery" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "7 days" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "30 days" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Preview page" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Allow CSV download" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /share these financial metrics/i }));
+    fireEvent.click(screen.getByRole("button", { name: "3 days" }));
+    const cpaReference = screen.getByRole("textbox", { name: "Meta purchase CPA reference (optional)" });
+    expect(cpaReference).toHaveValue("");
+    expect(cpaReference).toHaveAccessibleDescription(
+      "USD · 2026-07-21 – 2026-08-17. Shown for viewer periods within these dates.",
+    );
+    fireEvent.change(cpaReference, { target: { value: "1000000001" } });
+    expect(screen.getByRole("button", { name: "Create link" })).toBeDisabled();
+    fireEvent.change(cpaReference, { target: { value: "12.50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Retry — create link" }));
+    expect(await screen.findByText("Gallery link ready")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const initial = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const retry = fetchMock.mock.calls[1]?.[1] as RequestInit;
+    expect(initial.body).toBe(retry.body);
+    const body = JSON.parse(String(initial.body));
+    expect(body).toMatchObject({
+      gallery: true,
+      businessId: "biz_1",
+      providerAccountId: PROVIDER_ACCOUNT_ID,
+      startDate: "2026-07-21",
+      endDate: "2026-08-17",
+      audience: "buyer",
+      acknowledgement: expect.any(String),
+      idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      snapshotOnly: false,
+      metrics: [],
+      allowCsv: false,
+      includeNotes: false,
+      galleryCpaReference: { value: 12.5, currency: "USD" },
+      gallerySelection: [{ rowId: expect.stringMatching(/^creative_/), providerCreativeId: creativeId }],
+    });
+    expect(body.selectedRowIds).toEqual([body.gallerySelection[0].rowId]);
+    expect(body.creatives[0]).not.toHaveProperty("spend");
+    expect(Date.parse(body.expiresAt) - Date.now()).toBeGreaterThan(3 * 86_400_000 - 5000);
+    expect(Date.parse(body.expiresAt) - Date.now()).toBeLessThanOrEqual(3 * 86_400_000);
+  });
+
+  it("omits the optional gallery reference when selected row currencies differ", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ token: "3".repeat(32) }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const rows = buildApiRows([
+      creativeDay({ creativeId: "1029000000000012", adId: "1029000000000001", name: "First", spend: 125, revenue: 375, purchases: 5 }),
+      creativeDay({ creativeId: "1029000000000013", adId: "1029000000000002", name: "Second", spend: 200, revenue: 600, purchases: 8 }),
+    ]);
+    renderStudio({ rows: [{ ...rows[0]!, currency: "USD" }, { ...rows[1]!, currency: "GBP" }] });
+    document.querySelectorAll("[data-creative-studio-asset-row]").forEach((row) => fireEvent.click(row));
+    fireEvent.click(screen.getByRole("button", { name: "Share selected creatives with client" }));
+    expect(screen.getByRole("dialog", { name: "Share gallery" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: /Meta purchase CPA reference/i })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: /share these financial metrics/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+    expect(await screen.findByText("Gallery link ready")).toBeTruthy();
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(String(request.body))).not.toHaveProperty("galleryCpaReference");
+  });
+
+  it("keeps the frozen snapshot mode available for an exact gallery selection", () => {
+    renderOneSelectedCreative("1029000000000012");
+    fireEvent.click(screen.getByRole("button", { name: "Share selected creatives with client" }));
+    fireEvent.click(screen.getByRole("button", { name: "3 days" }));
+    fireEvent.click(screen.getByRole("button", { name: "Frozen snapshot" }));
+    expect(screen.getByRole("dialog", { name: "Share a frozen snapshot" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "7 days" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "30 days" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Preview page" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: /Meta purchase CPA reference/i })).toBeNull();
+    expect(screen.getByText("Who is this link for?")).toBeTruthy();
   });
 });
 

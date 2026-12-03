@@ -206,7 +206,7 @@ key ceiling, original crypto/lineage checks and physical-capacity admission fail
 closed. Interrupted exact metadata writes and persisted publication/unlink plans
 resume idempotently; unrecognized files, unsafe ownership/paths, foreign drift
 and missing scope proof remain owner blockers. Additive checkpoint columns are
-removed with the FK-cascaded job, so no completed business tombstone remains.
+removed with the FK-cascaded job, so no completed job row remains.
 After a destructive publication, rollback must retain the pointer-aware reader
 and D163 access boundary: stop the processor and disable its gate, retain additive
 columns and current control pointer. An older static-reader image cannot safely
@@ -216,7 +216,14 @@ Application deletion is not a claim of forensic erasure of PostgreSQL MVCC/WAL,
 shared system logs, or shared disaster-recovery backups. Shared backups contain
 other businesses and are not destroyed by deleting one business. Restoring an old
 backup must not silently reintroduce removed businesses. Backup-level erasure is
-a separate, currently unsupported boundary, explicitly shown in the confirmation.
+a separate boundary, explicitly shown in the confirmation. The backup projector
+can read `public.business_backup_erasure_intents` to identify due removals. It
+stores only the SHA-256 of the canonical lowercase UUID and the removal and due
+times, without a business foreign key or raw tenant identity. The receipt is
+written with the deletion job, removed with a valid pre-deadline restore, and
+retained after permanent erasure. A legacy hidden job with no restore deadline
+is due from its original removal time. The receipt itself does not modify past
+backups or WAL.
 SQL DELETE may free reusable tuple space without reducing `pg_database_size` or
 opening the 163 GiB growth-admission gate.
 
@@ -465,7 +472,11 @@ deadline may already have destroyed external copies and remain on their original
 erasure path. The additive database guard and trigger protect new restore
 windows if an earlier image briefly overlaps deployment.
 
-Shared disaster-recovery snapshots and WAL age out under the separate backup
-policy. A snapshot taken during a restore window may contain that business.
-Treat any recovery from an older snapshot as requiring reconciliation of
-business removals before making the recovered database available.
+The production core recovery points are sanitized at the removal deadline.
+The backup host projects due businesses out of historical points and each
+new capture, preserving the other businesses, checksums and recovery-point
+ages. A pending removal still permits ordinary undo before its deadline.
+Recovery from a scoped point checks the independent removal state and reapplies
+pending hides before enabling traffic. See [Self-Hosted DB Ops](../self-hosted-db-ops.md).
+Separately exported copies and infrastructure snapshots follow their own
+retention and restore controls.

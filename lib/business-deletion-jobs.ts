@@ -66,14 +66,14 @@ const BUSINESS_RESTORE_AUTHORIZED_SQL = `FROM business_deletion_jobs j
   JOIN memberships m ON m.business_id=b.id AND m.user_id=$1::uuid AND m.role='admin' AND m.status='active'
   JOIN users u ON u.id=m.user_id AND u.suspended_at IS NULL`;
 
-const BUSINESS_RESTORE_WINDOW_SQL = `j.restore_until_at>clock_timestamp()
-  AND j.status='queued' AND j.attempts=0 AND j.archive_attempts=0
+const BUSINESS_RESTORE_PRISTINE_SQL = `j.status='queued' AND j.attempts=0 AND j.archive_attempts=0
   AND j.started_at IS NULL AND j.erasure_started_at IS NULL AND j.archive_state IS NULL`;
 
 export async function listRestorableBusinessDeletions(userId: string, options?: { ownedName?: string }) {
   const rows = await getDb().query<{ id: string; name: string; restore_until_at: string }>(`SELECT b.id,b.name,j.restore_until_at
     ${BUSINESS_RESTORE_AUTHORIZED_SQL}
-    WHERE NOT b.is_demo_business AND j.hidden_at IS NOT NULL AND ${BUSINESS_RESTORE_WINDOW_SQL}
+    WHERE NOT b.is_demo_business AND j.hidden_at IS NOT NULL
+      AND j.restore_until_at>clock_timestamp() AND ${BUSINESS_RESTORE_PRISTINE_SQL}
       AND ($2::text IS NULL OR (b.owner_id=$1::uuid AND lower(trim(b.name))=lower(trim($2::text))))
     ORDER BY j.restore_until_at,b.id`, [userId, options?.ownedName ?? null]);
   return rows.map(row => ({ id: row.id, name: row.name, restoreUntil: new Date(row.restore_until_at).toISOString() }));
@@ -93,10 +93,12 @@ export async function restoreBusinessDeletion(input: { businessId: string; actor
         FOR UPDATE OF j FOR SHARE OF m,u`, [input.actorUserId, input.businessId]);
       if (!job) return "not_found";
       // The row lock serializes this compare-and-delete with both worker claims.
-      // Recheck the database clock after locking rather than using transaction start.
+      // Use the new statement clock after locking. The backup receipt trigger
+      // sees the same boundary even if this statement crosses the deadline.
       const [restored] = await sql.query(`DELETE FROM business_deletion_jobs j
         WHERE j.business_ref_id=$1::uuid AND j.attempt_id=$2::uuid AND j.hidden_at IS NOT NULL
-          AND ${BUSINESS_RESTORE_WINDOW_SQL} RETURNING business_ref_id`, [input.businessId, job.attempt_id]);
+          AND j.restore_until_at>statement_timestamp() AND ${BUSINESS_RESTORE_PRISTINE_SQL}
+        RETURNING business_ref_id`, [input.businessId, job.attempt_id]);
       return restored ? "restored" : "not_restorable";
     }, { timeoutMs: 3000 });
   } catch (error) {
@@ -142,8 +144,8 @@ export async function runBusinessDeletionWorkerTick() {
         if (isDemoBusinessId(job.business_ref_id)) throw new BusinessDeletionError("protected_history");
         await deleteBusinessWithData(job.business_ref_id, { client,
           deadlineAtMs: job.erasure_started_at ? new Date(job.erasure_started_at).getTime() + 30 * 60_000 : undefined });
-        // The job is erased in the same COMMIT as its business. No completed
-        // row, business name, request payload or historical tombstone remains.
+        // The job is erased in the same COMMIT as its business. The backup
+        // intent retains only a hash and dates, independently of the job.
         console.info("[business erasure worker] completed");
         return { outcome: "completed" };
       } catch (error) {

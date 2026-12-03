@@ -1,5 +1,5 @@
 {
-  "manifestHash": "6abdcff93b3cd65af1322bed75b2bee90abd48fadcee64696be1eab27cc80d58",
+  "manifestHash": "554a86407e88fc532952c01b6c0d6a655fd7d4840981d212daf4a57dd21fb4a2",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -951,6 +951,34 @@
       "sha256": "92f20d63b5c2d92472bcb54f376424c06ed8ed09fac26abbd731bb27584285fe"
     },
     {
+      "path": "deploy/db/adsecute-core-backup-erasure.py",
+      "sha256": "95715f84ec6d0287738e93b9a4ff015b95ab93a3e854179c065c5c571901da32"
+    },
+    {
+      "path": "deploy/db/adsecute-core-backup-erasure.test.py",
+      "sha256": "f7a9454089c121439dc9e9a9bf255eee5ea993a14dadad8d51c50d44a9166f30"
+    },
+    {
+      "path": "deploy/db/adsecute-core-tenant-project.py",
+      "sha256": "c8ae85d5df2ff20042ccbd51b47271d24ea9fce9b0b9fe8eb0379058f043af44"
+    },
+    {
+      "path": "deploy/db/adsecute-core-tenant-project.test.py",
+      "sha256": "c29d8bc53bce46a2873f1caff28f260b3f97f1dbaf5e61d233a3f390fef4c4b5"
+    },
+    {
+      "path": "deploy/db/systemd/adsecute-db-core-backup-erasure.service",
+      "sha256": "619dafbfffe146f94636ef955c95459b70d5d14756fafdfe4d7601e2713b4557"
+    },
+    {
+      "path": "deploy/db/systemd/adsecute-db-core-backup-erasure.timer",
+      "sha256": "0d81372b8856aa7be89b03684a22ea08000def9858fc8d395bd169205626062f"
+    },
+    {
+      "path": "deploy/db/systemd/adsecute-db-core-backup.service.d/erasure.conf",
+      "sha256": "f26c87444b5e4d14f9996fe9a690aac8da74f067f6ad69b9dbf109c5e3ffaa3d"
+    },
+    {
       "path": "docker-compose.yml",
       "sha256": "bf500ca43d9a751e12fdffa49c65f7ded696e64ee61f1df076a6d3ec1cb6a583"
     },
@@ -960,7 +988,7 @@
     },
     {
       "path": "docs/architecture/business-deletion-repair.md",
-      "sha256": "c5ca6b6ff58997b06f4986165881afdd3e4c5cf5feeff9d109602a5f991c974d"
+      "sha256": "972ca445e3c3d1d368cd78a5ec0320d578e862b0e33bace69bb45c4c8430167b"
     },
     {
       "path": "docs/architecture/migration-replay-worker-recovery.md",
@@ -1028,7 +1056,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "16aa5ed8be4f90405e5896cf26d793b3bf37ef1b4c4a549c137be41e9a3b8933"
+      "sha256": "71d76a10793566d7997475b02b15e332646e08edeecf2536f9665310528a257c"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -1135,6 +1163,10 @@
       "sha256": "ac67e6894ae8a3fe8886f283f17ab495bac1bb8a66bd4037234580f7bceb73c3"
     },
     {
+      "path": "docs/self-hosted-db-ops.md",
+      "sha256": "cddebc0c21cf717f440b9c6e53ef00493f90d122800783e17bb69f9f7104ef06"
+    },
+    {
       "path": "hooks/currency-support.ts",
       "sha256": "2fd9ea002892ad47b3b3a6f931a4bc6648e96169f469963360cf211cc52b73c7"
     },
@@ -1224,7 +1256,7 @@
     },
     {
       "path": "lib/business-deletion-jobs.ts",
-      "sha256": "5c99ce6b853ceb503ef29a4d6f1c93d3b47ad45ff312856cf2a37728ce4b28cf"
+      "sha256": "f1df519f7715976a86cd4106bdf931ee3307150d211920aaf9150c8ec8890fcf"
     },
     {
       "path": "lib/business-deletion-native-evaluations.ts",
@@ -1272,11 +1304,11 @@
     },
     {
       "path": "lib/business-deletion.db.test.ts",
-      "sha256": "61df2597c6dcf3f935f10078b8749fe8a47bb6528cf979ffa61409ac0bb793be"
+      "sha256": "b1208e80f2a0b0c6144e94d4103bfdca6c68466fa7fd90240e21bbc02014ef75"
     },
     {
       "path": "lib/business-deletion.ts",
-      "sha256": "2c271b62e7b97c10abb51480902c9be9a933f708ba11cebcdc33943f9df3dca0"
+      "sha256": "090e3fe1cdc2107e16528a41dba58802cb20243252318461bba24be69e761990"
     },
     {
       "path": "lib/client-auth-state.test.ts",
@@ -2956,7 +2988,7 @@
     },
     {
       "path": "lib/migrations.ts",
-      "sha256": "0da63e9cb46ce4a26b0aa453e789d8d0c298a664d8fb02c268221fc58ade2886"
+      "sha256": "f2f51c3c6f1ca3c4834c442463e9b10ae8c577f718f7a765d4a58148a392c2c7"
     },
     {
       "path": "lib/native-cold-erasure.ts",
@@ -3604,7 +3636,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "8c3c8f14c664a540252798ab51f52f3c28f0446734a3a24d4359809f08e9edbe"
+      "sha256": "9213d25d48511959fb86c2b0bee8a83b9340dda6bef6ccd1ec6987350076004b"
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -3892,7 +3924,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "ad39ea7f1cea46e439da136d05db627185e6bac3ecfcba08936c6af52a585ccd"
+      "sha256": "004ddad772291fe069eb47c269507186c346297bd74dfe06be159ecd434fa6d4"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4100,7 +4132,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "8bd6ed7ebdec5156d3205938f5f1e1aa46a07c59708f0e30a965233ac82c7c7f"
+      "sha256": "61c5b72bf1e27bc18db1fd3dc981e6d1b2a9ba8683326045d44706f192b95682"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",
@@ -4132,7 +4164,7 @@
     },
     {
       "path": "scripts/verify-database-seams.sh",
-      "sha256": "f45e5b6b905688fc776a855fa3cf898b29bdf490054b5dcc50b3067e29ddecd4"
+      "sha256": "77ed8782824084c2eb2e0caad1d99c0dd9738544eb4c19edb1c2a594b669ef03"
     },
     {
       "path": "scripts/verify-native-historical-worker-package.mjs",

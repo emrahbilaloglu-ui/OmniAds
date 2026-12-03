@@ -270,7 +270,15 @@ export class BusinessDeletionError extends Error {
 
 type ScopeColumn = { schema_name: string; table_name: string; column_name: string; type_name: string; not_null: boolean; identity_checked: boolean; indexed: boolean; owner_indexes: string[]; heap_bytes: string; relation_oid: string; relation_kind: string; episode_bound: boolean; row_security: boolean };
 type Dependency = { child_table: string; parent_table: string };
-type DeleteGuard = { table_name: string; trigger_name: string; function_name: string; function_schema: string; enabled: string; trigger_type: number; arguments: number };
+type DeleteGuard = { table_name: string; trigger_name: string; function_name: string; function_schema: string; enabled: string; trigger_type: number; arguments: number; security_definer: boolean };
+
+function isBackupErasureReceiptGuard(guard: DeleteGuard) {
+  return guard.table_name === "public.business_deletion_jobs"
+    && guard.trigger_name === "business_deletion_jobs_backup_intent_restore"
+    && guard.function_name === "adsecute_sync_business_backup_erasure_intent"
+    && guard.function_schema === "public" && guard.trigger_type === 9 && guard.arguments === 0
+    && guard.enabled === "O" && guard.security_definer;
+}
 const identifier = (value: string) => `"${value.replaceAll('"', '""')}"`;
 const qualified = (value: string) => value.split(".").map(identifier).join(".");
 
@@ -691,11 +699,18 @@ export async function deleteBusinessWithData(businessId: string,
     const catalogIdentity = (items: ScopeColumn[]) => JSON.stringify(items.map(({heap_bytes: _size,...column})=>column));
     if (catalogIdentity(await sql.query<ScopeColumn>(SCOPE_CATALOG)) !== catalogIdentity(columns)) throw new BusinessDeletionError("schema_not_ready");
     const guards = await sql.query<DeleteGuard>(`SELECT n.nspname||'.'||c.relname AS table_name,t.tgname AS trigger_name,
-      p.proname AS function_name,pn.nspname AS function_schema,t.tgenabled AS enabled,t.tgtype::int AS trigger_type,t.tgnargs::int AS arguments
+      p.proname AS function_name,pn.nspname AS function_schema,t.tgenabled AS enabled,t.tgtype::int AS trigger_type,
+      t.tgnargs::int AS arguments,p.prosecdef AS security_definer
       FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
       JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace pn ON pn.oid=p.pronamespace
       WHERE NOT t.tgisinternal AND (t.tgtype & 8)<>0 AND n.nspname IN ('public','${ARCHIVE_SCHEMA}') ORDER BY n.nspname,c.relname,t.tgname`);
-    for (const g of guards.filter(g => locked.includes(g.table_name))) {
+    const ownedGuards = guards.filter(g => locked.includes(g.table_name));
+    if (!ownedGuards.some(isBackupErasureReceiptGuard))
+      throw new BusinessDeletionError("schema_not_ready", ["business_backup_erasure_intents"]);
+    // The backup receipt observes the actual root FK cascade. Only the existing
+    // immutable-history guards may be suspended during the physical erasure.
+    const suspended = ownedGuards.filter(g => !isBackupErasureReceiptGuard(g));
+    for (const g of suspended) {
       const spec = ERASURE_DELETE_GUARDS[g.table_name.replace(/^public\./, "")];
       if (!spec || g.table_name !== `public.${g.table_name.split(".")[1]}` || spec[0] !== g.trigger_name
         || spec[1] !== g.function_name || spec[2] !== g.trigger_type || g.function_schema !== "public" || g.arguments !== 0
@@ -877,7 +892,6 @@ export async function deleteBusinessWithData(businessId: string,
       if (existing.has(`${ARCHIVE_SCHEMA}.${table}`)) await sql.query(`DELETE FROM ${qualified(`${ARCHIVE_SCHEMA}.${table}`)} WHERE run_id IN
         (SELECT id FROM meta_entity_observation_runs WHERE (${scopeFor(scopes.get("public.meta_entity_observation_runs")!)}))`, [businessId]);
     }
-    const suspended = guards.filter(g => locked.includes(g.table_name));
     for (const g of suspended) await sql.query(`ALTER TABLE ${qualified(g.table_name)} DISABLE TRIGGER ${identifier(g.trigger_name)}`);
     for (const table of ordered) {
       mark(table);

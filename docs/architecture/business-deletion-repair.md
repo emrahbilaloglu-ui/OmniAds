@@ -472,7 +472,11 @@ deadline may already have destroyed external copies and remain on their original
 erasure path. The additive database guard and trigger protect new restore
 windows if an earlier image briefly overlaps deployment.
 
-Shared disaster-recovery snapshots and WAL age out under the separate backup
-policy. A snapshot taken during a restore window may contain that business.
-Treat any recovery from an older snapshot as requiring reconciliation of
-business removals before making the recovered database available.
+The production core recovery points are sanitized at the removal deadline.
+The backup host projects due businesses out of historical points and each
+new capture, preserving the other businesses, checksums and recovery-point
+ages. A pending removal still permits ordinary undo before its deadline.
+Recovery from a scoped point checks the independent removal state and reapplies
+pending hides before enabling traffic. See [Self-Hosted DB Ops](../self-hosted-db-ops.md).
+Separately exported copies and infrastructure snapshots follow their own
+retention and restore controls.

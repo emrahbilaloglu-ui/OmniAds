@@ -4,7 +4,34 @@ This project can run on a self-hosted PostgreSQL server without Neon.
 
 For Meta sync queue pressure, drain-rate checks, and `pg_stat_activity` or `pg_stat_statements` workflows, use [`docs/meta-sync-hardening/postgres-runbook.md`](./meta-sync-hardening/postgres-runbook.md) first. This file stays focused on backups, health checks, and restore shape.
 
-## Installed backup shape
+## Production core recovery points
+
+The PostgreSQL host's core backup keeps 19 configuration and identity tables in
+`core-data.dump`, with a schema, globals and checksums under
+`/var/backups/adsecute-postgres/daily`. Keep the audited scoped capture program
+at `/usr/local/libexec/adsecute-db-core-backup-legacy`. The
+`adsecute-db-core-backup.service.d/erasure.conf` override wraps it in
+`adsecute-core-backup-erasure capture`. The same lock covers the existing
+daily publication, retirement and the per-minute erasure timer.
+
+The host records due removal hashes separately from the PostgreSQL data files.
+The wrapper verifies existing recovery-point checksums, builds exact replacements
+in an isolated PostgreSQL 16 scratch cluster, and exchanges only affected
+directories. It preserves the original timestamps and other artifact files.
+The new point is published after its due targets have been checked. A visible
+business previously marked due or an unsupported artifact stops the operation.
+
+Before opening a recovered database to traffic, run
+`adsecute-core-backup-erasure prepare-restore --point <UTC-point> --pending-sql <private-path>`
+on the backup host. This refuses a point that contains an expired workspace.
+Load a passing point in an isolated PostgreSQL 16 recovery database with the
+current migration schema, then apply the generated pending SQL using
+`psql -v ON_ERROR_STOP=1` before traffic or workers start. It reapplies the
+original hidden time and deadline for businesses still in their restore window.
+Retain the private host state alongside the scoped recovery points. Exported
+copies and infrastructure snapshots have their own restore controls.
+
+## Full backup program in the repository
 
 `deploy/db/adsecute-db-core-backup.sh` takes **one complete custom-format
 `pg_dump` of the whole database** — schema and data, every table, in pg_dump's

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "6abdcff93b3cd65af1322bed75b2bee90abd48fadcee64696be1eab27cc80d58",
+  "manifestHash": "1042db96af676e1191d4573d0dfa3832b41e76dfb0f1137fe2a3c3a171a3f7bd",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -951,6 +951,34 @@
       "sha256": "92f20d63b5c2d92472bcb54f376424c06ed8ed09fac26abbd731bb27584285fe"
     },
     {
+      "path": "deploy/db/adsecute-core-backup-erasure.py",
+      "sha256": "482e08e81d88d5d3996b693ac73df0df6732bbf8b81bd74eeebe1b63ad0fbc90"
+    },
+    {
+      "path": "deploy/db/adsecute-core-backup-erasure.test.py",
+      "sha256": "786abac7b83aef9987de27403c039fab357361472859e5632a8d3e5b1ff1c54c"
+    },
+    {
+      "path": "deploy/db/adsecute-core-tenant-project.py",
+      "sha256": "c8ae85d5df2ff20042ccbd51b47271d24ea9fce9b0b9fe8eb0379058f043af44"
+    },
+    {
+      "path": "deploy/db/adsecute-core-tenant-project.test.py",
+      "sha256": "c29d8bc53bce46a2873f1caff28f260b3f97f1dbaf5e61d233a3f390fef4c4b5"
+    },
+    {
+      "path": "deploy/db/systemd/adsecute-db-core-backup-erasure.service",
+      "sha256": "619dafbfffe146f94636ef955c95459b70d5d14756fafdfe4d7601e2713b4557"
+    },
+    {
+      "path": "deploy/db/systemd/adsecute-db-core-backup-erasure.timer",
+      "sha256": "0d81372b8856aa7be89b03684a22ea08000def9858fc8d395bd169205626062f"
+    },
+    {
+      "path": "deploy/db/systemd/adsecute-db-core-backup.service.d/erasure.conf",
+      "sha256": "bf5082e8b0bc5ee4bd4ec334e712cc330eb86aaca89695b2deb9e841624152ec"
+    },
+    {
       "path": "docker-compose.yml",
       "sha256": "bf500ca43d9a751e12fdffa49c65f7ded696e64ee61f1df076a6d3ec1cb6a583"
     },
@@ -960,7 +988,7 @@
     },
     {
       "path": "docs/architecture/business-deletion-repair.md",
-      "sha256": "c5ca6b6ff58997b06f4986165881afdd3e4c5cf5feeff9d109602a5f991c974d"
+      "sha256": "972ca445e3c3d1d368cd78a5ec0320d578e862b0e33bace69bb45c4c8430167b"
     },
     {
       "path": "docs/architecture/migration-replay-worker-recovery.md",
@@ -1135,6 +1163,10 @@
       "sha256": "ac67e6894ae8a3fe8886f283f17ab495bac1bb8a66bd4037234580f7bceb73c3"
     },
     {
+      "path": "docs/self-hosted-db-ops.md",
+      "sha256": "7b949017ad5fb1c523a86bb2df4a3c3d0c1052d051e622a5a3ed58c4ae527ca6"
+    },
+    {
       "path": "hooks/currency-support.ts",
       "sha256": "2fd9ea002892ad47b3b3a6f931a4bc6648e96169f469963360cf211cc52b73c7"
     },
@@ -1224,7 +1256,7 @@
     },
     {
       "path": "lib/business-deletion-jobs.ts",
-      "sha256": "5c99ce6b853ceb503ef29a4d6f1c93d3b47ad45ff312856cf2a37728ce4b28cf"
+      "sha256": "f1df519f7715976a86cd4106bdf931ee3307150d211920aaf9150c8ec8890fcf"
     },
     {
       "path": "lib/business-deletion-native-evaluations.ts",
@@ -1272,11 +1304,11 @@
     },
     {
       "path": "lib/business-deletion.db.test.ts",
-      "sha256": "61df2597c6dcf3f935f10078b8749fe8a47bb6528cf979ffa61409ac0bb793be"
+      "sha256": "b1208e80f2a0b0c6144e94d4103bfdca6c68466fa7fd90240e21bbc02014ef75"
     },
     {
       "path": "lib/business-deletion.ts",
-      "sha256": "2c271b62e7b97c10abb51480902c9be9a933f708ba11cebcdc33943f9df3dca0"
+      "sha256": "090e3fe1cdc2107e16528a41dba58802cb20243252318461bba24be69e761990"
     },
     {
       "path": "lib/client-auth-state.test.ts",
@@ -2956,7 +2988,7 @@
     },
     {
       "path": "lib/migrations.ts",
-      "sha256": "0da63e9cb46ce4a26b0aa453e789d8d0c298a664d8fb02c268221fc58ade2886"
+      "sha256": "f2f51c3c6f1ca3c4834c442463e9b10ae8c577f718f7a765d4a58148a392c2c7"
     },
     {
       "path": "lib/native-cold-erasure.ts",
@@ -3604,7 +3636,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "8c3c8f14c664a540252798ab51f52f3c28f0446734a3a24d4359809f08e9edbe"
+      "sha256": "9213d25d48511959fb86c2b0bee8a83b9340dda6bef6ccd1ec6987350076004b"
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -4132,7 +4164,7 @@
     },
     {
       "path": "scripts/verify-database-seams.sh",
-      "sha256": "f45e5b6b905688fc776a855fa3cf898b29bdf490054b5dcc50b3067e29ddecd4"
+      "sha256": "8ed2abc436f76b1e5bffd96e402cbf531a7ef5d9973b8691cbee96e9fd182848"
     },
     {
       "path": "scripts/verify-native-historical-worker-package.mjs",

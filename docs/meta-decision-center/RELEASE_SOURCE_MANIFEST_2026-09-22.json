@@ -1,5 +1,5 @@
 {
-  "manifestHash": "ff94cd64119228a8b77d15515ae46694fb0b3c50ec945c608c37ea5fccb6dc8a",
+  "manifestHash": "0d531e460d60cebc1ff31d68bfd18f34b17395f5fce780d6b388876b94426414",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -405,6 +405,14 @@
     {
       "path": "app/api/sync/cron/route.ts",
       "sha256": "0b291d014a9f4764e0b2491860807677b9ef80011086d87f994931cfc9689997"
+    },
+    {
+      "path": "app/api/sync/refresh/route.test.ts",
+      "sha256": "8efa79338c81184537ce4c7e385f694ff96f8d2c680a0dac1bc81989d1889245"
+    },
+    {
+      "path": "app/api/sync/refresh/route.ts",
+      "sha256": "1eec532fe32694894249e8f19d589bed25c40a2acca001a4097f44d8c1885e83"
     },
     {
       "path": "app/c/[businessId]/creative/audiences/page.tsx",

@@ -6,8 +6,8 @@ import { galleryDayNumber, GALLERY_MAX_DAYS } from "@/lib/creative-client-galler
 import { normalizeCreativeShareToken } from "@/lib/creative-share-link";
 import { getDbWithTimeout } from "@/lib/db";
 import { runWithDbJitDisabled } from "@/lib/db-jit-scope";
+import { creativeDaySourceMembershipSql } from "@/lib/meta/creative-day-decision-admission";
 import { buildMetaCreativeDayPurchasesSql } from "@/lib/meta/creative-day-purchase-evidence";
-import { META_CREATIVE_DAY_SOURCE_IDENTITY_VERSION } from "@/lib/meta/creatives-types";
 import { isSupportedIanaTimeZone } from "@/lib/meta/provider-local-day";
 
 const READ_TIMEOUT_MS = 4_500;
@@ -29,7 +29,7 @@ export interface CreativeClientPerformance {
   name: string;
   accountName: string | null;
   currency: string | null;
-  coverage: { coveredDays: number; requestedDays: number };
+  coverage: { coveredDays: number; requestedDays: number; accountDays: number; reconciledDays: number };
   creatives: Array<{
     id: string;
     name: string;
@@ -113,6 +113,19 @@ const PURCHASES_SQL = buildMetaCreativeDayPurchasesSql({
   conversionsExpression: "fact.conversions",
 });
 
+const activeFact = (alias: "daily" | "ad" | "creative" | "fact") => `(
+  ${alias}.spend <> 0 OR ${alias}.impressions <> 0 OR ${alias}.clicks <> 0
+  OR ${alias}.conversions <> 0 OR ${alias}.revenue <> 0
+)`;
+
+const normalCreative = (alias: "creative" | "fact") => `(
+  ${alias}.payload_json->>'source_membership_scope' = 'all_provider_ad_days'
+  AND ${alias}.payload_json->>'source_economics_provenance' = 'finalized_meta_ad_daily'
+)`;
+
+const repairedCreative = (alias: "creative" | "fact") =>
+  `${alias}.payload_json->>'source_membership_scope' = 'decision_bearing_ad_days'`;
+
 const READ_PERFORMANCE_SQL = `
   WITH selected_account AS MATERIALIZED (${SELECTED_ACCOUNT_SQL}),
   authorized AS MATERIALIZED (
@@ -127,14 +140,124 @@ const READ_PERFORMANCE_SQL = `
        AND (SELECT count(*) FROM selected_account) = 1
   ),
   account_days AS MATERIALIZED (
-    SELECT daily.date, daily.account_currency,
-           (daily.spend <> 0 OR daily.impressions <> 0 OR daily.clicks <> 0
-             OR daily.conversions <> 0 OR daily.revenue <> 0) AS has_reporting_activity
+    SELECT daily.date, daily.account_currency, daily.account_timezone,
+           ${activeFact("daily")} AS has_reporting_activity
       FROM authorized
       JOIN meta_account_daily daily
         ON daily.business_id = $1::text AND daily.provider_account_id = $2::text
      WHERE daily.date BETWEEN $4::date AND $5::date
        AND daily.truth_state = 'finalized' AND daily.validation_status = 'passed'
+  ),
+  published_ad_days AS MATERIALIZED (
+    SELECT published.day AS date, published.published_by_run_id AS run_id,
+           slice.staged_row_count, daily.account_currency, daily.account_timezone,
+           daily.has_reporting_activity AS account_has_activity
+      FROM account_days daily
+      JOIN meta_authoritative_publication_pointers published
+        ON published.business_id = $1::text AND published.provider_account_id = $2::text
+       AND published.day = daily.date AND published.surface = 'ad_daily'
+      JOIN meta_authoritative_slice_versions slice
+        ON slice.id = published.active_slice_version_id
+       AND slice.business_id = published.business_id AND slice.provider_account_id = published.provider_account_id
+       AND slice.day = published.day AND slice.surface = published.surface
+       AND slice.source_run_id = published.published_by_run_id
+      JOIN meta_authoritative_source_manifests manifest
+        ON manifest.id = slice.manifest_id
+       AND manifest.business_id = published.business_id AND manifest.provider_account_id = published.provider_account_id
+       AND manifest.day = published.day AND manifest.run_id = slice.source_run_id
+       AND manifest.account_timezone = daily.account_timezone
+     WHERE slice.state = 'finalized_verified' AND slice.truth_state = 'finalized'
+       AND slice.validation_status = 'passed' AND slice.status = 'published'
+       AND slice.staged_row_count BETWEEN 0 AND 2000
+       AND manifest.fetch_status = 'completed'
+       AND manifest.completed_at >= CASE WHEN EXISTS (
+         SELECT 1 FROM pg_timezone_names zone WHERE zone.name = daily.account_timezone
+       ) THEN ((daily.date + 1)::timestamp AT TIME ZONE daily.account_timezone) END
+       AND manifest.created_at <= now() AND manifest.updated_at <= now()
+       AND slice.created_at <= now() AND slice.updated_at <= now()
+       AND published.created_at <= now() AND published.updated_at <= now()
+       AND manifest.completed_at <= slice.published_at
+       AND slice.published_at <= published.published_at AND published.published_at <= now()
+       AND (NOT daily.has_reporting_activity OR EXISTS (
+         SELECT 1 FROM meta_creative_daily candidate
+         WHERE candidate.business_id = $1::text AND candidate.provider_account_id = $2::text
+           AND candidate.date = daily.date AND ${creativeDaySourceMembershipSql("candidate")}
+       ))
+  ),
+  published_ads AS MATERIALIZED (
+    SELECT ad.date, ad.ad_id, ad.spend, ad.impressions, ad.clicks, ad.conversions, ad.revenue,
+           ${activeFact("ad")} AS has_activity,
+           COALESCE(ad.source_run_id = day.run_id AND ad.truth_state = 'finalized'
+             AND ad.validation_status = 'passed' AND ad.finalized_at <= now()
+             AND ad.created_at <= now() AND ad.updated_at <= now()
+             AND ad.account_currency = day.account_currency AND ad.account_timezone = day.account_timezone,
+             false) AS verified
+      FROM published_ad_days day
+      JOIN meta_ad_daily ad
+        ON ad.business_id = $1::text AND ad.provider_account_id = $2::text AND ad.date = day.date
+  ),
+  ad_counts AS (
+    SELECT date, count(*) AS row_count, count(*) FILTER (WHERE NOT verified) AS invalid_count,
+           count(*) FILTER (WHERE has_activity) AS active_count
+      FROM published_ads GROUP BY date
+  ),
+  complete_ad_days AS MATERIALIZED (
+    SELECT day.* FROM published_ad_days day
+    LEFT JOIN ad_counts ads ON ads.date = day.date
+    WHERE COALESCE(ads.row_count, 0) = day.staged_row_count AND COALESCE(ads.invalid_count, 0) = 0
+      AND day.account_has_activity = (COALESCE(ads.active_count, 0) > 0)
+  ),
+  day_creatives AS MATERIALIZED (
+    SELECT creative.date, creative.creative_id, creative.spend, creative.impressions,
+           creative.clicks, creative.conversions, creative.revenue,
+           creative.payload_json->'source_ad_ids' AS members,
+           COALESCE(${creativeDaySourceMembershipSql("creative")}
+             AND (${normalCreative("creative")} OR ${repairedCreative("creative")})
+             AND creative.created_at <= now() AND creative.updated_at <= now()
+             AND creative.account_currency = day.account_currency
+             AND creative.account_timezone = day.account_timezone, false) AS verified
+      FROM complete_ad_days day
+      JOIN meta_creative_daily creative
+        ON creative.business_id = $1::text AND creative.provider_account_id = $2::text
+       AND creative.date = day.date
+     WHERE ${activeFact("creative")}
+  ),
+  members AS MATERIALIZED (
+    SELECT day.date, day.creative_id, member.ad_id
+      FROM day_creatives day
+      CROSS JOIN LATERAL jsonb_array_elements_text(
+        CASE WHEN day.verified THEN day.members ELSE '[]'::jsonb END
+      ) member(ad_id)
+  ),
+  member_counts AS (
+    SELECT date, ad_id, count(*) AS memberships FROM members GROUP BY date, ad_id
+  ),
+  creative_member_totals AS (
+    SELECT member.date, member.creative_id,
+           count(*) FILTER (WHERE ad.ad_id IS NULL) AS missing_ads,
+           sum(ad.spend) AS spend, sum(ad.impressions) AS impressions, sum(ad.clicks) AS clicks,
+           sum(ad.conversions) AS conversions, sum(ad.revenue) AS revenue
+      FROM members member
+      LEFT JOIN published_ads ad ON ad.date = member.date AND ad.ad_id = member.ad_id
+      GROUP BY member.date, member.creative_id
+  ),
+  failed_reconciliation AS (
+    SELECT ad.date FROM published_ads ad LEFT JOIN member_counts counted
+      ON counted.date = ad.date AND counted.ad_id = ad.ad_id
+    WHERE (ad.has_activity AND COALESCE(counted.memberships, 0) <> 1) OR counted.memberships > 1
+    UNION
+    SELECT creative.date FROM day_creatives creative
+    LEFT JOIN creative_member_totals totals
+      ON totals.date = creative.date AND totals.creative_id = creative.creative_id
+    WHERE NOT creative.verified OR totals.missing_ads IS DISTINCT FROM 0
+       OR NOT COALESCE(ABS(totals.spend - creative.spend) <= 0.000001
+         AND ABS(totals.conversions - creative.conversions) <= 0.000001
+         AND ABS(totals.revenue - creative.revenue) <= 0.000001
+         AND totals.impressions = creative.impressions AND totals.clicks = creative.clicks, false)
+  ),
+  reconciled_days AS MATERIALIZED (
+    SELECT day.date FROM complete_ad_days day
+    WHERE NOT EXISTS (SELECT 1 FROM failed_reconciliation failed WHERE failed.date = day.date)
   ),
   selections AS (
     SELECT (position - 1)::int AS card_index, creative_id
@@ -143,21 +266,14 @@ const READ_PERFORMANCE_SQL = `
   facts AS MATERIALIZED (
     SELECT selection.card_index, fact.date, fact.account_currency, fact.spend, fact.impressions,
            fact.revenue, ${PURCHASES_SQL} AS purchases,
-           COALESCE(account_days.has_reporting_activity, false) AS active_account_day,
+           reconciled_days.date IS NOT NULL AS day_reconciled,
            (fact.spend > 0 OR fact.impressions > 0) AS has_delivery,
-           (fact.spend <> 0 OR fact.impressions <> 0 OR fact.clicks <> 0
-             OR fact.conversions <> 0 OR fact.revenue <> 0) AS has_reporting_activity,
+           ${activeFact("fact")} AS has_reporting_activity,
            COALESCE(
-             fact.payload_json->>'source_identity_version' = $8
-             AND fact.payload_json->>'source_membership_scope' = 'all_provider_ad_days'
-             AND fact.payload_json->>'source_economics_provenance' = 'finalized_meta_ad_daily'
-             AND fact.payload_json->'source_ad_ids_complete' = 'true'::jsonb
-             AND CASE WHEN jsonb_typeof(fact.payload_json->'source_ad_ids') = 'array'
-                 THEN jsonb_array_length(fact.payload_json->'source_ad_ids') > 0
-                   AND jsonb_array_length(fact.payload_json->'source_ad_ids')::text =
-                       fact.payload_json->>'associated_ads_count'
-                 ELSE false END
-             AND fact.payload_json->'source_creative_ids' = jsonb_build_array(fact.creative_id),
+             ${creativeDaySourceMembershipSql("fact")}
+             AND fact.created_at <= now() AND fact.updated_at <= now()
+             AND (${normalCreative("fact")} OR
+               (${repairedCreative("fact")} AND reconciled_days.date IS NOT NULL)),
              false
            ) AS verified
       FROM selections selection
@@ -165,22 +281,18 @@ const READ_PERFORMANCE_SQL = `
       JOIN meta_creative_daily fact
         ON fact.business_id = $1::text AND fact.provider_account_id = $2::text
        AND fact.creative_id = selection.creative_id
-      LEFT JOIN account_days ON account_days.date = fact.date
+      LEFT JOIN reconciled_days ON reconciled_days.date = fact.date
      WHERE fact.date BETWEEN $4::date AND $5::date
-  ),
-  confirmed_zero_days AS (
-    SELECT date FROM account_days account_day WHERE NOT account_day.has_reporting_activity
-      AND NOT EXISTS (SELECT 1 FROM facts WHERE facts.date = account_day.date AND facts.has_reporting_activity)
   ),
   covered_days AS (
     SELECT date FROM facts WHERE verified
     UNION
-    SELECT date FROM confirmed_zero_days
+    SELECT date FROM reconciled_days
   ),
   coverage AS (
     SELECT (SELECT count(*) FROM covered_days) AS covered_days,
-           (SELECT count(*) FROM confirmed_zero_days) AS zero_account_days,
-           (SELECT count(*) FROM account_days WHERE has_reporting_activity) AS active_account_days
+           (SELECT count(*) FROM account_days) AS account_days,
+           (SELECT count(*) FROM reconciled_days) AS reconciled_days
   ),
   currencies AS (
     SELECT CASE WHEN count(DISTINCT code) = 1 AND bool_and(code ~ '^[A-Z]{3}$')
@@ -195,8 +307,7 @@ const READ_PERFORMANCE_SQL = `
     SELECT card_index,
            count(*) FILTER (WHERE verified) AS verified_facts,
            count(*) FILTER (WHERE NOT verified AND has_reporting_activity) AS unverified_facts,
-           count(DISTINCT facts.date) FILTER (WHERE verified AND active_account_day) AS observed_active_days,
-           count(DISTINCT facts.date) FILTER (WHERE verified AND zero_day.date IS NULL) AS verified_nonzero_days,
+           count(DISTINCT facts.date) FILTER (WHERE verified AND NOT day_reconciled) AS independently_verified_days,
            count(DISTINCT facts.date) FILTER (WHERE verified AND has_delivery) AS delivery_days,
            min(facts.date) FILTER (WHERE verified AND has_delivery)::text AS first_delivery_date,
            sum(impressions) FILTER (WHERE verified) AS impressions,
@@ -205,8 +316,7 @@ const READ_PERFORMANCE_SQL = `
                 THEN sum(purchases) FILTER (WHERE verified) END AS purchases,
            CASE WHEN count(*) FILTER (WHERE verified AND has_reporting_activity AND purchases IS NULL) = 0
                 THEN sum(revenue) FILTER (WHERE verified) END AS revenue
-      FROM facts LEFT JOIN confirmed_zero_days zero_day ON zero_day.date = facts.date
-     GROUP BY card_index
+      FROM facts GROUP BY card_index
   )
   SELECT authorized.account_name, coverage.*, currencies.currency, totals.*
     FROM authorized CROSS JOIN coverage CROSS JOIN currencies
@@ -216,14 +326,13 @@ const READ_PERFORMANCE_SQL = `
 type AggregateRow = {
   account_name: string | null;
   covered_days: string | number;
-  zero_account_days: string | number;
-  active_account_days: string | number;
+  account_days: string | number;
+  reconciled_days: string | number;
   currency: string | null;
   card_index: number | null;
   verified_facts: string | number | null;
   unverified_facts: string | number | null;
-  observed_active_days: string | number | null;
-  verified_nonzero_days: string | number | null;
+  independently_verified_days: string | number | null;
   delivery_days: string | number | null;
   first_delivery_date: string | null;
   impressions: string | number | null;
@@ -320,15 +429,14 @@ export async function readCreativeClientPerformance(input: {
   const rows = await runWithDbJitDisabled(() => sql.query<AggregateRow>(
     READ_PERFORMANCE_SQL,
     [businessId, providerAccountId, token, startDate, endDate, selections.providerIds,
-      JSON.stringify(selections.gallery), META_CREATIVE_DAY_SOURCE_IDENTITY_VERSION],
+      JSON.stringify(selections.gallery)],
   ));
   const context = rows[0];
   if (!context) return null;
   const byCard = new Map(rows.map((row) => [row.card_index, row]));
   const coveredDays = metric(context.covered_days) ?? 0;
-  const activeAccountDays = metric(context.active_account_days) ?? 0;
-  const zeroAccountDays = metric(context.zero_account_days) ?? 0;
-  const noAccountDelivery = zeroAccountDays === days;
+  const accountDays = metric(context.account_days) ?? 0;
+  const reconciledDays = metric(context.reconciled_days) ?? 0;
   const currency = context.currency && ACCOUNT_CURRENCY.test(context.currency) ? context.currency : null;
   const sharedMetrics = new Set(share.metrics);
   const reference = sharedMetrics.has("cpa") && sharedMetrics.has("purchases") && sharedMetrics.has("spend")
@@ -338,28 +446,27 @@ export async function readCreativeClientPerformance(input: {
     name: share.title,
     accountName: context.account_name?.trim() || null,
     currency,
-    coverage: { coveredDays, requestedDays: days },
+    coverage: { coveredDays, requestedDays: days, accountDays, reconciledDays },
     creatives: share.creatives.map((creative, index) => {
       const row = byCard.get(index);
-      const spend = currency ? metric(row?.spend) ?? (noAccountDelivery ? 0 : null) : null;
-      const purchases = metric(row?.purchases);
+      const anyFacts = (metric(row?.verified_facts) ?? 0) > 0;
+      const verifiedAbsence = !anyFacts && reconciledDays === days;
+      const spend = currency ? metric(row?.spend) ?? (verifiedAbsence ? 0 : null) : null;
+      const purchases = metric(row?.purchases) ?? (verifiedAbsence ? 0 : null);
       const revenue = currency ? metric(row?.revenue) : null;
       const cpa = sharedMetrics.has("cpa") ? divide(spend, purchases) : null;
       const deliveryDays = metric(row?.delivery_days) ?? 0;
-      const anyFacts = (metric(row?.verified_facts) ?? 0) > 0;
       // Gallery coverage is a union. Another card reporting on a day cannot
       // support a target comparison for this card.
-      const cardCoveredDays = (metric(row?.verified_nonzero_days) ?? 0) + zeroAccountDays;
-      const partial = coveredDays < days || (metric(row?.unverified_facts) ?? 0) > 0 ||
-        (metric(row?.observed_active_days) ?? 0) < activeAccountDays ||
-        cardCoveredDays < days;
+      const cardCoveredDays = (metric(row?.independently_verified_days) ?? 0) + reconciledDays;
+      const partial = (metric(row?.unverified_facts) ?? 0) > 0 || cardCoveredDays < days;
       return {
         id: `c${index + 1}`,
         name: creative.name,
         format: creative.format,
         ...creativeMedia(creative),
         impressions: sharedMetrics.has("impressions")
-          ? metric(row?.impressions) ?? (noAccountDelivery ? 0 : null) : null,
+          ? metric(row?.impressions) ?? (verifiedAbsence ? 0 : null) : null,
         spend: sharedMetrics.has("spend") ? spend : null,
         purchases: sharedMetrics.has("purchases") ? purchases : null,
         cpa,

@@ -79,6 +79,7 @@ import {
 import { galleryDayNumber, GALLERY_MAX_DAYS } from "@/lib/creative-client-gallery-dates";
 import { resolveCreativeShareUrl } from "@/lib/creative-share-link";
 import { resolveMinorUnitExponent } from "@/lib/currency/iso-4217-minor-units";
+import { CLIENT_GALLERY_MINT_REFUSAL } from "@/lib/meta/release-gate-copy";
 import { PUBLIC_METRICS } from "@/lib/zero-base/creative/public-share";
 import {
   ShareSnapshotModal,
@@ -516,7 +517,7 @@ interface MetaCreativeStudioPageProps {
    */
   serverDateWindow?: CreativeRouteWindow | null;
   /**
-   * Why minting a share is refused, read on the server.
+   * Why frozen snapshot minting is refused, read on the server.
    *
    * `META_PUBLIC_SHARE_MINT` is a server gate, so its answer arrives with the
    * page rather than being worked out here. Null means the server would accept
@@ -524,6 +525,9 @@ interface MetaCreativeStudioPageProps {
    * asks.
    */
   shareMintRefusalReason?: string | null;
+  galleryMintRefusalReason?: string | null;
+  /** An allowed legacy-session business, when the pilot is scoped. */
+  galleryMintBusinessId?: string | null;
 }
 
 export default function MetaCreativeStudioPage({
@@ -531,6 +535,8 @@ export default function MetaCreativeStudioPage({
   providerAccountId: authorizedProviderAccountId,
   serverDateWindow = null,
   shareMintRefusalReason = null,
+  galleryMintRefusalReason = shareMintRefusalReason,
+  galleryMintBusinessId = null,
 }: MetaCreativeStudioPageProps = {}) {
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -904,14 +910,24 @@ export default function MetaCreativeStudioPage({
     galleryEnd >= galleryStart && galleryEnd - galleryStart < GALLERY_MAX_DAYS;
   const gallerySelectionExact = gallerySelection.length === selectedRows.length &&
     new Set(gallerySelection.map(({ providerCreativeId }) => providerCreativeId)).size === selectedRows.length;
-  const galleryRefusalReason = selectedRows.length > 20
+  const gallerySelectionRefusalReason = selectedRows.length > 20
     ? "Select up to 20 creatives to share a gallery."
     : !gallerySelectionExact
       ? "Select rows that each represent one distinct Meta creative."
       : !galleryWindowValid
         ? "Choose a Studio date range of up to 365 days to share a gallery."
         : null;
+  const galleryGateReason = galleryMintBusinessId && businessId.toLowerCase() !== galleryMintBusinessId.toLowerCase()
+    ? CLIENT_GALLERY_MINT_REFUSAL
+    : galleryMintRefusalReason;
+  const galleryRefusalReason = galleryGateReason ?? gallerySelectionRefusalReason;
+  const shareEntryRefusal = shareMintRefusalReason
+    ? galleryGateReason ?? (selectedRows.length > 0 ? gallerySelectionRefusalReason : null)
+    : null;
+  const galleryOnly = Boolean(shareMintRefusalReason) && !galleryGateReason;
+  const snapshotRefusalReason = shareMintRefusalReason ? "Frozen snapshot sharing is unavailable." : null;
   const galleryShare = shareMode === "gallery";
+  const shareModeRefusal = galleryShare ? galleryRefusalReason : snapshotRefusalReason;
   const buyerShare = galleryShare || shareAudience === "buyer";
   const firstCurrency = resolveMinorUnitExponent(selectedRows[0]?.currency);
   const galleryCpaCurrency = firstCurrency.status === "resolved" &&
@@ -962,6 +978,7 @@ export default function MetaCreativeStudioPage({
     });
 
   const openShareModal = () => {
+    if (shareEntryRefusal) return;
     setShareError(null);
     setShareLink(null);
     shareRequestRef.current = null;
@@ -988,7 +1005,7 @@ export default function MetaCreativeStudioPage({
       setShareError(null);
       try {
         const rows = selectedRows;
-        if (rows.length === 0 || !businessId || !providerAccountId || (galleryShare && galleryRefusalReason)) {
+        if (rows.length === 0 || !businessId || !providerAccountId || shareModeRefusal) {
           throw new Error("Select at least one creative first.");
         }
         let expiresAt = shareExpiresAtIso();
@@ -1116,7 +1133,7 @@ export default function MetaCreativeStudioPage({
   };
 
   const runShareCreate = async () => {
-    if (sharePhase === "creating" || sharePhase === "ready") return;
+    if (sharePhase === "creating" || sharePhase === "ready" || shareModeRefusal) return;
     if (galleryShare && galleryCpaInvalid) return;
     if (buyerShare && !buyerAcknowledged) {
       setBuyerAckErrorShown(true);
@@ -1152,7 +1169,7 @@ export default function MetaCreativeStudioPage({
       window.open(shareLink.url, "_blank", "noopener,noreferrer");
       return;
     }
-    if (sharePhase === "creating") return;
+    if (sharePhase === "creating" || shareModeRefusal) return;
     if (buyerShare && !buyerAcknowledged) {
       setBuyerAckErrorShown(true);
       setShareError("Confirm the financial-data notice to continue.");
@@ -1600,7 +1617,8 @@ export default function MetaCreativeStudioPage({
           // tabs already apply.
           onExport={allRows.length > 0 ? handleCsvExport : undefined}
           onShare={openShareModal}
-          shareRefusalReason={shareMintRefusalReason}
+          shareRefusalReason={shareEntryRefusal}
+          shareGalleryOnly={galleryOnly}
           shareSelectedCount={selectedRows.length}
           sharedLinksCount={
             sharedLinksQuery.data ? sharedLinksQuery.data.length : null
@@ -1618,12 +1636,13 @@ export default function MetaCreativeStudioPage({
             audience={shareAudience}
             mode={shareMode}
             galleryRefusalReason={galleryRefusalReason}
+            snapshotRefusalReason={snapshotRefusalReason}
             galleryCpaCurrency={galleryCpaCurrency}
             galleryCpaAmount={galleryCpaAmount}
             galleryCpaInvalid={galleryCpaInvalid}
             onGalleryCpaAmountChange={(amount) => setGalleryCpaInput({ scope: galleryCpaScope, amount })}
             onModeChange={(nextMode) => {
-              if (nextMode === shareMode) return;
+              if (nextMode === shareMode || (nextMode === "gallery" ? galleryRefusalReason : snapshotRefusalReason)) return;
               setShareMode(nextMode);
               setBuyerAcknowledged(false);
               setBuyerAckErrorShown(false);

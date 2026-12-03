@@ -18,13 +18,14 @@ const COPY = {
     start: "Start date",
     end: "End date",
     apply: "Apply",
-    coverage: "{covered} / {total} days with data",
+    coverage: "Verified creative days · {covered}/{total}",
+    accountCoverage: "Finalized Meta account days · {covered}/{total}",
     broken: "Preview unavailable",
     empty: "No shared creatives in this period.",
     impressions: "Impressions",
     spend: "Spend",
     purchases: "Meta-attributed purchases",
-    first: "First observed in period",
+    first: "First verified delivery in this period",
     seen: "{n} verified delivery days",
     target: "Sender’s reference",
     compare: "Compare",
@@ -50,13 +51,14 @@ const COPY = {
     start: "Başlangıç tarihi",
     end: "Bitiş tarihi",
     apply: "Uygula",
-    coverage: "{covered} / {total} gün veri var",
+    coverage: "Doğrulanmış kreatif günü · {covered}/{total}",
+    accountCoverage: "Kesinleşmiş Meta hesap günü · {covered}/{total}",
     broken: "Önizleme yok",
     empty: "Bu dönemde paylaşılmış kreatif yok.",
     impressions: "Gösterim",
     spend: "Harcama",
     purchases: "Meta’nın atfettiği satın alma",
-    first: "Dönemde ilk görülen yayın",
+    first: "Dönemde doğrulanan ilk yayın",
     seen: "{n} doğrulanmış yayın günü",
     target: "Gönderenin hedefi",
     compare: "Karşılaştır",
@@ -215,6 +217,7 @@ export default function CreativeClientGallery({
   const comparison = useRef<HTMLElement>(null);
   const compareTrigger = useRef<HTMLButtonElement>(null);
   const t = COPY[locale];
+  const { coveredDays, requestedDays, accountDays } = data.coverage;
   const selectedCards = selection.flatMap((id) => data.creatives.filter((card) => card.id === id));
 
   useEffect(() => {
@@ -267,8 +270,11 @@ export default function CreativeClientGallery({
                 <time dateTime={range.end}>{localizedDate(range.end, locale)}</time>
               </p>
               <p data-gallery-coverage className="tabular-nums text-slate-600">
-                {t.coverage.replace("{covered}", String(data.coverage.coveredDays)).replace("{total}", String(data.coverage.requestedDays))}
+                {t.coverage.replace("{covered}", String(coveredDays)).replace("{total}", String(requestedDays))}
               </p>
+              <span data-gallery-account-coverage className="block tabular-nums text-slate-600">
+                {t.accountCoverage.replace("{covered}", String(accountDays)).replace("{total}", String(requestedDays))}
+              </span>
             </div>
           </div>
           <details open={range.preset === "custom" || undefined}>

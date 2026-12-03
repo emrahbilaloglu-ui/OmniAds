@@ -70,6 +70,8 @@ const ENV_KEYS = [
   "ZERO_BASE_UI_MODE",
   "ZERO_BASE_UI_BUSINESS_IDS",
   "ZERO_BASE_MUTATION_UI_ENABLED",
+  "META_PUBLIC_SHARE_MINT",
+  "META_CLIENT_GALLERY_MINT_BUSINESS_IDS",
 ] as const;
 const savedEnv: Record<string, string | undefined> = {};
 
@@ -217,7 +219,9 @@ async function run(
     */
     if (result && typeof result === "object" && typeof result.type === "function") {
       try {
-        const inner = (result.type as (props: unknown) => { type?: unknown } | null)(
+        const inner = await (result.type as (
+          props: unknown,
+        ) => { type?: unknown } | null | Promise<{ type?: unknown } | null>)(
           result.props ?? {},
         );
         if (inner && typeof inner === "object" && inner.type === legacy) {
@@ -432,6 +436,36 @@ describe("WP-27A · the redirect is temporary, server-side, and the only mechani
 /* ---------------------------------------------------------------- mode off */
 
 describe("WP-27A · ZERO_BASE_UI_MODE=off is the rollback", () => {
+  it("the legacy Creative Studio carries gallery mint authority only for its signed pilot business", async () => {
+    process.env.ZERO_BASE_UI_MODE = "off";
+    const businessId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    process.env.META_CLIENT_GALLERY_MINT_BUSINESS_IDS = businessId;
+    const route = "/platforms/meta/creatives";
+    const { page, legacy } = shimFor(route);
+    const readBody = async () => {
+      const result = await page(pageProps(route)) as {
+        type: (props: unknown) => Promise<{ type: unknown; props: Record<string, unknown> }>;
+        props: unknown;
+      };
+      const body = await result.type(result.props);
+      expect(body.type).toBe(legacy);
+      return body.props;
+    };
+
+    signedIn(businessId);
+    expect(await readBody()).toMatchObject({
+      galleryMintBusinessId: businessId,
+      galleryMintRefusalReason: null,
+      shareMintRefusalReason: expect.any(String),
+    });
+    signedOut();
+    expect(await readBody()).toMatchObject({
+      galleryMintBusinessId: null,
+      galleryMintRefusalReason: expect.any(String),
+      shareMintRefusalReason: expect.any(String),
+    });
+  });
+
   it("all 46 paths render the preserved legacy body", async () => {
     process.env.ZERO_BASE_UI_MODE = "off";
     signedIn();

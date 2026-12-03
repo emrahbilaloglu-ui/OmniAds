@@ -31,6 +31,8 @@ export const META_GATE_REFUSAL_REASONS = Object.freeze({
   accountPicker: "Changing the Meta ad account is not enabled yet.",
 } as const satisfies Record<keyof MetaReleaseGates, string>);
 
+export const CLIENT_GALLERY_MINT_REFUSAL = "Client gallery sharing is unavailable for this workspace.";
+
 /**
  * Shown when execution is switched on but the write-safety contract is not
  * complete.

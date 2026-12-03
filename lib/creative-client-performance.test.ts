@@ -44,14 +44,13 @@ const dates = { startDate: "2026-10-15", endDate: "2026-10-16" };
 const observed = {
   account_name: "Selected account",
   covered_days: "1",
-  active_account_days: "2",
-  zero_account_days: "0",
+  account_days: "2",
+  reconciled_days: "0",
   currency: "GBP",
   card_index: 0,
   verified_facts: "1",
   unverified_facts: "0",
-  observed_active_days: "1",
-  verified_nonzero_days: "1",
+  independently_verified_days: "1",
   delivery_days: "1",
   first_delivery_date: "2026-10-16",
   impressions: "400",
@@ -66,8 +65,8 @@ const referenceGallery = {
   cpaReference: { ...referenceDates, value: 10, currency: "GBP" },
 };
 const complete = {
-  ...observed, covered_days: "3", active_account_days: "3", verified_facts: "3",
-  observed_active_days: "3", verified_nonzero_days: "3", delivery_days: "3",
+  ...observed, covered_days: "3", account_days: "3", verified_facts: "3",
+  independently_verified_days: "3", delivery_days: "3",
   spend: 100, purchases: 10,
 };
 
@@ -82,7 +81,9 @@ describe("creative client performance", () => {
       share.businessId, share.providerAccountId, share.token, dates.startDate, dates.endDate,
       ["12345"], JSON.stringify(share.gallery),
     ]);
-    expect(result?.coverage).toEqual({ coveredDays: 1, requestedDays: 2 });
+    expect(result?.coverage).toEqual({
+      coveredDays: 1, requestedDays: 2, accountDays: 2, reconciledDays: 0,
+    });
     expect(result?.creatives).toEqual([{
       id: "c1", name: "Selected video", format: "video",
       videoUrl: "https://assets.example.com/selected.mp4",
@@ -95,8 +96,7 @@ describe("creative client performance", () => {
 
   it("preserves a measured zero while withholding unsupported and unshared metrics", async () => {
     query.mockResolvedValue([{
-      ...observed, covered_days: "2", active_account_days: "1",
-      verified_nonzero_days: "2",
+      ...observed, covered_days: "2", independently_verified_days: "2",
       impressions: "0", purchases: null, revenue: null,
     }]);
     const result = await readCreativeClientPerformance({
@@ -158,12 +158,12 @@ describe("creative client performance", () => {
 
   it("lets a missing day override thin data and does not borrow another creative's coverage", async () => {
     const withoutCoverage = {
-      ...complete, covered_days: "0", active_account_days: "0", card_index: null,
-      verified_facts: null, verified_nonzero_days: null, observed_active_days: null, delivery_days: null,
+      ...complete, covered_days: "0", account_days: "0", card_index: null,
+      verified_facts: null, independently_verified_days: null, delivery_days: null,
       purchases: null, impressions: null, spend: null, revenue: null,
     };
     query.mockResolvedValueOnce([withoutCoverage]);
-    query.mockResolvedValueOnce([{ ...complete, verified_nonzero_days: "2", active_account_days: "2" }]);
+    query.mockResolvedValueOnce([{ ...complete, independently_verified_days: "2" }]);
     const withReference = { ...share, gallery: referenceGallery };
     const unknown = await readCreativeClientPerformance({ share: withReference, ...referenceDates });
     const partial = await readCreativeClientPerformance({ share: withReference, ...referenceDates });
@@ -173,16 +173,16 @@ describe("creative client performance", () => {
     expect(partial?.creatives[0]).toMatchObject({ status: "partial_data", target: null });
   });
 
-  it("counts confirmed account-zero days toward complete coverage without a delivery verdict", async () => {
+  it("counts reconciled absence days toward complete coverage without a delivery verdict", async () => {
     query.mockResolvedValue([{
-      ...complete, zero_account_days: "3", active_account_days: "0", card_index: null,
-      verified_facts: null, verified_nonzero_days: null, observed_active_days: null, delivery_days: null,
+      ...complete, reconciled_days: "3", card_index: null,
+      verified_facts: null, independently_verified_days: null, delivery_days: null,
     }]);
     const result = await readCreativeClientPerformance({
       share: { ...share, gallery: referenceGallery }, ...referenceDates,
     });
     expect(result?.creatives[0]).toMatchObject({
-      spend: 0, impressions: 0, purchases: null, deliveryDays: 0,
+      spend: 0, impressions: 0, purchases: 0, cpa: null, roas: null, deliveryDays: 0,
       status: "insufficient_data", target: { metric: "cpa", value: 10 },
     });
   });

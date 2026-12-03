@@ -2350,6 +2350,7 @@ export function CreativeStudioExact({
    * control that vanishes reads as "this product cannot share", which is false.
    */
   shareRefusalReason,
+  shareGalleryOnly,
   shareSelectedCount,
   sharedLinksCount,
   onOpenSharedLinks,
@@ -2385,10 +2386,7 @@ export function CreativeStudioExact({
     onShare();
   };
 
-  const shareLabel =
-    selectedCount > 0
-      ? `Share with client · ${selectedCount}`
-      : "Share with client";
+  const shareLabel = shareGalleryOnly ? "Share gallery" : "Share with client";
 
   return (
     <section
@@ -2424,7 +2422,7 @@ export function CreativeStudioExact({
           {onShare ? (
             <span className={styles.shareEntryWrap}>
               <button
-                aria-label="Share selected creatives with client"
+                aria-label={shareGalleryOnly ? shareLabel : "Share selected creatives with client"}
                 className={
                   selectedCount > 0
                     ? styles.shareButtonActive
@@ -2434,14 +2432,10 @@ export function CreativeStudioExact({
                 data-share-refused={shareRefusalReason ? "" : undefined}
                 disabled={Boolean(shareRefusalReason)}
                 onClick={handleShareClick}
-                title={
-                  shareRefusalReason
-                    ? "Sharing is unavailable for this account."
-                    : undefined
-                }
+                title={shareRefusalReason ?? undefined}
                 type="button"
               >
-                {shareLabel}
+                {selectedCount > 0 ? `${shareLabel} · ${selectedCount}` : shareLabel}
               </button>
               {/*
               Stated, not implied by a greyed control. An operator who cannot
@@ -2455,9 +2449,7 @@ export function CreativeStudioExact({
                   data-share-refusal-reason=""
                   role="note"
                 >
-                  <span className={styles.shareNudgeTitle}>
-                    Sharing is unavailable for this account.
-                  </span>
+                  <span className={styles.shareNudgeTitle}>{shareRefusalReason}</span>
                 </span>
               ) : null}
               {shareNudgeVisible ? (

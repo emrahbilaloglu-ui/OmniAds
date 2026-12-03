@@ -129,7 +129,7 @@ describe("/share/creative/[token]", () => {
     });
     vi.mocked(galleryReader.readCreativeClientPerformance).mockResolvedValue({
       name: "Gallery", accountName: "Shared account", currency: "TRY",
-      coverage: { coveredDays: 1, requestedDays: 28 }, creatives: [],
+      coverage: { coveredDays: 1, requestedDays: 28, accountDays: 28, reconciledDays: 1 }, creatives: [],
     });
     const page = await ShareCreativePage({ params: Promise.resolve({ token: TOKEN }) });
     const html = renderToStaticMarkup(page);

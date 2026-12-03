@@ -1,7 +1,7 @@
-import { META_GATE_REFUSAL_REASONS } from "@/lib/meta/release-gate-copy";
+import { CLIENT_GALLERY_MINT_REFUSAL, META_GATE_REFUSAL_REASONS } from "@/lib/meta/release-gate-copy";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type LegacyCreativePageProps = {
   businessId?: string;
@@ -187,7 +187,10 @@ function expectedBodyProps(
    * refusing for a different reason would be a different product state.
    */
   const shareMint = route.mintsShares
-    ? { shareMintRefusalReason: META_GATE_REFUSAL_REASONS.publicShareMint }
+    ? {
+        galleryMintRefusalReason: CLIENT_GALLERY_MINT_REFUSAL,
+        shareMintRefusalReason: META_GATE_REFUSAL_REASONS.publicShareMint,
+      }
     : {};
   const audienceReadState =
     route.path === "audiences"
@@ -264,6 +267,8 @@ async function renderPage(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv("META_PUBLIC_SHARE_MINT", "");
+  vi.stubEnv("META_CLIENT_GALLERY_MINT_BUSINESS_IDS", "");
   vi.mocked(auth.getSessionFromCookies).mockResolvedValue(session() as never);
   vi.mocked(businessPageAccess.requireBusinessPageContext).mockResolvedValue(
     authorizedContext("biz_route") as never,
@@ -272,6 +277,8 @@ beforeEach(() => {
     "act_assigned",
   );
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("Creative Studio canonical route authority", () => {
   it.each(routes)(
@@ -292,6 +299,25 @@ describe("Creative Studio canonical route authority", () => {
       expect(body).toHaveBeenCalledWith(expectedBodyProps(route, null));
     },
   );
+
+  it("offers the pilot's gallery without opening frozen snapshot minting", async () => {
+    const businessId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    vi.stubEnv("META_CLIENT_GALLERY_MINT_BUSINESS_IDS", businessId);
+    vi.mocked(businessPageAccess.requireBusinessPageContext).mockResolvedValue(
+      authorizedContext(businessId) as never,
+    );
+    const page = await PerformancePage({
+      params: Promise.resolve({ businessId }),
+      searchParams: Promise.resolve({ providerAccountId: "act_requested" }),
+    });
+    renderToStaticMarkup(page as ReactElement);
+    expect(routeMocks.performanceBody).toHaveBeenCalledWith(expect.objectContaining({
+      businessId,
+      providerAccountId: "act_assigned",
+      galleryMintRefusalReason: null,
+      shareMintRefusalReason: META_GATE_REFUSAL_REASONS.publicShareMint,
+    }));
+  });
 
   it.each(routes)(
     "$label redirects an unauthenticated request before membership and provider resolution",

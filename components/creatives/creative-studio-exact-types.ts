@@ -599,6 +599,8 @@ export interface CreativeStudioExactProps {
    * accept it — never "we did not check".
    */
   shareRefusalReason?: string | null;
+  /** Only the gallery mint is enabled for this scoped workspace. */
+  shareGalleryOnly?: boolean;
   /**
    * Rows currently ticked in the Assets table — the only way this toolbar
    * knows whether "Share with client" has anything to share. `undefined`

@@ -30,6 +30,10 @@ vi.mock("@/lib/meta/creatives-fetchers", () => ({
   fetchAssignedAccountIds: vi.fn(),
 }));
 
+vi.mock("@/lib/creative-client-gallery-selection", () => ({
+  buildCreativeClientShare: vi.fn(),
+}));
+
 /*
  * The fail-closed demo authority's DB read, stubbed.
  *
@@ -47,9 +51,12 @@ const shareStore = await import("@/lib/creative-share-store");
 const clientActionFeed = await import("@/lib/creatives/client-action-feed");
 const reviewerGuard = await import("@/lib/meta/reviewer-write-guard");
 const creativeFetchers = await import("@/lib/meta/creatives-fetchers");
+const gallerySelection = await import("@/lib/creative-client-gallery-selection");
 const demoAuthority = await import("@/app/api/launchpad/meta/demo-write-authority");
 const { GET, POST } = await import("@/app/api/creatives/share/route");
 const TOKEN = "a".repeat(32);
+const PILOT_BUSINESS = "1ea515d0-f37c-4dd0-a1aa-95fe9d6331b0";
+const OTHER_BUSINESS = "bd055a2d-74f1-4d8e-8b30-e3d89b8c7a3a";
 
 const baseBody = {
   title: "Creative share",
@@ -84,6 +91,16 @@ function postRequest(body: unknown) {
     body: JSON.stringify(body),
   });
 }
+
+const galleryBody = {
+  ...baseBody,
+  audience: "buyer",
+  acknowledgement: BUYER_ACKNOWLEDGEMENT_VALUE,
+  gallery: true,
+  gallerySelection: [{ rowId: "creative_1", providerCreativeId: "4242" }],
+  startDate: "2026-08-01",
+  endDate: "2026-08-07",
+};
 
 describe("POST /api/creatives/share", () => {
   beforeEach(() => {
@@ -294,6 +311,53 @@ describe("POST /api/creatives/share", () => {
     // for one.
     expect(JSON.stringify(body)).not.toMatch(/META_[A-Z_]+/);
     expect(shareStore.createCreativeShareSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("requires the pilot to match the trusted membership and denies gallery by default", async () => {
+    vi.stubEnv("META_PUBLIC_SHARE_MINT", "");
+    vi.stubEnv("META_CLIENT_GALLERY_MINT_BUSINESS_IDS", "");
+    vi.mocked(access.requireBusinessAccess).mockResolvedValue({
+      session: { user: { id: "trusted_user" } } as never,
+      membership: { businessId: OTHER_BUSINESS, role: "collaborator" } as never,
+    });
+
+    const withoutAllowlist = await POST(postRequest(galleryBody));
+    expect(withoutAllowlist.status).toBe(503);
+    vi.stubEnv("META_CLIENT_GALLERY_MINT_BUSINESS_IDS", PILOT_BUSINESS);
+    const spoofedBody = await POST(postRequest({ ...galleryBody, businessId: PILOT_BUSINESS }));
+    expect(spoofedBody.status).toBe(503);
+    expect(await spoofedBody.json()).toMatchObject({ error: "public_share_mint_disabled" });
+    expect(gallerySelection.buildCreativeClientShare).not.toHaveBeenCalled();
+    expect(shareStore.createCreativeShareSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("admits the pilot's acknowledged gallery while frozen mint stays shut", async () => {
+    vi.stubEnv("META_PUBLIC_SHARE_MINT", "");
+    vi.stubEnv("META_CLIENT_GALLERY_MINT_BUSINESS_IDS", PILOT_BUSINESS);
+    vi.mocked(access.requireBusinessAccess).mockResolvedValue({
+      session: { user: { id: "trusted_user" } } as never,
+      membership: { businessId: PILOT_BUSINESS, role: "collaborator" } as never,
+    });
+    vi.mocked(gallerySelection.buildCreativeClientShare).mockResolvedValue({
+      title: "Verified gallery", snapshotOnly: false,
+    } as never);
+
+    const frozen = await POST(postRequest({ ...galleryBody, gallery: "true" }));
+    expect(frozen.status).toBe(503);
+    const unacknowledged = await POST(postRequest({ ...galleryBody, acknowledgement: undefined }));
+    expect(unacknowledged.status).toBe(400);
+    expect(shareStore.createCreativeShareSnapshot).not.toHaveBeenCalled();
+
+    const gallery = await POST(postRequest(galleryBody));
+    expect(gallery.status).toBe(200);
+    expect(gallerySelection.buildCreativeClientShare).toHaveBeenCalledWith(expect.objectContaining({
+      businessId: PILOT_BUSINESS, providerAccountId: "act_1", createdBy: "trusted_user",
+    }));
+    expect(shareStore.createCreativeShareSnapshot).toHaveBeenCalledOnce();
+    const ledger = await GET(new NextRequest(
+      `http://localhost/api/creatives/share?businessId=${PILOT_BUSINESS}&providerAccountId=act_1`,
+    ));
+    expect(ledger.status).toBe(200);
   });
 
   it("keeps the caller's own refusals ahead of the shut gate", async () => {

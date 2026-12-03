@@ -377,6 +377,11 @@ function canonicalCard(input: {
 function renderStudio(input: {
   rows: MetaCreativeApiRow[];
   briefing?: CreativesBriefingResponse;
+  mint?: {
+    shareMintRefusalReason: string | null;
+    galleryMintRefusalReason: string | null;
+    galleryMintBusinessId?: string;
+  };
 }) {
   queryState.creatives = {
     status: "ok",
@@ -403,6 +408,7 @@ function renderStudio(input: {
     <CreativeStudioPage
       businessId="biz_1"
       providerAccountId={PROVIDER_ACCOUNT_ID}
+      {...input.mint}
     />,
   );
 }
@@ -509,8 +515,12 @@ afterEach(() => {
 });
 
 describe("Creative Studio frozen-share production flow", () => {
-  function renderOneSelectedCreative(creativeId = "creative_share_1") {
+  function renderOneSelectedCreative(
+    creativeId = "creative_share_1",
+    mint?: Parameters<typeof renderStudio>[0]["mint"],
+  ) {
     renderStudio({
+      mint,
       rows: buildApiRows([
         creativeDay({
           creativeId,
@@ -762,6 +772,30 @@ describe("Creative Studio frozen-share production flow", () => {
     expect(screen.getByRole("button", { name: "Preview page" })).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: /Meta purchase CPA reference/i })).toBeNull();
     expect(screen.getByText("Who is this link for?")).toBeTruthy();
+  });
+
+  it("offers only an eligible gallery in the scoped pilot while keeping Shared links available", () => {
+    renderOneSelectedCreative("1029000000000012", {
+      shareMintRefusalReason: "Global mint is closed.",
+      galleryMintRefusalReason: null,
+      galleryMintBusinessId: "biz_1",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Share gallery" }));
+    expect(screen.getByRole("dialog", { name: "Share gallery" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Frozen snapshot" })).toBeDisabled();
+    expect(screen.getByText("Frozen snapshot sharing is unavailable.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Shared links" })).toBeEnabled();
+  });
+
+  it("does not carry a legacy scoped mint permission into another business", () => {
+    renderOneSelectedCreative("1029000000000012", {
+      shareMintRefusalReason: "Global mint is closed.",
+      galleryMintRefusalReason: null,
+      galleryMintBusinessId: "another_business",
+    });
+    expect(screen.getByRole("button", { name: "Share selected creatives with client" })).toBeDisabled();
+    expect(screen.getByText("Client gallery sharing is unavailable for this workspace.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Shared links" })).toBeEnabled();
   });
 });
 

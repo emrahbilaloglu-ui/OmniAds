@@ -12,6 +12,7 @@ import LegacyCreativePerformancePage from "@/app/(dashboard)/platforms/meta/crea
 import { MetaSurfaceStateLive } from "@/components/meta/meta-surface-state-live";
 import { resolveMetaPageSurfaceState } from "@/lib/meta/surface-read-state-server";
 import { readMetaGateRefusal } from "@/lib/meta/release-gate-guard";
+import { readMetaClientGalleryMintRefusal } from "@/lib/meta/client-gallery-mint";
 import { EnginePostureNotice } from "@/components/meta/EnginePostureNotice";
 import { readServerEnginePosture } from "@/lib/zero-base/creative/engine-posture-server";
 
@@ -101,6 +102,7 @@ export default async function CreativePerformancePage({
        * The screen restates the server's decision; it never makes one.
        */
       shareMintRefusalReason={readMetaGateRefusal("publicShareMint")?.message ?? null}
+      galleryMintRefusalReason={readMetaClientGalleryMintRefusal(businessId)}
     />
     </>
   );

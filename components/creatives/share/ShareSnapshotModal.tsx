@@ -48,6 +48,7 @@ export interface ShareSnapshotModalProps {
   mode: StudioShareMode;
   onModeChange: (mode: StudioShareMode) => void;
   galleryRefusalReason: string | null;
+  snapshotRefusalReason: string | null;
   galleryCpaCurrency: string | null;
   galleryCpaAmount: string;
   galleryCpaInvalid: boolean;
@@ -117,6 +118,7 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const locked = props.phase === "creating";
   const gallery = props.mode === "gallery";
+  const modeRefusal = gallery ? props.galleryRefusalReason : props.snapshotRefusalReason;
   const title = gallery ? "Share gallery" : "Share a frozen snapshot";
 
   useEffect(() => {
@@ -207,7 +209,7 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
               {gallery ? null : (
                 <button
                   className={styles.secondaryButton}
-                  disabled={props.selectedCount === 0}
+                  disabled={props.selectedCount === 0 || Boolean(modeRefusal)}
                   onClick={props.onPreview}
                   type="button"
                 >
@@ -216,7 +218,7 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
               )}
               <button
                 className={styles.primaryButton}
-                disabled={props.selectedCount === 0 || (gallery && (Boolean(props.galleryRefusalReason) || props.galleryCpaInvalid))}
+                disabled={props.selectedCount === 0 || Boolean(modeRefusal) || (gallery && props.galleryCpaInvalid)}
                 onClick={props.onCreate}
                 type="button"
               >
@@ -241,7 +243,7 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
               >
                 Back to settings
               </button>
-              <button className={styles.primaryButton} onClick={props.onRetry} type="button">
+              <button className={styles.primaryButton} disabled={Boolean(modeRefusal)} onClick={props.onRetry} type="button">
                 Retry — create link
               </button>
             </div>
@@ -278,6 +280,7 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
           <p className={styles.sectionLabel}>Link type</p>
           <div className={styles.expiryOptions} aria-label="Link type" role="group">
             <button
+              aria-describedby={props.galleryRefusalReason ? "studio-gallery-mint-refusal" : undefined}
               aria-pressed={gallery}
               className={gallery ? styles.expiryChipSelected : styles.expiryChip}
               disabled={Boolean(props.galleryRefusalReason)}
@@ -287,8 +290,10 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
               Client gallery
             </button>
             <button
+              aria-describedby={props.snapshotRefusalReason ? "studio-snapshot-mint-refusal" : undefined}
               aria-pressed={!gallery}
               className={gallery ? styles.expiryChip : styles.expiryChipSelected}
+              disabled={Boolean(props.snapshotRefusalReason)}
               onClick={() => props.onModeChange("snapshot")}
               type="button"
             >
@@ -297,7 +302,10 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
           </div>
         </div>
         {props.galleryRefusalReason ? (
-          <p className={styles.expiryNote} role="status">{props.galleryRefusalReason}</p>
+          <p className={styles.expiryNote} id="studio-gallery-mint-refusal" role="status">{props.galleryRefusalReason}</p>
+        ) : null}
+        {props.snapshotRefusalReason ? (
+          <p className={styles.expiryNote} id="studio-snapshot-mint-refusal">{props.snapshotRefusalReason}</p>
         ) : null}
       </div>
       <div className={styles.selectionCard}>

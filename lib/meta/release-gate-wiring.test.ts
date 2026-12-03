@@ -120,13 +120,14 @@ const WIRED_GATES: Record<
       "whether an approved proposal may reach Meta, and — through resolveMetaWriteCapability — the single server reading both route families take as props. The gate can only ADD dry-run; the persisted guardrail stays authoritative",
   },
   publicShareMint: {
-    server: ["app/api/creatives/share/route.ts"],
+    server: ["app/api/creatives/share/route.ts", "lib/meta/client-gallery-mint.ts"],
     offer: [
+      "app/(dashboard)/platforms/meta/creatives/page.tsx",
       "app/c/[businessId]/creative/performance/page.tsx",
       "app/c/[businessId]/creative/shares/page.tsx",
     ],
     governs:
-      "minting NEW public share links. Rotation, revocation and deletion are never gated",
+      "minting new public share links, with a separate exact-workspace opt-in for gallery minting. Rotation, revocation and deletion are never gated",
   },
   accountPicker: {
     /*

@@ -28,6 +28,7 @@ const COPY = {
     verifiedRankScope: "Card totals and CPA cover the verified days.",
     rankingUnavailable: "There is insufficient comparable data for a CPA ranking.",
     noRankingGroups: "There are no separate low and high CPA groups for this period.",
+    noPurchasesVerifiedDays: "Spend without purchases on verified days",
     rankingGroups: {
       low_cpa: "Lowest CPA",
       high_cpa: "Highest CPA",
@@ -72,6 +73,7 @@ const COPY = {
     verifiedRankScope: "Kart toplamları ve CPA doğrulanan günleri kapsıyor.",
     rankingUnavailable: "CPA sıralaması için karşılaştırılabilir veri yetersiz.",
     noRankingGroups: "Bu dönem için ayrı düşük ve yüksek CPA grupları oluşmadı.",
+    noPurchasesVerifiedDays: "Doğrulanan günlerde satın alma olmadan harcama",
     rankingGroups: {
       low_cpa: "En düşük CPA",
       high_cpa: "En yüksek CPA",
@@ -304,7 +306,8 @@ export default function CreativeClientGallery({
   const renderRankingGroup = (group: RankingGroup, gridClass: string) => {
     const cards = rankingGroups[group];
     if (cards.length === 0) return null;
-    const heading = t.rankingGroups[group];
+    const heading = group === "spent_no_purchase" && hasPartialRanking
+      ? t.noPurchasesVerifiedDays : t.rankingGroups[group];
     return (
       <section aria-label={heading} className="min-w-0 space-y-3">
         <h2 className="text-lg font-semibold text-slate-950">{heading}</h2>

@@ -310,6 +310,7 @@ describe("creative client performance", () => {
     expect(sql).toContain("share.payload->'gallery' = $4::jsonb");
     expect(sql).toContain("FROM reconciled_days day");
     expect(sql).toContain("purchases >= 3");
+    expect(sql).toContain("NOT has_non_purchase_objective");
     expect(args).toEqual([share.businessId, share.providerAccountId, share.token,
       JSON.stringify(rankedShare.gallery), dates.startDate, dates.endDate]);
     expect(result?.ranking).toEqual({ coveredDays: 1, requestedDays: 2, comparedCreatives: 12 });

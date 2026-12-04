@@ -135,7 +135,7 @@ describe("Creative Client Gallery rankings", () => {
     expect(screen.getByText("Kart toplamları ve CPA doğrulanan günleri kapsıyor.")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "En düşük CPA" })).getByText("Eylül sürümü")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "En yüksek CPA" })).getByText("Ekim sürümü")).toBeInTheDocument();
-    const spent = within(screen.getByRole("region", { name: "Satın alma olmadan harcama" }));
+    const spent = within(screen.getByRole("region", { name: "Doğrulanan günlerde satın alma olmadan harcama" }));
     expect(spent.getByText("Meta’nın atfettiği satın alma").nextElementSibling).toHaveTextContent("0");
     expect(spent.getByText("CPA").nextElementSibling).toHaveTextContent("—");
     expect(within(screen.getByRole("region", { name: "Kreatifler" })).getByRole("heading", { name: "Selected creative" })).toBeInTheDocument();

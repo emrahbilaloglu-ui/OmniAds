@@ -1,5 +1,5 @@
 {
-  "manifestHash": "85f45c561c502556fb119495cb8e9ede4f6a417b551d6befc747de7f6a7b37ec",
+  "manifestHash": "8728cf2e0bc35303bac6cf7ea00fc9a40b89a5f367a988929b668afa664b5c4b",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -676,11 +676,11 @@
     },
     {
       "path": "components/creatives/CreativeClientGallery.test.tsx",
-      "sha256": "3949faf3b2614778b2abbcef39b4a56d5190eee4c090d19c971d215e28b8db6f"
+      "sha256": "bd13223102ec553dada6eb53b6517ef093b2e504c09ae7b9c19c543b9741126e"
     },
     {
       "path": "components/creatives/CreativeClientGallery.tsx",
-      "sha256": "0a2507ed71551e0f33560da7412fc94f3e7ead711ccba0d465ede462d9fd648a"
+      "sha256": "a2eb7880cf92d2c86de2003fe5f067334918072c8dffb2a534ecddbcb1ac50e2"
     },
     {
       "path": "components/creatives/CreativeEngineV3EvidenceSection.test.tsx",
@@ -1400,11 +1400,11 @@
     },
     {
       "path": "lib/creative-client-performance.test.ts",
-      "sha256": "f577b487dec32ba940a10b996aaa6bf38fef6f007b1d2060f18a90c12a836462"
+      "sha256": "ba6f972d9333192426d66302d350b366fc7d775e63e1eeb425ac0fddc7dbc7b6"
     },
     {
       "path": "lib/creative-client-performance.ts",
-      "sha256": "77bdf36c33faea0e88563890e89a84377c06ac1165402c07397131fdc2c9b581"
+      "sha256": "c877f73a32e54061675fa7d6741b78563100a07b3ed04601c5b05d7d0a1b2512"
     },
     {
       "path": "lib/creative-decision-center/__tests__/v3-bridge.test.ts",

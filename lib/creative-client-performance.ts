@@ -358,6 +358,11 @@ const READ_ACCOUNT_RANKING_SQL = `
     SELECT fact.creative_id, fact.date, fact.impressions, fact.spend,
            ${PURCHASES_SQL} AS purchases,
            upper(btrim(fact.objective)) = 'OUTCOME_SALES' AS sales,
+           COALESCE(upper(btrim(fact.objective)) IN (
+             'OUTCOME_AWARENESS', 'OUTCOME_TRAFFIC', 'OUTCOME_ENGAGEMENT', 'OUTCOME_LEADS',
+             'OUTCOME_APP_PROMOTION', 'LEAD_GENERATION', 'BRAND_AWARENESS', 'REACH', 'LINK_CLICKS',
+             'POST_ENGAGEMENT', 'VIDEO_VIEWS', 'PAGE_LIKES', 'APP_INSTALLS', 'MESSAGES'
+           ), false) AS known_non_purchase_objective,
            NULLIF(btrim(fact.creative_name), '') AS name,
            NULLIF(btrim(fact.headline), '') AS headline
       FROM reconciled_days day
@@ -369,6 +374,7 @@ const READ_ACCOUNT_RANKING_SQL = `
     SELECT creative_id, sum(impressions) AS impressions, sum(spend) AS spend,
            CASE WHEN count(purchases) = count(*) THEN sum(purchases) END AS purchases,
            bool_and(COALESCE(sales, false)) AS sales,
+           bool_or(known_non_purchase_objective) AS has_non_purchase_objective,
            count(*) FILTER (WHERE impressions > 0 OR spend > 0) AS delivery_days,
            (array_agg(name ORDER BY date DESC) FILTER (WHERE name IS NOT NULL))[1] AS name,
            (array_agg(headline ORDER BY date DESC) FILTER (WHERE headline IS NOT NULL))[1] AS headline
@@ -378,7 +384,7 @@ const READ_ACCOUNT_RANKING_SQL = `
     SELECT creative_id, spend / purchases AS cpa, purchases
       FROM creative_totals CROSS JOIN ranking_coverage
      WHERE ranking_coverage.currency IS NOT NULL AND spend > 0 AND spend < 'Infinity'::float8
-       AND purchases >= ${MIN_RANKING_PURCHASES}
+       AND purchases >= ${MIN_RANKING_PURCHASES} AND NOT has_non_purchase_objective
   ),
   benchmark AS (
     SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY cpa) AS median_cpa FROM eligible_cpa

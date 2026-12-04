@@ -50,7 +50,7 @@ export interface ShareSnapshotModalProps {
   galleryRefusalReason: string | null;
   gallerySelectionRefusalReason: string | null;
   accountRanking: boolean;
-  onAccountRankingChange: (enabled: boolean) => void;
+  onChooseAccountRanking: () => void;
   snapshotRefusalReason: string | null;
   galleryCpaCurrency: string | null;
   galleryCpaAmount: string;
@@ -279,6 +279,9 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
   const overflowCount = Math.max(0, props.selectedCount - 4);
   const gallery = props.mode === "gallery";
   const ranking = gallery && props.accountRanking;
+  const selectedGallery = gallery && !ranking;
+  const selectedGalleryRefusal = props.galleryRefusalReason ?? props.gallerySelectionRefusalReason;
+  const displayedGalleryRefusal = ranking ? props.galleryRefusalReason : selectedGalleryRefusal;
   const expiryOptions = gallery ? ([3, 7, 14] as const) : ([7, 14, 30] as const);
   const selectionDetail = gallery ? props.accountLabel : props.dateRangeLabel;
   return (
@@ -288,14 +291,24 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
           <p className={styles.sectionLabel}>Link type</p>
           <div className={styles.expiryOptions} aria-label="Link type" role="group">
             <button
-              aria-describedby={props.galleryRefusalReason ? "studio-gallery-mint-refusal" : undefined}
-              aria-pressed={gallery}
-              className={gallery ? styles.expiryChipSelected : styles.expiryChip}
-              disabled={Boolean(props.galleryRefusalReason)}
+              aria-describedby={displayedGalleryRefusal ? "studio-gallery-mint-refusal" : undefined}
+              aria-pressed={selectedGallery}
+              className={selectedGallery ? styles.expiryChipSelected : styles.expiryChip}
+              disabled={Boolean(selectedGalleryRefusal)}
               onClick={() => props.onModeChange("gallery")}
               type="button"
             >
               Client gallery
+            </button>
+            <button
+              aria-describedby={props.galleryRefusalReason ? "studio-gallery-mint-refusal" : undefined}
+              aria-pressed={ranking}
+              className={ranking ? styles.expiryChipSelected : styles.expiryChip}
+              disabled={Boolean(props.galleryRefusalReason)}
+              onClick={props.onChooseAccountRanking}
+              type="button"
+            >
+              Account rankings
             </button>
             <button
               aria-describedby={props.snapshotRefusalReason ? "studio-snapshot-mint-refusal" : undefined}
@@ -309,41 +322,13 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
             </button>
           </div>
         </div>
-        {props.galleryRefusalReason ? (
-          <p className={styles.expiryNote} id="studio-gallery-mint-refusal" role="status">{props.galleryRefusalReason}</p>
+        {displayedGalleryRefusal ? (
+          <p className={styles.expiryNote} id="studio-gallery-mint-refusal" role="status">{displayedGalleryRefusal}</p>
         ) : null}
         {props.snapshotRefusalReason ? (
           <p className={styles.expiryNote} id="studio-snapshot-mint-refusal">{props.snapshotRefusalReason}</p>
         ) : null}
       </div>
-      {gallery ? (
-        <div className={styles.expiryCard}>
-          <div className={styles.shareModeRow}>
-            <p className={styles.sectionLabel}>Gallery scope</p>
-            <div aria-label="Gallery scope" className={styles.expiryOptions} role="group">
-              <button
-                aria-pressed={!ranking}
-                className={ranking ? styles.expiryChip : styles.expiryChipSelected}
-                onClick={() => props.onAccountRankingChange(false)}
-                type="button"
-              >
-                Selected creatives
-              </button>
-              <button
-                aria-pressed={ranking}
-                className={ranking ? styles.expiryChipSelected : styles.expiryChip}
-                onClick={() => props.onAccountRankingChange(true)}
-                type="button"
-              >
-                Account rankings
-              </button>
-            </div>
-          </div>
-          {!ranking && props.gallerySelectionRefusalReason ? (
-            <p className={styles.expiryNote} role="status">{props.gallerySelectionRefusalReason}</p>
-          ) : null}
-        </div>
-      ) : null}
       <div className={styles.selectionCard}>
         <div className={styles.selectionRow}>
           {!ranking ? <div className={styles.thumbStack}>

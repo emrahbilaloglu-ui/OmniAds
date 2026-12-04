@@ -2388,6 +2388,8 @@ export function CreativeStudioExact({
   };
 
   const shareLabel = shareGalleryOnly ? "Share gallery" : "Share with client";
+  const shareAriaLabel = shareGalleryOnly ? shareLabel :
+    selectedCount === 0 && shareAccountRankingAvailable ? "Share Meta creatives with client" : "Share selected creatives with client";
 
   return (
     <section
@@ -2423,7 +2425,7 @@ export function CreativeStudioExact({
           {onShare ? (
             <span className={styles.shareEntryWrap}>
               <button
-                aria-label={shareGalleryOnly ? shareLabel : shareAccountRankingAvailable ? "Share Meta creatives with client" : "Share selected creatives with client"}
+                aria-label={shareAriaLabel}
                 className={
                   selectedCount > 0
                     ? styles.shareButtonActive

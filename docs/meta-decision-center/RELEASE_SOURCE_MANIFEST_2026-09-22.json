@@ -1,5 +1,5 @@
 {
-  "manifestHash": "8728cf2e0bc35303bac6cf7ea00fc9a40b89a5f367a988929b668afa664b5c4b",
+  "manifestHash": "e514c5fc149db3418e256dee0457133c42d70e07a60db97932dd21d09b92bfec",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -112,7 +112,7 @@
     },
     {
       "path": "app/(dashboard)/platforms/meta/creatives/legacy-page.tsx",
-      "sha256": "971c5d1ebe95a23de6f2122d2113d98bfc30ae9fe7ad5db3e96beac92e1910e3"
+      "sha256": "a171e10fd03d6fdb7ae159bc72e847734912b16a863030db5e366218e454654a"
     },
     {
       "path": "app/(dashboard)/platforms/meta/creatives/null-vs-zero-production-chain.test.tsx",
@@ -144,7 +144,7 @@
     },
     {
       "path": "app/(dashboard)/platforms/meta/creatives/status-heat-sort-production-chain.test.tsx",
-      "sha256": "a22f92b82a007383ae9fa74aa9e814ddf3cd3f19f657e677f0532dd4c58b0a5e"
+      "sha256": "6ba65d4d78006930367395a113deda32f3056c4f427ead92ae38978c09ad90b6"
     },
     {
       "path": "app/(dashboard)/platforms/meta/landing-pages/page.test.tsx",
@@ -720,7 +720,7 @@
     },
     {
       "path": "components/creatives/CreativeStudioExact.tsx",
-      "sha256": "27e51332fe2a772da6a06940da81c5214c90fc03723af343c71c5a67e16ee200"
+      "sha256": "33eeb1280f2cfa3ad08bfe54f0e9969ddf008f83c147d4acf8bee19bbf8076a8"
     },
     {
       "path": "components/creatives/meta-ad-event-step-rates.test.tsx",
@@ -744,7 +744,7 @@
     },
     {
       "path": "components/creatives/share/ShareSnapshotModal.tsx",
-      "sha256": "8b3dba76bbd6c75024e2907e18d61bfa221062f4b39f558ffac7346ed03c4a13"
+      "sha256": "87b90db82b82ac5b42f637718ef117807ada7caf6cc10ed44184e925b8f946dd"
     },
     {
       "path": "components/creatives/shareCreativeTypes.ts",

@@ -774,6 +774,39 @@ describe("Creative Studio frozen-share production flow", () => {
     expect(screen.getByText("Who is this link for?")).toBeTruthy();
   });
 
+  it("requires an explicit account-ranking choice and acknowledgement when no creative is selected", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ token: "4".repeat(32) }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderStudio({ rows: [] });
+
+    fireEvent.click(screen.getByRole("button", { name: "Share Meta creatives with client" }));
+    expect(screen.getByRole("button", { name: "Client gallery" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create link" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Account rankings" }));
+    expect(screen.getByRole("button", { name: "Account rankings" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /share ranked financial metrics/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+
+    expect(await screen.findByText("Account rankings link ready")).toBeTruthy();
+    expect(screen.getByText("Last 7 days")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(String(request.body))).toMatchObject({
+      gallery: true,
+      galleryRanking: true,
+      gallerySelection: [],
+      creatives: [],
+      providerAccountId: PROVIDER_ACCOUNT_ID,
+      audience: "buyer",
+      acknowledgement: expect.any(String),
+    });
+  });
+
   it("offers only an eligible gallery in the scoped pilot while keeping Shared links available", () => {
     renderOneSelectedCreative("1029000000000012", {
       shareMintRefusalReason: "Global mint is closed.",

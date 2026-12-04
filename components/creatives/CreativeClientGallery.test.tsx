@@ -132,7 +132,7 @@ describe("Creative Client Gallery rankings", () => {
 
     expect(screen.getByText("Doğrulanan günler · 18/365")).toHaveAttribute("data-gallery-coverage");
     expect(screen.getByText("Satın alma başı maliyet (CPA) · Meta’nın atfettiği en az 3 satın alma")).toBeInTheDocument();
-    expect(screen.getByText("CPA sıralaması doğrulanan günleri kapsıyor.")).toBeInTheDocument();
+    expect(screen.getByText("Kart toplamları ve CPA doğrulanan günleri kapsıyor.")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "En düşük CPA" })).getByText("Eylül sürümü")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "En yüksek CPA" })).getByText("Ekim sürümü")).toBeInTheDocument();
     const spent = within(screen.getByRole("region", { name: "Satın alma olmadan harcama" }));

@@ -355,7 +355,7 @@ const READ_ACCOUNT_RANKING_SQL = `
       FROM (SELECT upper(btrim(account_currency)) AS code FROM account_days) codes
   ),
   ranking_facts AS MATERIALIZED (
-    SELECT fact.creative_id, fact.date, fact.impressions, fact.spend, fact.revenue,
+    SELECT fact.creative_id, fact.date, fact.impressions, fact.spend,
            ${PURCHASES_SQL} AS purchases,
            upper(btrim(fact.objective)) = 'OUTCOME_SALES' AS sales,
            NULLIF(btrim(fact.creative_name), '') AS name,
@@ -368,7 +368,6 @@ const READ_ACCOUNT_RANKING_SQL = `
   creative_totals AS MATERIALIZED (
     SELECT creative_id, sum(impressions) AS impressions, sum(spend) AS spend,
            CASE WHEN count(purchases) = count(*) THEN sum(purchases) END AS purchases,
-           CASE WHEN count(purchases) = count(*) THEN sum(revenue) END AS revenue,
            bool_and(COALESCE(sales, false)) AS sales,
            count(*) FILTER (WHERE impressions > 0 OR spend > 0) AS delivery_days,
            (array_agg(name ORDER BY date DESC) FILTER (WHERE name IS NOT NULL))[1] AS name,
@@ -442,7 +441,7 @@ type AggregateRow = {
 };
 
 type RankingRow = Pick<AggregateRow, "account_name" | "covered_days" | "account_days" | "currency" |
-  "delivery_days" | "impressions" | "spend" | "purchases" | "revenue"> & {
+  "delivery_days" | "impressions" | "spend" | "purchases"> & {
   compared_creatives: string | number;
   creative_id: string | null;
   ranking_group: NonNullable<CreativeClientPerformance["creatives"][number]["rankingGroup"]> | null;
@@ -601,7 +600,7 @@ async function readAccountCreativeRanking(input: {
       thumbnailUrl: rankedMediaUrl(row.thumbnail_url), videoUrl,
       rankingGroup: row.ranking_group,
       impressions: sharedMetrics.has("impressions") ? metric(row.impressions) : null,
-      spend, purchases, cpa, roas: sharedMetrics.has("roas") ? divide(metric(row.revenue), spend) : null,
+      spend, purchases, cpa, roas: null,
       deliveryDays: metric(row.delivery_days) ?? 0,
       firstDeliveryDate: null, target: null,
       status: row.ranking_group === "sample" ? "insufficient_data" : "no_target",

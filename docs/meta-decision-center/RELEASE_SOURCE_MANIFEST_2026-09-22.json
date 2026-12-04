@@ -1,5 +1,5 @@
 {
-  "manifestHash": "5c05605be05b28cfb206f5fc9ae258de9db663b3f23a566cb0be6b9777629c4a",
+  "manifestHash": "85f45c561c502556fb119495cb8e9ede4f6a417b551d6befc747de7f6a7b37ec",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -676,11 +676,11 @@
     },
     {
       "path": "components/creatives/CreativeClientGallery.test.tsx",
-      "sha256": "8935d719cf7bea607f96e8f7fe2703bebde2fe060df3aec293a2555b3546aa78"
+      "sha256": "3949faf3b2614778b2abbcef39b4a56d5190eee4c090d19c971d215e28b8db6f"
     },
     {
       "path": "components/creatives/CreativeClientGallery.tsx",
-      "sha256": "b0f01fae069173f40871e85ca177a05a756253965ff077683c66664a3c30b81e"
+      "sha256": "0a2507ed71551e0f33560da7412fc94f3e7ead711ccba0d465ede462d9fd648a"
     },
     {
       "path": "components/creatives/CreativeEngineV3EvidenceSection.test.tsx",
@@ -1392,19 +1392,19 @@
     },
     {
       "path": "lib/creative-client-gallery-selection.test.ts",
-      "sha256": "0fe4f0a2a7e91c618c8311d0c041a871388b3b4ad2e61e9074905eb0e158f179"
+      "sha256": "ed59cd2d957b87ec012d9f7ddfcab7d3081b4b9fe8d780403772484930b9913b"
     },
     {
       "path": "lib/creative-client-gallery-selection.ts",
-      "sha256": "4e19189c00123bf16e909015334b7f8c64196d52e0240e7e5274f7727b7ec7d4"
+      "sha256": "e4d9b89065e8b8f7f60469d778d19667af38d8d83865b95c5c2509e0827cec66"
     },
     {
       "path": "lib/creative-client-performance.test.ts",
-      "sha256": "5cd29308d0b8064034ea82e654e35d7680c69420ca3b8384ab8203979a07ea94"
+      "sha256": "f577b487dec32ba940a10b996aaa6bf38fef6f007b1d2060f18a90c12a836462"
     },
     {
       "path": "lib/creative-client-performance.ts",
-      "sha256": "26a143a8ad46c91df3ee38fa12c6f682bab65dcd4dfdf1b0236c46e6904013d0"
+      "sha256": "77bdf36c33faea0e88563890e89a84377c06ac1165402c07397131fdc2c9b581"
     },
     {
       "path": "lib/creative-decision-center/__tests__/v3-bridge.test.ts",

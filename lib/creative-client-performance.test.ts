@@ -315,7 +315,7 @@ describe("creative client performance", () => {
     expect(result?.ranking).toEqual({ coveredDays: 1, requestedDays: 2, comparedCreatives: 12 });
     expect(result?.creatives).toMatchObject([{
       name: "Autumn video", headline: "Fall launch title", rankingGroup: "low_cpa", spend: 65,
-      purchases: 5, cpa: 13, thumbnailUrl: "https://scontent.fbcdn.net/card.jpg", videoUrl: null,
+      purchases: 5, cpa: 13, roas: null, thumbnailUrl: "https://scontent.fbcdn.net/card.jpg", videoUrl: null,
     }]);
     expect(JSON.stringify(result)).not.toMatch(/12345|act_42|access_token|forbidden/);
   });

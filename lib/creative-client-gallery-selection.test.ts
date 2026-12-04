@@ -53,6 +53,7 @@ describe("gallery share selection", () => {
     const share = await buildCreativeClientShare({ ...input, accountRanking: true, selection: [] });
     expect(share).toMatchObject({
       title: "Account creative rankings",
+      metrics: ["impressions", "spend", "purchases", "cpa"],
       businessId: "biz",
       providerAccountId: "act_1",
       audience: "buyer",

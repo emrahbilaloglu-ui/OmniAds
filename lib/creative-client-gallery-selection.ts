@@ -149,7 +149,9 @@ export async function buildCreativeClientShare(input: {
     businessId,
     providerAccountId,
     audience: "buyer",
-    metrics: ["impressions", "spend", "purchases", "cpa", "roas"],
+    metrics: accountRanking
+      ? ["impressions", "spend", "purchases", "cpa"]
+      : ["impressions", "spend", "purchases", "cpa", "roas"],
     includeNotes: false,
     includeCampaignNames: false,
     includeDecisionLanguage: false,

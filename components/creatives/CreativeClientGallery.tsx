@@ -25,7 +25,7 @@ const COPY = {
     unavailableRange: "Creative totals for this period are temporarily unavailable.",
     verifiedDays: "Verified days · {covered}/{requested}",
     rankingBasis: "Cost per purchase (CPA) · At least 3 Meta-attributed purchases",
-    verifiedRankScope: "CPA rankings cover the verified days.",
+    verifiedRankScope: "Card totals and CPA cover the verified days.",
     rankingUnavailable: "There is insufficient comparable data for a CPA ranking.",
     noRankingGroups: "There are no separate low and high CPA groups for this period.",
     rankingGroups: {
@@ -69,7 +69,7 @@ const COPY = {
     unavailableRange: "Bu dönemin kreatif toplamları geçici olarak görüntülenemiyor.",
     verifiedDays: "Doğrulanan günler · {covered}/{requested}",
     rankingBasis: "Satın alma başı maliyet (CPA) · Meta’nın atfettiği en az 3 satın alma",
-    verifiedRankScope: "CPA sıralaması doğrulanan günleri kapsıyor.",
+    verifiedRankScope: "Kart toplamları ve CPA doğrulanan günleri kapsıyor.",
     rankingUnavailable: "CPA sıralaması için karşılaştırılabilir veri yetersiz.",
     noRankingGroups: "Bu dönem için ayrı düşük ve yüksek CPA grupları oluşmadı.",
     rankingGroups: {
@@ -439,7 +439,7 @@ export default function CreativeClientGallery({
             {!hasUnavailableRange && data.creatives.length > 0 && (
               <div className="space-y-1 text-sm">
                 <p className="text-slate-600">{t.rankingBasis}</p>
-                {hasCpaRanking && hasPartialRanking && <p className="text-amber-950">{t.verifiedRankScope}</p>}
+                {hasPartialRanking && <p className="text-amber-950">{t.verifiedRankScope}</p>}
               </div>
             )}
             {hasCpaRanking ? (

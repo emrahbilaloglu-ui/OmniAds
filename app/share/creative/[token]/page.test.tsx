@@ -138,4 +138,29 @@ describe("/share/creative/[token]", () => {
     expect(html).not.toMatch(/private-workspace|private-account|123456789|internal_creative/);
     expect(html).not.toContain("/messages");
   });
+
+  it("starts new account rankings at seven days and respects explicit period selection", async () => {
+    vi.mocked(shareStore.getCreativeShareSnapshot).mockResolvedValue({
+      ...buyerPayload(), businessId: "private-workspace", providerAccountId: "private-account",
+      gallery: { version: 1, creativeScopes: [], accountRanking: true }, creatives: [],
+    });
+    vi.mocked(galleryReader.getCreativeClientAccountContext).mockResolvedValue({
+      timeZone: "UTC", accountName: "Shared account",
+    });
+    vi.mocked(galleryReader.readCreativeClientPerformance).mockResolvedValue({
+      name: "Gallery", accountName: "Shared account", currency: "TRY",
+      coverage: { coveredDays: 0, requestedDays: 7, accountDays: 0, reconciledDays: 0 },
+      ranking: { coveredDays: 0, requestedDays: 7, comparedCreatives: 0 }, creatives: [],
+    });
+    for (const period of [undefined, "28", "90", "365"] as const) {
+      const page = await ShareCreativePage({
+        params: Promise.resolve({ token: TOKEN }),
+        searchParams: period ? Promise.resolve({ period }) : undefined,
+      });
+      const request = vi.mocked(galleryReader.readCreativeClientPerformance).mock.lastCall?.[0];
+      expect(request).toBeDefined();
+      expect((Date.parse(request!.endDate) - Date.parse(request!.startDate)) / 86_400_000 + 1).toBe(Number(period ?? 7));
+      expect(renderToStaticMarkup(page)).toContain(`href="?period=${period ?? 7}" aria-current="true"`);
+    }
+  });
 });

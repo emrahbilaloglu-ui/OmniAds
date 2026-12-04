@@ -558,9 +558,10 @@ export default function MetaCreativeStudioPage({
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [sharePhase, setSharePhase] = useState<ShareSnapshotPhase>("config");
   const [shareMode, setShareMode] = useState<StudioShareMode>("gallery");
+  const [galleryAccountRanking, setGalleryAccountRanking] = useState(false);
   const [shareAudience, setShareAudience] =
     useState<ShareAudience>("creative_team");
-  const [buyerAcknowledged, setBuyerAcknowledged] = useState(false);
+  const [buyerAcknowledgedFor, setBuyerAcknowledgedFor] = useState<string | null>(null);
   const [buyerAckErrorShown, setBuyerAckErrorShown] = useState(false);
   const [shareCsv, setShareCsv] = useState(false);
   const [shareExpiryDays, setShareExpiryDays] = useState<StudioShareExpiry>(7);
@@ -910,25 +911,33 @@ export default function MetaCreativeStudioPage({
     galleryEnd >= galleryStart && galleryEnd - galleryStart < GALLERY_MAX_DAYS;
   const gallerySelectionExact = gallerySelection.length === selectedRows.length &&
     new Set(gallerySelection.map(({ providerCreativeId }) => providerCreativeId)).size === selectedRows.length;
-  const gallerySelectionRefusalReason = selectedRows.length > 20
-    ? "Select up to 20 creatives to share a gallery."
-    : !gallerySelectionExact
-      ? "Select rows that each represent one distinct Meta creative."
-      : !galleryWindowValid
-        ? "Choose a Studio date range of up to 365 days to share a gallery."
+  const gallerySelectionRefusalReason = selectedRows.length === 0
+    ? "Select at least one creative to use this scope."
+    : selectedRows.length > 20
+      ? "Select up to 20 creatives to share a gallery."
+      : !gallerySelectionExact
+        ? "Select rows that each represent one distinct Meta creative."
         : null;
   const galleryGateReason = galleryMintBusinessId && businessId.toLowerCase() !== galleryMintBusinessId.toLowerCase()
     ? CLIENT_GALLERY_MINT_REFUSAL
     : galleryMintRefusalReason;
-  const galleryRefusalReason = galleryGateReason ?? gallerySelectionRefusalReason;
-  const shareEntryRefusal = shareMintRefusalReason
-    ? galleryGateReason ?? (selectedRows.length > 0 ? gallerySelectionRefusalReason : null)
-    : null;
+  const galleryRefusalReason = galleryGateReason ?? (!selectedProviderAccount
+    ? "Select one Meta account to share a gallery."
+    : !galleryWindowValid ? "Choose a Studio date range of up to 365 days to share a gallery." : null);
+  const shareEntryRefusal = shareMintRefusalReason ? galleryRefusalReason : null;
   const galleryOnly = Boolean(shareMintRefusalReason) && !galleryGateReason;
   const snapshotRefusalReason = shareMintRefusalReason ? "Frozen snapshot sharing is unavailable." : null;
   const galleryShare = shareMode === "gallery";
-  const shareModeRefusal = galleryShare ? galleryRefusalReason : snapshotRefusalReason;
+  const accountRankingShare = galleryShare && galleryAccountRanking;
+  const shareModeRefusal = galleryShare
+    ? galleryRefusalReason ?? (accountRankingShare ? null : gallerySelectionRefusalReason)
+    : snapshotRefusalReason;
   const buyerShare = galleryShare || shareAudience === "buyer";
+  const buyerAckScope = JSON.stringify([businessId, providerAccountId, shareMode, accountRankingShare, shareAudience]);
+  const buyerAcknowledged = buyerAcknowledgedFor === buyerAckScope;
+  const galleryAccountLabel = selectedProviderAccount
+    ? [selectedProviderAccount.name || "Meta account", selectedProviderAccount.currency].filter(Boolean).join(" · ")
+    : null;
   const firstCurrency = resolveMinorUnitExponent(selectedRows[0]?.currency);
   const galleryCpaCurrency = firstCurrency.status === "resolved" &&
     selectedRows.every((row) => row.currency === firstCurrency.currency)
@@ -986,8 +995,9 @@ export default function MetaCreativeStudioPage({
     setShareCopyStatus("idle");
     setSharePhase("config");
     setShareMode(galleryRefusalReason ? "snapshot" : "gallery");
+    setGalleryAccountRanking(false);
     setShareAudience("creative_team");
-    setBuyerAcknowledged(false);
+    setBuyerAcknowledgedFor(null);
     setBuyerAckErrorShown(false);
     setShareCsv(false);
     setShareExpiryDays(7);
@@ -1005,15 +1015,17 @@ export default function MetaCreativeStudioPage({
       setShareError(null);
       try {
         const rows = selectedRows;
-        if (rows.length === 0 || !businessId || !providerAccountId || shareModeRefusal) {
+        if ((!accountRankingShare && rows.length === 0) || !businessId || !providerAccountId || shareModeRefusal) {
           throw new Error("Select at least one creative first.");
         }
         let expiresAt = shareExpiresAtIso();
         let body: string;
         if (galleryShare) {
-          const orderedSelection = [...gallerySelection].sort((a, b) => a.rowId.localeCompare(b.rowId));
+          const selection = accountRankingShare ? [] : gallerySelection;
+          const cpaReference = accountRankingShare ? null : galleryCpaReference;
+          const orderedSelection = [...selection].sort((a, b) => a.rowId.localeCompare(b.rowId));
           const scope = JSON.stringify([
-            businessId, providerAccountId, drStart, drEnd, orderedSelection, shareExpiryDays, galleryCpaReference,
+            businessId, providerAccountId, drStart, drEnd, accountRankingShare, orderedSelection, shareExpiryDays, cpaReference,
           ]);
           if (galleryAttemptRef.current?.scope !== scope) {
             galleryAttemptRef.current = {
@@ -1021,10 +1033,11 @@ export default function MetaCreativeStudioPage({
               expiresAt,
               body: JSON.stringify({
                 gallery: true,
-                gallerySelection,
-                ...(galleryCpaReference ? { galleryCpaReference } : {}),
+                ...(accountRankingShare ? { galleryRanking: true } : {}),
+                gallerySelection: selection,
+                ...(cpaReference ? { galleryCpaReference: cpaReference } : {}),
                 idempotencyKey: globalThis.crypto.randomUUID(),
-                title: "Creative gallery",
+                title: accountRankingShare ? "Account creative rankings" : "Creative gallery",
                 businessId,
                 providerAccountId,
                 startDate: drStart,
@@ -1039,8 +1052,8 @@ export default function MetaCreativeStudioPage({
                 includeDecisionLanguage: false,
                 allowCsv: false,
                 snapshotOnly: false,
-                selectedRowIds: gallerySelection.map(({ rowId }) => rowId),
-                creatives: rows.map(toCreatorTier0SharedCreative),
+                selectedRowIds: selection.map(({ rowId }) => rowId),
+                creatives: accountRankingShare ? [] : rows.map(toCreatorTier0SharedCreative),
               }),
             };
           }
@@ -1099,11 +1112,19 @@ export default function MetaCreativeStudioPage({
           error?: string;
         } | null;
         if (galleryShare && payload?.error === "gallery_selection_unverified") {
-          setShareError("The selected creatives could not be verified for this period. Choose a different period or selection.");
+          setShareError(accountRankingShare
+            ? "The account rankings could not be shared for this period. Check the account and date range."
+            : "The selected creatives could not be verified for this period. Choose a different period or selection.");
           return null;
         }
         if (galleryShare && payload?.error === "gallery_source_unavailable") {
-          setShareError("Meta creative data is temporarily unavailable. Retry to verify your selection.");
+          setShareError(accountRankingShare
+            ? "Account rankings are temporarily unavailable. Try again in a moment."
+            : "Meta creative data is temporarily unavailable. Retry to verify your selection.");
+          return null;
+        }
+        if (accountRankingShare && payload?.error === "account_not_assigned") {
+          setShareError("Select a connected Meta account before sharing rankings.");
           return null;
         }
         if (!response.ok || !payload) {
@@ -1134,7 +1155,7 @@ export default function MetaCreativeStudioPage({
 
   const runShareCreate = async () => {
     if (sharePhase === "creating" || sharePhase === "ready" || shareModeRefusal) return;
-    if (galleryShare && galleryCpaInvalid) return;
+    if (galleryShare && !accountRankingShare && galleryCpaInvalid) return;
     if (buyerShare && !buyerAcknowledged) {
       setBuyerAckErrorShown(true);
       setShareError("Confirm the financial-data notice to continue.");
@@ -1200,7 +1221,7 @@ export default function MetaCreativeStudioPage({
     setShareLink(null);
     setShareCopyStatus("idle");
     setShareError(null);
-    setBuyerAcknowledged(false);
+    setBuyerAcknowledgedFor(null);
     setBuyerAckErrorShown(false);
     setSharePhase("config");
   };
@@ -1508,7 +1529,7 @@ export default function MetaCreativeStudioPage({
       ?.name ?? shareAudience;
   const shareKeepChips = [
     galleryShare ? "Client gallery" : shareAudienceLabel,
-    `${selectedRows.length} creative${selectedRows.length === 1 ? "" : "s"}`,
+    accountRankingShare ? "Account rankings" : `${selectedRows.length} creative${selectedRows.length === 1 ? "" : "s"}`,
     `${shareExpiryDays}-day expiry`,
     ...(galleryShare ? [] : [sharePolicyPreview.allowCsv ? "CSV on" : "CSV off"]),
   ];
@@ -1517,9 +1538,11 @@ export default function MetaCreativeStudioPage({
         galleryShare
           ? { label: "Link type", value: "Client gallery" }
           : { label: "Audience preset", value: shareAudienceLabel },
-        { label: "Creatives", value: String(selectedRows.length) },
+        accountRankingShare
+          ? { label: "Scope", value: `Account rankings · ${galleryAccountLabel ?? "Meta account"}` }
+          : { label: "Creatives", value: String(selectedRows.length) },
         galleryShare
-          ? { label: "Default period", value: "Last 28 days" }
+          ? { label: "Default period", value: accountRankingShare ? "Last 7 days" : "Last 28 days" }
           : { label: "Date range", value: `${drStart} – ${drEnd}` },
         {
           label: "Created",
@@ -1552,7 +1575,9 @@ export default function MetaCreativeStudioPage({
       entry,
       url,
       audienceLabel:
-        entry.gallery === true
+        entry.accountRanking === true
+          ? "Account rankings"
+          : entry.gallery === true
           ? "Client gallery"
           : SHARE_AUDIENCE_PRESETS.find((preset) => preset.value === entry.audience)?.name ?? entry.audience,
       statusLabel:
@@ -1561,7 +1586,7 @@ export default function MetaCreativeStudioPage({
           : entry.status === "expired"
             ? "Expired"
             : "Revoked",
-      metaLine: `${entry.creativeCount} creative${entry.creativeCount === 1 ? "" : "s"} · created ${new Date(entry.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} · expires ${new Date(entry.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} · ${entry.openCount} open${entry.openCount === 1 ? "" : "s"}`,
+      metaLine: `${entry.accountRanking ? "All eligible creatives" : `${entry.creativeCount} creative${entry.creativeCount === 1 ? "" : "s"}`} · created ${new Date(entry.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} · expires ${new Date(entry.expiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} · ${entry.openCount} open${entry.openCount === 1 ? "" : "s"}`,
       copyLabel:
         copyState === "copied"
           ? "Copied"
@@ -1619,6 +1644,7 @@ export default function MetaCreativeStudioPage({
           onShare={openShareModal}
           shareRefusalReason={shareEntryRefusal}
           shareGalleryOnly={galleryOnly}
+          shareAccountRankingAvailable={!galleryRefusalReason}
           shareSelectedCount={selectedRows.length}
           sharedLinksCount={
             sharedLinksQuery.data ? sharedLinksQuery.data.length : null
@@ -1632,10 +1658,19 @@ export default function MetaCreativeStudioPage({
 
         {shareModalOpen ? (
           <ShareSnapshotModal
-            accountLabel={selectedProviderAccount?.name ?? null}
+            accountLabel={galleryAccountLabel}
+            accountRanking={accountRankingShare}
+            onAccountRankingChange={(enabled) => {
+              if (enabled === galleryAccountRanking || (enabled && galleryRefusalReason)) return;
+              setGalleryAccountRanking(enabled);
+              setBuyerAcknowledgedFor(null);
+              setBuyerAckErrorShown(false);
+              setShareError(null);
+            }}
             audience={shareAudience}
             mode={shareMode}
             galleryRefusalReason={galleryRefusalReason}
+            gallerySelectionRefusalReason={gallerySelectionRefusalReason}
             snapshotRefusalReason={snapshotRefusalReason}
             galleryCpaCurrency={galleryCpaCurrency}
             galleryCpaAmount={galleryCpaAmount}
@@ -1644,7 +1679,7 @@ export default function MetaCreativeStudioPage({
             onModeChange={(nextMode) => {
               if (nextMode === shareMode || (nextMode === "gallery" ? galleryRefusalReason : snapshotRefusalReason)) return;
               setShareMode(nextMode);
-              setBuyerAcknowledged(false);
+              setBuyerAcknowledgedFor(null);
               setBuyerAckErrorShown(false);
               setShareError(null);
               setShareExpiryDays((days) =>
@@ -1656,7 +1691,7 @@ export default function MetaCreativeStudioPage({
             onAudienceChange={(nextAudience) => {
               setShareAudience(nextAudience);
               if (nextAudience !== "buyer") {
-                setBuyerAcknowledged(false);
+                setBuyerAcknowledgedFor(null);
                 setBuyerAckErrorShown(false);
               }
             }}
@@ -1686,7 +1721,7 @@ export default function MetaCreativeStudioPage({
               setShareError(null);
             }}
             onBuyerAckToggle={() => {
-              setBuyerAcknowledged((value) => !value);
+              setBuyerAcknowledgedFor((value) => value === buyerAckScope ? null : buyerAckScope);
               setBuyerAckErrorShown(false);
               setShareError(null);
             }}

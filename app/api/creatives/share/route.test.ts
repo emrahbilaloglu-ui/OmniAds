@@ -34,6 +34,11 @@ vi.mock("@/lib/creative-client-gallery-selection", () => ({
   buildCreativeClientShare: vi.fn(),
 }));
 
+vi.mock("@/lib/meta/account-context", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/meta/account-context")>(),
+  resolveMetaAccountAuthority: vi.fn(),
+}));
+
 /*
  * The fail-closed demo authority's DB read, stubbed.
  *
@@ -52,6 +57,7 @@ const clientActionFeed = await import("@/lib/creatives/client-action-feed");
 const reviewerGuard = await import("@/lib/meta/reviewer-write-guard");
 const creativeFetchers = await import("@/lib/meta/creatives-fetchers");
 const gallerySelection = await import("@/lib/creative-client-gallery-selection");
+const accountContext = await import("@/lib/meta/account-context");
 const demoAuthority = await import("@/app/api/launchpad/meta/demo-write-authority");
 const { GET, POST } = await import("@/app/api/creatives/share/route");
 const TOKEN = "a".repeat(32);
@@ -102,6 +108,13 @@ const galleryBody = {
   endDate: "2026-08-07",
 };
 
+const rankingBody = {
+  ...galleryBody,
+  galleryRanking: true,
+  gallerySelection: [],
+  creatives: [],
+};
+
 describe("POST /api/creatives/share", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -130,6 +143,7 @@ describe("POST /api/creatives/share", () => {
     vi.mocked(clientActionFeed.buildBuyerClientActions).mockResolvedValue([]);
     vi.mocked(reviewerGuard.rejectIfReviewerReadOnly).mockReturnValue(null);
     vi.mocked(creativeFetchers.fetchAssignedAccountIds).mockResolvedValue(["act_1"]);
+    vi.mocked(accountContext.resolveMetaAccountAuthority).mockResolvedValue({ state: "authorized", errorMessage: null });
   });
 
   it("requires collaborator access and mints with server-trusted attribution", async () => {
@@ -358,6 +372,55 @@ describe("POST /api/creatives/share", () => {
       `http://localhost/api/creatives/share?businessId=${PILOT_BUSINESS}&providerAccountId=act_1`,
     ));
     expect(ledger.status).toBe(200);
+  });
+
+  it("mints explicitly acknowledged account rankings for one trusted, currently authorized account", async () => {
+    const stored = {
+      title: "Account creative rankings",
+      gallery: { version: 1, creativeScopes: [], accountRanking: true },
+      creatives: [],
+    };
+    vi.mocked(gallerySelection.buildCreativeClientShare).mockResolvedValue(stored as never);
+
+    const response = await POST(postRequest({ ...rankingBody, idempotencyKey: "ranking_request" }));
+
+    expect(response.status).toBe(200);
+    expect(accountContext.resolveMetaAccountAuthority).toHaveBeenCalledWith("trusted_business", "act_1");
+    expect(gallerySelection.buildCreativeClientShare).toHaveBeenCalledWith(expect.objectContaining({
+      businessId: "trusted_business", providerAccountId: "act_1", accountRanking: true, selection: [],
+    }));
+    expect(shareStore.createCreativeShareSnapshot).toHaveBeenCalledWith(stored, {
+      businessId: "trusted_business", providerAccountId: "act_1", createdBy: "trusted_user",
+    }, { idempotencyKey: "ranking_request" });
+    expect(clientActionFeed.buildBuyerClientActions).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { galleryRanking: "true" },
+    { galleryRanking: undefined },
+    { gallery: undefined },
+    { audience: "external" },
+    { audience: undefined },
+    { acknowledgement: undefined },
+    { providerAccountId: undefined },
+    { creatives: baseBody.creatives },
+  ])("refuses an implicit, mixed or unacknowledged rankings request (%o)", async (change) => {
+    const response = await POST(postRequest({ ...rankingBody, ...change }));
+    expect(response.status).toBe(400);
+    expect(gallerySelection.buildCreativeClientShare).not.toHaveBeenCalled();
+    expect(shareStore.createCreativeShareSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("rejects foreign and newly deselected account rankings before minting", async () => {
+    const foreign = await POST(postRequest({ ...rankingBody, providerAccountId: "act_foreign" }));
+    expect(foreign.status).toBe(403);
+    expect(accountContext.resolveMetaAccountAuthority).not.toHaveBeenCalled();
+
+    vi.mocked(accountContext.resolveMetaAccountAuthority).mockResolvedValue({ state: "confirmed_revoked", errorMessage: null });
+    const deselected = await POST(postRequest(rankingBody));
+    expect(deselected.status).toBe(403);
+    expect(gallerySelection.buildCreativeClientShare).not.toHaveBeenCalled();
+    expect(shareStore.createCreativeShareSnapshot).not.toHaveBeenCalled();
   });
 
   it("keeps the caller's own refusals ahead of the shut gate", async () => {

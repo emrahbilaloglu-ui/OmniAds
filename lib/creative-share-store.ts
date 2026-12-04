@@ -472,6 +472,10 @@ function mapCreativeShareLedgerRow(
   return {
     token: row.token,
     ...(parsed.gallery?.version === 1 ? { gallery: true } : {}),
+    ...(parsed.gallery?.version === 1 && parsed.gallery.accountRanking === true &&
+      audience === "buyer" && parsed.creatives.length === 0 &&
+      Array.isArray(parsed.gallery.creativeScopes) && parsed.gallery.creativeScopes.length === 0
+      ? { accountRanking: true } : {}),
     title: parsed.title?.trim() || "Creative Studio snapshot",
     audience,
     status,

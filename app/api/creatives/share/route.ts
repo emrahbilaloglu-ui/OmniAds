@@ -23,8 +23,18 @@ import { creativeSharePath } from "@/lib/creative-share-link";
 import { GATE_FAILURE_CODE, rejectIfMetaGateClosed } from "@/lib/meta/release-gate-guard";
 import { readMetaClientGalleryMintRefusal } from "@/lib/meta/client-gallery-mint";
 import { buildCreativeClientShare } from "@/lib/creative-client-gallery-selection";
+import { resolveMetaAccountAuthority } from "@/lib/meta/account-context";
 
 type CreateShareRequest = Omit<SharePayload, "token" | "createdAt">;
+type GalleryCreateControls = {
+  gallery?: unknown;
+  galleryRanking?: unknown;
+  gallerySelection?: unknown;
+  startDate?: unknown;
+  endDate?: unknown;
+  idempotencyKey?: unknown;
+  galleryCpaReference?: unknown;
+};
 const SHARE_METRIC_KEY_SET = new Set<string>(SHARE_METRIC_KEYS);
 const SHARE_FORMAT_SET = new Set(["image", "video", "catalog"]);
 const SHARE_RENDER_MODE_SET = new Set(["image", "video", "unavailable"]);
@@ -68,15 +78,22 @@ function isValidCreative(value: unknown): boolean {
 
 function isValidPayload(payload: unknown): payload is CreateShareRequest {
   if (!payload || typeof payload !== "object") return false;
-  const obj = payload as Partial<CreateShareRequest>;
+  const obj = payload as Partial<Omit<CreateShareRequest, "gallery">> & GalleryCreateControls;
   const expiresAt = typeof obj.expiresAt === "string" ? Date.parse(obj.expiresAt) : Number.NaN;
+  const accountRanking = obj.galleryRanking === true;
   return (
     typeof obj.title === "string" && obj.title.trim().length > 0 &&
     typeof obj.dateRange === "string" && obj.dateRange.trim().length > 0 &&
     Number.isFinite(expiresAt) && expiresAt > Date.now() &&
     Array.isArray(obj.metrics) &&
     obj.metrics.every((metric) => typeof metric === "string" && SHARE_METRIC_KEY_SET.has(metric)) &&
-    Array.isArray(obj.creatives) && obj.creatives.length > 0 &&
+    (obj.galleryRanking === undefined || typeof obj.galleryRanking === "boolean") &&
+    (obj.providerAccountId == null || typeof obj.providerAccountId === "string") &&
+    Array.isArray(obj.creatives) &&
+    (accountRanking
+      ? obj.gallery === true && typeof obj.providerAccountId === "string" &&
+        obj.providerAccountId.trim().length > 0 && obj.creatives.length === 0
+      : obj.creatives.length > 0) &&
     obj.creatives.every(isValidCreative) &&
     resolveCreativeShareAudience(obj.audience) !== null
   );
@@ -219,15 +236,9 @@ export async function POST(request: NextRequest) {
       },
     );
   }
-  const galleryRequest = body as {
-    gallery?: unknown;
-    gallerySelection?: unknown;
-    startDate?: unknown;
-    endDate?: unknown;
-    idempotencyKey?: unknown;
-    galleryCpaReference?: unknown;
-  };
+  const galleryRequest = body as GalleryCreateControls;
   const wantsGallery = galleryRequest.gallery === true;
+  const wantsRanking = galleryRequest.galleryRanking === true;
   // Scope lookup uses the authenticated membership after account authorization.
   // A pilot opens only gallery minting. Withdrawal and rotation have their own routes.
   if (wantsGallery) {
@@ -255,7 +266,7 @@ export async function POST(request: NextRequest) {
   // that outlives the conversation. The sender must acknowledge the limitation
   // explicitly; without it there is no share, rather than a share whose warning
   // was quietly dropped.
-  if (wantsGallery && audience !== "buyer") {
+  if (wantsGallery && (audience !== "buyer" || (wantsRanking && body.audience !== "buyer"))) {
     return NextResponse.json(
       { error: "invalid_gallery_audience", message: "A client gallery requires the buyer audience." },
       { status: 400, headers: NO_STORE_HEADERS },
@@ -282,6 +293,19 @@ export async function POST(request: NextRequest) {
   };
   let payload: CreateShareRequest;
   if (wantsGallery) {
+    if (wantsRanking) {
+      const authority = await resolveMetaAccountAuthority(attribution.businessId, attribution.providerAccountId);
+      if (authority.state !== "authorized") {
+        const selectAccount = authority.state === "confirmed_revoked";
+        return NextResponse.json(
+          {
+            error: selectAccount ? "account_not_assigned" : "provider_accounts_unavailable",
+            message: selectAccount ? "Select a connected Meta account." : "Meta account access could not be verified.",
+          },
+          { status: selectAccount ? 403 : 503, headers: NO_STORE_HEADERS },
+        );
+      }
+    }
     let gallery: Awaited<ReturnType<typeof buildCreativeClientShare>>;
     try {
       gallery = await buildCreativeClientShare({
@@ -290,6 +314,7 @@ export async function POST(request: NextRequest) {
         endDate: galleryRequest.endDate,
         expiresAt: body.expiresAt,
         selection: galleryRequest.gallerySelection,
+        ...(wantsRanking ? { accountRanking: true } : {}),
         cpaReference: galleryRequest.galleryCpaReference,
       });
     } catch {
@@ -300,7 +325,10 @@ export async function POST(request: NextRequest) {
     }
     if (!gallery) {
       return NextResponse.json(
-        { error: "gallery_selection_unverified", message: "Choose creatives with an exact Meta identity." },
+        {
+          error: "gallery_selection_unverified",
+          message: wantsRanking ? "Check the account rankings scope and date range." : "Choose creatives with an exact Meta identity.",
+        },
         { status: 400, headers: NO_STORE_HEADERS },
       );
     }

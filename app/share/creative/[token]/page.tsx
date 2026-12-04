@@ -66,7 +66,8 @@ export default async function ShareCreativePage({
       ]);
       if (!account) return <PublicShareUnavailable />;
       const lastClosedDate = getLastClosedGalleryDate(account.timeZone);
-      const { range, invalid } = resolveGalleryRange(query, lastClosedDate);
+      const rangeQuery = payload.gallery.accountRanking === true && !hasDateQuery ? { period: "7" } : query;
+      const { range, invalid } = resolveGalleryRange(rangeQuery, lastClosedDate);
       const reference = payload.gallery.cpaReference;
       const referencePeriod = reference && resolveGalleryRange({
         start: reference.startDate,

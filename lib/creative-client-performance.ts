@@ -2,6 +2,7 @@ import type {
   SharePayload,
   SharePayloadCreative,
 } from "@/components/creatives/shareCreativeTypes";
+import { createHmac } from "node:crypto";
 import { galleryDayNumber, GALLERY_MAX_DAYS } from "@/lib/creative-client-gallery-dates";
 import { normalizeCreativeShareToken } from "@/lib/creative-share-link";
 import { getDbWithTimeout } from "@/lib/db";
@@ -33,12 +34,15 @@ export interface CreativeClientPerformance {
   accountName: string | null;
   currency: string | null;
   coverage: { coveredDays: number; requestedDays: number; accountDays: number; reconciledDays: number };
+  ranking?: { coveredDays: number; requestedDays: number; comparedCreatives: number; unavailable?: true };
   creatives: Array<{
     id: string;
     name: string;
     format: string | null;
     thumbnailUrl: string | null;
     videoUrl: string | null;
+    headline?: string | null;
+    rankingGroup?: "low_cpa" | "high_cpa" | "spent_no_purchase" | "sample";
     impressions: number | null;
     spend: number | null;
     purchases: number | null;
@@ -142,7 +146,7 @@ const AUTHORIZED_GALLERY_SQL = `
   )
 `;
 
-const READ_PERFORMANCE_SQL = `
+const RECONCILED_CREATIVE_DAYS_SQL = `
   WITH ${AUTHORIZED_GALLERY_SQL},
   account_days AS MATERIALIZED (
     SELECT daily.date, daily.account_currency, daily.account_timezone,
@@ -271,7 +275,11 @@ const READ_PERFORMANCE_SQL = `
   reconciled_days AS MATERIALIZED (
     SELECT day.date FROM complete_ad_days day
     WHERE NOT EXISTS (SELECT 1 FROM failed_reconciliation failed WHERE failed.date = day.date)
-  ),
+  )
+`;
+
+const READ_PERFORMANCE_SQL = `
+  ${RECONCILED_CREATIVE_DAYS_SQL},
   selections AS (
     SELECT (position - 1)::int AS card_index, creative_id
       FROM unnest($7::text[]) WITH ORDINALITY AS item(creative_id, position)
@@ -336,6 +344,85 @@ const READ_PERFORMANCE_SQL = `
     LEFT JOIN totals ON true
 `;
 
+const MIN_RANKING_PURCHASES = 3;
+const RANKING_SECTION_LIMIT = 3;
+
+const READ_ACCOUNT_RANKING_SQL = `
+  ${RECONCILED_CREATIVE_DAYS_SQL},
+  ranking_coverage AS (
+    SELECT (SELECT count(*) FROM reconciled_days) AS covered_days, count(*) AS account_days,
+           CASE WHEN count(DISTINCT code) = 1 AND bool_and(code ~ '^[A-Z]{3}$') THEN min(code) END AS currency
+      FROM (SELECT upper(btrim(account_currency)) AS code FROM account_days) codes
+  ),
+  ranking_facts AS MATERIALIZED (
+    SELECT fact.creative_id, fact.date, fact.impressions, fact.spend, fact.revenue,
+           ${PURCHASES_SQL} AS purchases,
+           upper(btrim(fact.objective)) = 'OUTCOME_SALES' AS sales,
+           NULLIF(btrim(fact.creative_name), '') AS name,
+           NULLIF(btrim(fact.headline), '') AS headline
+      FROM reconciled_days day
+      JOIN meta_creative_daily fact
+        ON fact.business_id = $1::text AND fact.provider_account_id = $2::text AND fact.date = day.date
+     WHERE ${activeFact("fact")} AND fact.creative_id ~ '^[0-9]{1,32}$'
+  ),
+  creative_totals AS MATERIALIZED (
+    SELECT creative_id, sum(impressions) AS impressions, sum(spend) AS spend,
+           CASE WHEN count(purchases) = count(*) THEN sum(purchases) END AS purchases,
+           CASE WHEN count(purchases) = count(*) THEN sum(revenue) END AS revenue,
+           bool_and(COALESCE(sales, false)) AS sales,
+           count(*) FILTER (WHERE impressions > 0 OR spend > 0) AS delivery_days,
+           (array_agg(name ORDER BY date DESC) FILTER (WHERE name IS NOT NULL))[1] AS name,
+           (array_agg(headline ORDER BY date DESC) FILTER (WHERE headline IS NOT NULL))[1] AS headline
+      FROM ranking_facts GROUP BY creative_id
+  ),
+  eligible_cpa AS MATERIALIZED (
+    SELECT creative_id, spend / purchases AS cpa, purchases
+      FROM creative_totals CROSS JOIN ranking_coverage
+     WHERE ranking_coverage.currency IS NOT NULL AND spend > 0 AND spend < 'Infinity'::float8
+       AND purchases >= ${MIN_RANKING_PURCHASES}
+  ),
+  benchmark AS (
+    SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY cpa) AS median_cpa FROM eligible_cpa
+  ),
+  classified AS (
+    SELECT total.*, eligible.cpa AS ranked_cpa,
+           CASE
+             WHEN eligible.cpa < benchmark.median_cpa THEN 'low_cpa'
+             WHEN eligible.cpa > benchmark.median_cpa THEN 'high_cpa'
+             WHEN total.purchases = 0 AND total.spend > 0 AND total.sales THEN 'spent_no_purchase'
+             ELSE 'sample'
+           END AS ranking_group
+      FROM creative_totals total CROSS JOIN benchmark LEFT JOIN eligible_cpa eligible USING (creative_id)
+  ),
+  ordered AS (
+    SELECT classified.*, row_number() OVER (PARTITION BY ranking_group ORDER BY
+      CASE WHEN ranking_group = 'low_cpa' THEN ranked_cpa WHEN ranking_group = 'high_cpa' THEN -ranked_cpa END,
+      spend DESC, impressions DESC, creative_id
+    ) AS card_order FROM classified
+  ),
+  cards AS MATERIALIZED (
+    SELECT * FROM ordered WHERE card_order <= ${RANKING_SECTION_LIMIT}
+  )
+  SELECT authorized.account_name, ranking_coverage.*,
+         (SELECT count(*) FROM eligible_cpa) AS compared_creatives,
+         cards.*, COALESCE(cards.name, dimension.creative_name) AS card_name,
+         COALESCE(cards.headline, dimension.headline) AS card_headline,
+         COALESCE(dimension.projection_json->>'format', dimension.asset_type) AS format,
+         COALESCE(media.poster_url, media.thumbnail_url, media.image_url, dimension.thumbnail_url) AS thumbnail_url,
+         COALESCE(media.video_url, dimension.projection_json#>>'{preview,video_url}') AS video_url
+    FROM authorized CROSS JOIN ranking_coverage LEFT JOIN cards ON true
+    LEFT JOIN meta_creative_dimensions dimension
+      ON dimension.business_id = $1::text AND dimension.provider_account_id = $2::text
+     AND dimension.creative_id = cards.creative_id
+    LEFT JOIN LATERAL (
+      SELECT poster_url, thumbnail_url, image_url, video_url FROM meta_creative_media media
+       WHERE media.business_id = $1::text AND media.provider_account_id = $2::text
+         AND media.creative_id = cards.creative_id
+       ORDER BY media.date DESC, media.updated_at DESC LIMIT 1
+    ) media ON true
+   ORDER BY cards.ranking_group, cards.card_order
+`;
+
 type AggregateRow = {
   account_name: string | null;
   covered_days: string | number;
@@ -352,6 +439,18 @@ type AggregateRow = {
   spend: string | number | null;
   purchases: string | number | null;
   revenue: string | number | null;
+};
+
+type RankingRow = Pick<AggregateRow, "account_name" | "covered_days" | "account_days" | "currency" |
+  "delivery_days" | "impressions" | "spend" | "purchases" | "revenue"> & {
+  compared_creatives: string | number;
+  creative_id: string | null;
+  ranking_group: NonNullable<CreativeClientPerformance["creatives"][number]["rankingGroup"]> | null;
+  card_name: string | null;
+  card_headline: string | null;
+  format: string | null;
+  thumbnail_url: string | null;
+  video_url: string | null;
 };
 
 function metric(value: string | number | null | undefined): number | null {
@@ -425,6 +524,96 @@ function creativeMedia(creative: SharePayloadCreative) {
   };
 }
 
+function rankedMediaUrl(value: string | null): string | null {
+  const url = mediaUrl(value);
+  if (!url || url.startsWith("/")) return null;
+  const parsed = new URL(url);
+  const provider = ["fbcdn.net", "fbsbx.com", "cdninstagram.com"].some(
+    (domain) => parsed.hostname === domain || parsed.hostname.endsWith(`.${domain}`),
+  );
+  const hasAccessToken = [...parsed.searchParams.keys()].some((key) => key.toLowerCase() === "access_token");
+  return provider && !hasAccessToken ? url : null;
+}
+
+function galleryQueryTimedOut(error: unknown): boolean {
+  return classifyDecisionDateFallback(error) === "timeout" ||
+    (error instanceof Error && error.message.startsWith("Database query timed out after "));
+}
+
+async function verifyGalleryAfterTimeout(authorization: string[]) {
+  const rows = await getDbWithTimeout(AUTHORIZATION_TIMEOUT_MS).query<{ account_name: string | null }>(
+    `WITH ${AUTHORIZED_GALLERY_SQL} SELECT account_name FROM authorized`, authorization,
+  );
+  return rows[0];
+}
+
+async function readAccountCreativeRanking(input: {
+  share: SharePayload;
+  token: string;
+  businessId: string;
+  providerAccountId: string;
+  startDate: string;
+  endDate: string;
+  days: number;
+}): Promise<CreativeClientPerformance | null> {
+  const { share, token, businessId, providerAccountId, startDate, endDate, days } = input;
+  const gallery = share.gallery;
+  const sharedMetrics = new Set(share.metrics);
+  if (gallery?.version !== 1 || gallery.accountRanking !== true ||
+      !Array.isArray(gallery.creativeScopes) || gallery.creativeScopes.length !== 0 || share.creatives.length !== 0 ||
+      !sharedMetrics.has("spend") || !sharedMetrics.has("purchases") || !sharedMetrics.has("cpa")) return null;
+
+  const authorization = [businessId, providerAccountId, token, JSON.stringify(gallery)];
+  const sql = getDbWithTimeout(READ_TIMEOUT_MS);
+  let rows: RankingRow[];
+  try {
+    rows = await runWithDbJitDisabled(() => sql.query<RankingRow>(
+      READ_ACCOUNT_RANKING_SQL, [...authorization, startDate, endDate],
+    ));
+  } catch (error) {
+    if (!galleryQueryTimedOut(error)) throw error;
+    const context = await verifyGalleryAfterTimeout(authorization);
+    if (!context) return null;
+    return {
+      name: share.title, accountName: context.account_name?.trim() || null, currency: null,
+      coverage: { coveredDays: 0, requestedDays: days, accountDays: 0, reconciledDays: 0 },
+      ranking: { coveredDays: 0, requestedDays: days, comparedCreatives: 0, unavailable: true }, creatives: [],
+    };
+  }
+  const summary = rows[0];
+  if (!summary) return null;
+  const coveredDays = metric(summary.covered_days) ?? 0;
+  const accountDays = metric(summary.account_days) ?? 0;
+  const comparedCreatives = metric(summary.compared_creatives) ?? 0;
+  const currency = summary.currency && ACCOUNT_CURRENCY.test(summary.currency) ? summary.currency : null;
+  const creatives = rows.flatMap((row): CreativeClientPerformance["creatives"] => {
+    if (!row.creative_id || !PROVIDER_CREATIVE_ID.test(row.creative_id) || !row.ranking_group) return [];
+    const spend = currency ? metric(row.spend) : null;
+    const purchases = metric(row.purchases);
+    const cpa = divide(spend, purchases);
+    const videoUrl = rankedMediaUrl(row.video_url);
+    const format = row.format?.toLowerCase();
+    return [{
+      id: `c${createHmac("sha256", token).update(row.creative_id).digest("hex").slice(0, 12)}`,
+      name: row.card_name?.trim().slice(0, 240) || "Creative",
+      headline: row.card_headline?.trim().slice(0, 180) || null,
+      format: videoUrl ? "video" : format === "video" || format === "catalog" ? format : "image",
+      thumbnailUrl: rankedMediaUrl(row.thumbnail_url), videoUrl,
+      rankingGroup: row.ranking_group,
+      impressions: sharedMetrics.has("impressions") ? metric(row.impressions) : null,
+      spend, purchases, cpa, roas: sharedMetrics.has("roas") ? divide(metric(row.revenue), spend) : null,
+      deliveryDays: metric(row.delivery_days) ?? 0,
+      firstDeliveryDate: null, target: null,
+      status: row.ranking_group === "sample" ? "insufficient_data" : "no_target",
+    }];
+  });
+  return {
+    name: share.title, accountName: summary.account_name?.trim() || null, currency,
+    coverage: { coveredDays, requestedDays: days, accountDays, reconciledDays: coveredDays },
+    ranking: { coveredDays, requestedDays: days, comparedCreatives }, creatives,
+  };
+}
+
 export async function readCreativeClientPerformance(input: {
   share: SharePayload;
   startDate: string;
@@ -436,6 +625,9 @@ export async function readCreativeClientPerformance(input: {
   const token = normalizeCreativeShareToken(share.token);
   if (!days || !token || share.audience !== "buyer" || !businessId ||
       !UUID.test(businessId) || !providerAccountId) return null;
+  if (share.gallery?.accountRanking === true) return readAccountCreativeRanking({
+    share, token, businessId, providerAccountId, startDate, endDate, days,
+  });
   const selections = sharedCreativeSelections(share);
   if (!selections) return null;
   const authorization = [businessId, providerAccountId, token, JSON.stringify(selections.gallery)];
@@ -448,15 +640,10 @@ export async function readCreativeClientPerformance(input: {
       [...authorization, startDate, endDate, selections.providerIds],
     ));
   } catch (error) {
-    const queryTimedOut = classifyDecisionDateFallback(error) === "timeout" ||
-      (error instanceof Error && error.message.startsWith("Database query timed out after "));
-    if (!queryTimedOut) throw error;
+    if (!galleryQueryTimedOut(error)) throw error;
     // A slow report and an expired or revoked grant have different outcomes.
     // Recheck the same persisted grant before rendering any previews.
-    const auth = await getDbWithTimeout(AUTHORIZATION_TIMEOUT_MS).query<{ account_name: string | null }>(
-      `WITH ${AUTHORIZED_GALLERY_SQL} SELECT account_name FROM authorized`, authorization,
-    );
-    verifiedAfterTimeout = auth[0];
+    verifiedAfterTimeout = await verifyGalleryAfterTimeout(authorization);
   }
   const [aggregate] = rows;
   const context = aggregate ?? verifiedAfterTimeout;

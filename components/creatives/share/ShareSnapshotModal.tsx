@@ -48,6 +48,9 @@ export interface ShareSnapshotModalProps {
   mode: StudioShareMode;
   onModeChange: (mode: StudioShareMode) => void;
   galleryRefusalReason: string | null;
+  gallerySelectionRefusalReason: string | null;
+  accountRanking: boolean;
+  onAccountRankingChange: (enabled: boolean) => void;
   snapshotRefusalReason: string | null;
   galleryCpaCurrency: string | null;
   galleryCpaAmount: string;
@@ -118,7 +121,10 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const locked = props.phase === "creating";
   const gallery = props.mode === "gallery";
-  const modeRefusal = gallery ? props.galleryRefusalReason : props.snapshotRefusalReason;
+  const ranking = gallery && props.accountRanking;
+  const modeRefusal = gallery
+    ? props.galleryRefusalReason ?? (ranking ? null : props.gallerySelectionRefusalReason)
+    : props.snapshotRefusalReason;
   const title = gallery ? "Share gallery" : "Share a frozen snapshot";
 
   useEffect(() => {
@@ -162,7 +168,7 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
             <h2>{title}</h2>
             <p>
               {gallery
-                ? "A read-only link to the selected creatives from this Meta account."
+                ? "Create a read-only link to Meta creative performance."
                 : "Share the selected creatives and metrics for a fixed period and collect feedback."}
             </p>
           </div>
@@ -218,7 +224,8 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
               )}
               <button
                 className={styles.primaryButton}
-                disabled={props.selectedCount === 0 || Boolean(modeRefusal) || (gallery && props.galleryCpaInvalid)}
+                disabled={(!ranking && props.selectedCount === 0) || Boolean(modeRefusal) ||
+                  (gallery && !ranking && props.galleryCpaInvalid)}
                 onClick={props.onCreate}
                 type="button"
               >
@@ -271,6 +278,7 @@ export function ShareSnapshotModal(props: ShareSnapshotModalProps) {
 function ConfigPhase(props: ShareSnapshotModalProps) {
   const overflowCount = Math.max(0, props.selectedCount - 4);
   const gallery = props.mode === "gallery";
+  const ranking = gallery && props.accountRanking;
   const expiryOptions = gallery ? ([3, 7, 14] as const) : ([7, 14, 30] as const);
   const selectionDetail = gallery ? props.accountLabel : props.dateRangeLabel;
   return (
@@ -308,9 +316,37 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
           <p className={styles.expiryNote} id="studio-snapshot-mint-refusal">{props.snapshotRefusalReason}</p>
         ) : null}
       </div>
+      {gallery ? (
+        <div className={styles.expiryCard}>
+          <div className={styles.shareModeRow}>
+            <p className={styles.sectionLabel}>Gallery scope</p>
+            <div aria-label="Gallery scope" className={styles.expiryOptions} role="group">
+              <button
+                aria-pressed={!ranking}
+                className={ranking ? styles.expiryChip : styles.expiryChipSelected}
+                onClick={() => props.onAccountRankingChange(false)}
+                type="button"
+              >
+                Selected creatives
+              </button>
+              <button
+                aria-pressed={ranking}
+                className={ranking ? styles.expiryChipSelected : styles.expiryChip}
+                onClick={() => props.onAccountRankingChange(true)}
+                type="button"
+              >
+                Account rankings
+              </button>
+            </div>
+          </div>
+          {!ranking && props.gallerySelectionRefusalReason ? (
+            <p className={styles.expiryNote} role="status">{props.gallerySelectionRefusalReason}</p>
+          ) : null}
+        </div>
+      ) : null}
       <div className={styles.selectionCard}>
         <div className={styles.selectionRow}>
-          <div className={styles.thumbStack}>
+          {!ranking ? <div className={styles.thumbStack}>
             {props.thumbnails.slice(0, 4).map((thumbnail) => (
               <span className={styles.thumb} key={thumbnail.id}>
                 {thumbnail.imageUrl ? (
@@ -323,10 +359,10 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
             {overflowCount > 0 ? (
               <span className={styles.thumbMore}>+{overflowCount}</span>
             ) : null}
-          </div>
+          </div> : null}
           <div className={styles.selectionText}>
             <p className={styles.selectionCount}>
-              {props.selectedCount} creative{props.selectedCount === 1 ? "" : "s"} selected
+              {ranking ? "All eligible creatives" : `${props.selectedCount} creative${props.selectedCount === 1 ? "" : "s"} selected`}
             </p>
             {selectionDetail ? <p className={styles.selectionRange}>{selectionDetail}</p> : null}
           </div>
@@ -338,8 +374,10 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
           )}
         </div>
         <p className={styles.selectionNote}>
-          {gallery
-            ? "Anyone with the link can view these creatives. The gallery starts at 28 days and lets viewers choose up to 365 days where data is available. You can revoke access from Shared links."
+          {ranking
+            ? "Anyone with the link can view ranked performance for this Meta account where data is verified. The gallery opens on the last 7 days. You can revoke access from Shared links."
+            : gallery
+              ? "Anyone with the link can view these creatives. The gallery starts at 28 days and lets viewers choose up to 365 days where data is available. You can revoke access from Shared links."
             : `The link contains these creatives as they existed through ${props.frozenAsOfLabel}. Campaign names and account identifiers are excluded.`}
         </p>
       </div>
@@ -461,7 +499,9 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
                   {props.buyerAckOn ? <CheckIcon /> : null}
                 </span>
                 <span className={styles.ackLabel}>
-                  I understand — share these financial metrics anyway
+                  {ranking
+                    ? `I understand — share ranked financial metrics for ${props.accountLabel ?? "this Meta account"}`
+                    : "I understand — share these financial metrics anyway"}
                 </span>
               </div>
               {props.buyerAckErrorShown ? (
@@ -474,7 +514,7 @@ function ConfigPhase(props: ShareSnapshotModalProps) {
         </div>
       ) : null}
 
-      {gallery && props.galleryCpaCurrency ? (
+      {gallery && !ranking && props.galleryCpaCurrency ? (
         <div className={styles.noteCard}>
           <label className={styles.cpaLabel}>
             Meta purchase CPA reference (optional)
@@ -650,7 +690,7 @@ function ReadyPhase(props: ShareSnapshotModalProps) {
         </span>
         <div>
           <p className={styles.readyTitle}>
-            {props.mode === "gallery" ? "Gallery link ready" : "Link ready — frozen and read-only"}
+            {props.accountRanking ? "Account rankings link ready" : props.mode === "gallery" ? "Gallery link ready" : "Link ready — frozen and read-only"}
           </p>
           <p className={styles.readyCreated}>created {props.readyCreatedLabel}</p>
         </div>
@@ -689,7 +729,9 @@ function ReadyPhase(props: ShareSnapshotModalProps) {
       </div>
       <div className={styles.readyChangeCard}>
         <p>
-          {props.mode === "gallery"
+          {props.accountRanking
+            ? "Create a new link to change the scope or expiry."
+            : props.mode === "gallery"
             ? "Create a new link to share different creatives or change the expiry."
             : "Changes to the audience, expiry or selection create a new frozen snapshot with its own link."}
         </p>

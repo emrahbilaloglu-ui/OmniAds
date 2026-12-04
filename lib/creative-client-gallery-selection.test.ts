@@ -49,6 +49,31 @@ describe("gallery share selection", () => {
     });
   });
 
+  it("mints an explicit account scope without a preview, media, or selected creative payload", async () => {
+    const share = await buildCreativeClientShare({ ...input, accountRanking: true, selection: [] });
+    expect(share).toMatchObject({
+      title: "Account creative rankings",
+      businessId: "biz",
+      providerAccountId: "act_1",
+      audience: "buyer",
+      allowCsv: false,
+      includeDecisionLanguage: false,
+      gallery: { version: 1, creativeScopes: [], accountRanking: true },
+      creatives: [],
+    });
+    expect(share?.gallery).not.toHaveProperty("cpaReference");
+    expect(readWarehouse).not.toHaveBeenCalled();
+  });
+
+  it("never treats a missing or mixed selection as an implicit ranking grant", async () => {
+    expect(await buildCreativeClientShare({ ...input, selection: [] })).toBeNull();
+    expect(await buildCreativeClientShare({ ...input, accountRanking: true })).toBeNull();
+    expect(await buildCreativeClientShare({
+      ...input, accountRanking: true, selection: [], cpaReference: { value: 300, currency: "TRY" },
+    })).toBeNull();
+    expect(readWarehouse).not.toHaveBeenCalled();
+  });
+
   it.each([
     { account_id: "act_other" },
     { source_ad_ids_complete: false },

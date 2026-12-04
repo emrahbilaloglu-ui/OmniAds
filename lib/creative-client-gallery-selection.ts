@@ -96,6 +96,7 @@ export async function buildCreativeClientShare(input: {
   endDate: unknown;
   expiresAt: string;
   selection: unknown;
+  accountRanking?: boolean;
   cpaReference?: unknown;
   now?: Date;
 }): Promise<GalleryShare | null> {
@@ -105,39 +106,44 @@ export async function buildCreativeClientShare(input: {
   const end = galleryDayNumber(endDate);
   const nowDay = Math.floor(now.getTime() / 86_400_000);
   const expiry = Date.parse(expiresAt);
-  const requested = readSelection(selection);
+  const accountRanking = input.accountRanking === true;
+  const requested = accountRanking ? [] : readSelection(selection);
   const cpaReference = readCpaReference(input.cpaReference);
   if (
     start === null || end === null || typeof startDate !== "string" || typeof endDate !== "string" ||
     end < start || end > nowDay + 1 || end - start >= GALLERY_MAX_DAYS ||
     !Number.isFinite(expiry) || expiry <= now.getTime() || expiry - now.getTime() > MAX_LINK_AGE_MS ||
-    !requested || (input.cpaReference !== undefined && !cpaReference)
+    !requested || (input.cpaReference !== undefined && !cpaReference) ||
+    (accountRanking && (input.cpaReference !== undefined ||
+      (selection !== undefined && (!Array.isArray(selection) || selection.length > 0))))
   ) return null;
 
-  const result = await getMetaCreativesWarehousePayload({
-    businessId, providerAccountId, start: startDate, end: endDate,
-    groupBy: "creative", format: "all", sort: "spend", mediaMode: "full",
-    knowledgeCutoffAt: now.toISOString(),
-  });
-  if (result.status !== "ok") return null;
-  const rows = new Map(result.rows.map((row) => [row.id, row]));
   const creatives: SharePayloadCreative[] = [];
   const creativeScopes: NonNullable<SharePayload["gallery"]>["creativeScopes"] = [];
-  for (const item of requested) {
-    const row = rows.get(item.rowId);
-    if (
-      !row || row.account_id !== providerAccountId ||
-      (cpaReference && row.currency !== cpaReference.currency) ||
-      row.source_ad_ids_complete !== true ||
-      row.source_creative_ids?.length !== 1 ||
-      row.source_creative_ids[0] !== item.providerCreativeId
-    ) return null;
-    creatives.push(projectCreative(row));
-    creativeScopes.push({ shareCreativeId: row.id, providerCreativeIds: [item.providerCreativeId] });
+  if (!accountRanking) {
+    const result = await getMetaCreativesWarehousePayload({
+      businessId, providerAccountId, start: startDate, end: endDate,
+      groupBy: "creative", format: "all", sort: "spend", mediaMode: "full",
+      knowledgeCutoffAt: now.toISOString(),
+    });
+    if (result.status !== "ok") return null;
+    const rows = new Map(result.rows.map((row) => [row.id, row]));
+    for (const item of requested) {
+      const row = rows.get(item.rowId);
+      if (
+        !row || row.account_id !== providerAccountId ||
+        (cpaReference && row.currency !== cpaReference.currency) ||
+        row.source_ad_ids_complete !== true ||
+        row.source_creative_ids?.length !== 1 ||
+        row.source_creative_ids[0] !== item.providerCreativeId
+      ) return null;
+      creatives.push(projectCreative(row));
+      creativeScopes.push({ shareCreativeId: row.id, providerCreativeIds: [item.providerCreativeId] });
+    }
   }
 
   return {
-    title: "Creative performance",
+    title: accountRanking ? "Account creative rankings" : "Creative performance",
     dateRange: `${startDate} - ${endDate}`,
     expiresAt,
     businessId,
@@ -152,6 +158,7 @@ export async function buildCreativeClientShare(input: {
     gallery: {
       version: 1,
       creativeScopes,
+      ...(accountRanking ? { accountRanking: true } : {}),
       ...(cpaReference ? { cpaReference: { ...cpaReference, startDate, endDate } } : {}),
     },
     creatives,

@@ -92,7 +92,7 @@ export function SharedLinksManager({
                 <span className={styles.statusChip} data-status={row.entry.status}>
                   {row.statusLabel}
                 </span>
-                {row.entry.status === "active" && row.entry.creativeCount === 0 ? (
+                {row.entry.status === "active" && row.entry.creativeCount === 0 && !row.entry.accountRanking ? (
                   <span className={styles.emptyWarnChip}>empty share</span>
                 ) : null}
               </div>

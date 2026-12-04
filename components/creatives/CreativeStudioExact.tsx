@@ -2351,6 +2351,7 @@ export function CreativeStudioExact({
    */
   shareRefusalReason,
   shareGalleryOnly,
+  shareAccountRankingAvailable,
   shareSelectedCount,
   sharedLinksCount,
   onOpenSharedLinks,
@@ -2373,7 +2374,7 @@ export function CreativeStudioExact({
 
   const handleShareClick = () => {
     if (!onShare) return;
-    if (selectedCount === 0) {
+    if (selectedCount === 0 && !shareAccountRankingAvailable) {
       if (nudgeTimeoutRef.current) clearTimeout(nudgeTimeoutRef.current);
       setShareNudgeVisible(true);
       nudgeTimeoutRef.current = setTimeout(
@@ -2422,7 +2423,7 @@ export function CreativeStudioExact({
           {onShare ? (
             <span className={styles.shareEntryWrap}>
               <button
-                aria-label={shareGalleryOnly ? shareLabel : "Share selected creatives with client"}
+                aria-label={shareGalleryOnly ? shareLabel : shareAccountRankingAvailable ? "Share Meta creatives with client" : "Share selected creatives with client"}
                 className={
                   selectedCount > 0
                     ? styles.shareButtonActive

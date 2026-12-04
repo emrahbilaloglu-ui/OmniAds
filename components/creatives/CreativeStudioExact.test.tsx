@@ -408,6 +408,16 @@ describe("CreativeStudioExact canonical shared anatomy", () => {
     ).toBeNull();
   });
 
+  it("opens sharing without selected rows when account rankings are available", () => {
+    const onShare = vi.fn();
+    renderStudio("assets", { onShare, shareSelectedCount: 0, shareAccountRankingAvailable: true });
+
+    fireEvent.click(screen.getByRole("button", { name: "Share Meta creatives with client" }));
+
+    expect(onShare).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Select at least one creative to share.")).toBeNull();
+  });
+
   it("shows the served shared-links count and opens the manager on click", () => {
     const onOpenSharedLinks = vi.fn();
     renderStudio("assets", { onOpenSharedLinks, sharedLinksCount: 4 });

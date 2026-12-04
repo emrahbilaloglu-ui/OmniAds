@@ -40,6 +40,7 @@ export type ShareAudience = (typeof SHARE_AUDIENCES)[number];
 
 export interface CreativeShareLedgerEntry {
   gallery?: boolean;
+  accountRanking?: true;
   token: string;
   title: string;
   audience: ShareAudience;
@@ -302,6 +303,7 @@ export interface SharePayload {
   gallery?: {
     version: 1;
     creativeScopes: Array<{ shareCreativeId: string; providerCreativeIds: string[] }>;
+    accountRanking?: true;
     cpaReference?: { value: number; currency: string; startDate: string; endDate: string };
   };
 

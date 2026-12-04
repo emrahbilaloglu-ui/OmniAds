@@ -539,6 +539,32 @@ describe("creative share store", () => {
     expect(sql.mock.calls[0]).toContain("act_iwa");
   });
 
+  it("distinguishes an explicit rankings grant from an empty selected gallery in the ledger", async () => {
+    const accountRanking = {
+      token: "rankings",
+      payload: {
+        ...basePayload,
+        audience: "buyer",
+        gallery: { version: 1, creativeScopes: [], accountRanking: true },
+        creatives: [],
+      },
+      provider_account_id: "act_iwa",
+      expires_at: "2099-01-01T00:00:00.000Z",
+      revoked_at: null,
+      created_at: "2026-07-10T09:00:00.000Z",
+    };
+    sql.mockResolvedValueOnce([
+      accountRanking,
+      { ...accountRanking, token: "selected", payload: { ...accountRanking.payload, gallery: { version: 1, creativeScopes: [] } } },
+    ]);
+
+    const entries = await listCreativeShareSnapshots({ businessId: "trusted_business", providerAccountId: "act_iwa" });
+
+    expect(entries[0]).toMatchObject({ gallery: true, accountRanking: true, creativeCount: 0 });
+    expect(entries[1]).toMatchObject({ gallery: true, creativeCount: 0 });
+    expect(entries[1]).not.toHaveProperty("accountRanking");
+  });
+
   it("rotates an active token in one transaction while preserving the frozen payload", async () => {
     sql
       .mockResolvedValueOnce([

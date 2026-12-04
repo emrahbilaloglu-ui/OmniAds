@@ -70,6 +70,18 @@ const complete = {
   spend: 100, purchases: 10,
 };
 
+const rankedShare: SharePayload = {
+  ...share, creatives: [], gallery: { version: 1, creativeScopes: [], accountRanking: true },
+};
+
+const rankedRow = {
+  ...observed, creative_id: "12345", ranking_group: "low_cpa", compared_creatives: "12",
+  card_name: "Autumn video", card_headline: "Fall launch title", format: "video",
+  thumbnail_url: "https://scontent.fbcdn.net/card.jpg",
+  video_url: "https://scontent.fbcdn.net/card.mp4?access_token=forbidden",
+  spend: "65", purchases: "5", impressions: "3000",
+};
+
 beforeEach(() => query.mockReset());
 
 describe("creative client performance", () => {
@@ -289,5 +301,39 @@ describe("creative client performance", () => {
     await expect(getCreativeClientAccountContext(input)).resolves.toEqual({
       accountName: "Selected account", timeZone: "Europe/Istanbul",
     });
+  });
+
+  it("ranks compatible verified days only under an explicit account grant and projects safe card identities", async () => {
+    query.mockResolvedValue([rankedRow]);
+    const result = await readCreativeClientPerformance({ share: rankedShare, ...dates });
+    const [sql, args] = query.mock.calls[0] ?? [];
+    expect(sql).toContain("share.payload->'gallery' = $4::jsonb");
+    expect(sql).toContain("FROM reconciled_days day");
+    expect(sql).toContain("purchases >= 3");
+    expect(args).toEqual([share.businessId, share.providerAccountId, share.token,
+      JSON.stringify(rankedShare.gallery), dates.startDate, dates.endDate]);
+    expect(result?.ranking).toEqual({ coveredDays: 1, requestedDays: 2, comparedCreatives: 12 });
+    expect(result?.creatives).toMatchObject([{
+      name: "Autumn video", headline: "Fall launch title", rankingGroup: "low_cpa", spend: 65,
+      purchases: 5, cpa: 13, thumbnailUrl: "https://scontent.fbcdn.net/card.jpg", videoUrl: null,
+    }]);
+    expect(JSON.stringify(result)).not.toMatch(/12345|act_42|access_token|forbidden/);
+  });
+
+  it("cannot treat the old three-card grant or a missing financial scope as an account ranking", async () => {
+    await expect(readCreativeClientPerformance({
+      share: { ...share, gallery: rankedShare.gallery }, ...dates,
+    })).resolves.toBeNull();
+    await expect(readCreativeClientPerformance({
+      share: { ...rankedShare, metrics: ["impressions"] }, ...dates,
+    })).resolves.toBeNull();
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("does not expose account rankings or previews after the persisted grant stops matching", async () => {
+    query.mockRejectedValueOnce(new Error("Database query timed out after 4500ms."));
+    query.mockResolvedValueOnce([]);
+    await expect(readCreativeClientPerformance({ share: rankedShare, ...dates })).resolves.toBeNull();
+    expect(query.mock.calls[1]?.[1]).toEqual(query.mock.calls[0]?.[1]?.slice(0, 4));
   });
 });

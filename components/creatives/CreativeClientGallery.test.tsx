@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { GalleryRange } from "@/lib/creative-client-gallery-dates";
 import type { CreativeClientPerformance } from "@/lib/creative-client-performance";
@@ -79,6 +79,161 @@ describe("Creative Client Gallery coverage", () => {
     expect(screen.getByRole("link", { name: "7 days" })).toBeInTheDocument();
     expect(screen.getByText("Impressions").nextElementSibling).toHaveTextContent("—");
     expect(screen.queryByText(/only part of the selected period/)).toBeNull();
+  });
+});
+
+describe("Creative Client Gallery rankings", () => {
+  const first = {
+    ...data.creatives[0]!,
+    name: "Test A",
+    headline: "Eylül sürümü",
+    format: "video",
+    videoUrl: "https://assets.example.test/september.mp4",
+    spend: 150,
+    purchases: 10,
+    cpa: 15,
+    status: "no_target",
+    rankingGroup: "low_cpa",
+  } as const;
+  const second = {
+    ...first,
+    id: "c2",
+    headline: "Ekim sürümü",
+    videoUrl: "https://assets.example.test/october.mp4",
+    spend: 400,
+    cpa: 40,
+    rankingGroup: "high_cpa",
+  } as const;
+  const noPurchase = {
+    ...first,
+    id: "c3",
+    name: "Test B",
+    headline: null,
+    spend: 300,
+    purchases: 0,
+    cpa: null,
+    rankingGroup: "spent_no_purchase",
+  } as const;
+
+  it("bounds an incomplete ranking to its verified days and separates measured zero purchases", () => {
+    render(
+      <CreativeClientGallery
+        data={{
+          ...data,
+          ranking: { coveredDays: 18, requestedDays: 365, comparedCreatives: 2 },
+          creatives: [first, second, noPurchase, { ...data.creatives[0]!, id: "c4" }],
+        }}
+        range={range}
+        referenceRange={null}
+        lastClosedDate={range.end}
+        locale="tr"
+      />,
+    );
+
+    expect(screen.getByText("Doğrulanan günler · 18/365")).toHaveAttribute("data-gallery-coverage");
+    expect(screen.getByText("Satın alma başı maliyet (CPA) · Meta’nın atfettiği en az 3 satın alma")).toBeInTheDocument();
+    expect(screen.getByText("CPA sıralaması doğrulanan günleri kapsıyor.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "En düşük CPA" })).getByText("Eylül sürümü")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "En yüksek CPA" })).getByText("Ekim sürümü")).toBeInTheDocument();
+    const spent = within(screen.getByRole("region", { name: "Satın alma olmadan harcama" }));
+    expect(spent.getByText("Meta’nın atfettiği satın alma").nextElementSibling).toHaveTextContent("0");
+    expect(spent.getByText("CPA").nextElementSibling).toHaveTextContent("—");
+    expect(within(screen.getByRole("region", { name: "Kreatifler" })).getByRole("heading", { name: "Selected creative" })).toBeInTheDocument();
+    expect(screen.queryByText(/En iyi|En kötü/)).toBeNull();
+  });
+
+  it("shows a sample with a clear unavailable state when there is no credible comparator", () => {
+    render(
+      <CreativeClientGallery
+        data={{
+          ...data,
+          ranking: { coveredDays: 365, requestedDays: 365, comparedCreatives: 1 },
+          creatives: [first],
+        }}
+        range={range}
+        referenceRange={null}
+        lastClosedDate={range.end}
+        locale="en"
+      />,
+    );
+
+    expect(screen.getByText("There is insufficient comparable data for a CPA ranking.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Creatives" })).getByRole("heading", { name: "Test A" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Lowest CPA|Highest CPA/ })).toBeNull();
+    expect(screen.queryByText(/Verified days/)).toBeNull();
+  });
+
+  it("keeps a temporary report failure distinct from an insufficient comparator", () => {
+    render(
+      <CreativeClientGallery
+        data={{
+          ...data,
+          ranking: { coveredDays: 0, requestedDays: 365, comparedCreatives: 0, unavailable: true },
+          creatives: [],
+        }}
+        range={range}
+        referenceRange={null}
+        lastClosedDate={range.end}
+        locale="en"
+      />,
+    );
+
+    expect(screen.getByText("Creative totals for this period are temporarily unavailable.")).toBeInTheDocument();
+    expect(screen.queryByText(/insufficient comparable data/)).toBeNull();
+    expect(screen.queryByText(/Verified days/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Lowest CPA|Highest CPA/ })).toBeNull();
+  });
+
+  it("does not describe unranked samples as insufficient when the report has comparable creatives", () => {
+    render(
+      <CreativeClientGallery
+        data={{
+          ...data,
+          ranking: { coveredDays: 365, requestedDays: 365, comparedCreatives: 2 },
+          creatives: [
+            { ...first, rankingGroup: "sample", status: "insufficient_data" },
+            { ...second, rankingGroup: "sample", status: "insufficient_data" },
+          ],
+        }}
+        range={range}
+        referenceRange={null}
+        lastClosedDate={range.end}
+        locale="en"
+      />,
+    );
+
+    expect(screen.getByText("There are no separate low and high CPA groups for this period.")).toBeInTheDocument();
+    expect(screen.queryByText("Insufficient data")).toBeNull();
+  });
+
+  it("compares two same-name creatives across rank groups using their distinct headlines", () => {
+    render(
+      <CreativeClientGallery
+        data={{
+          ...data,
+          ranking: { coveredDays: 365, requestedDays: 365, comparedCreatives: 2 },
+          creatives: [first, second],
+        }}
+        range={range}
+        referenceRange={null}
+        lastClosedDate={range.end}
+        locale="tr"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Karşılaştır · Test A · Eylül sürümü" }));
+    const secondButton = screen.getByRole("button", { name: "Karşılaştır · Test A · Ekim sürümü" });
+    fireEvent.click(secondButton);
+    const comparison = screen.getByRole("region", { name: "Kreatif karşılaştırması" });
+    expect(comparison).toHaveFocus();
+    expect(within(comparison).getByText("Eylül sürümü")).toBeInTheDocument();
+    expect(within(comparison).getByText("Ekim sürümü")).toBeInTheDocument();
+    expect(within(comparison).getByLabelText("Test A · Eylül sürümü")).toHaveAttribute(
+      "src", "https://assets.example.test/september.mp4",
+    );
+    expect(screen.queryByText(/Doğrulanan günler/)).toBeNull();
+    fireEvent.click(within(comparison).getByRole("button", { name: "Karşılaştırmayı kapat" }));
+    expect(secondButton).toHaveFocus();
   });
 });
 

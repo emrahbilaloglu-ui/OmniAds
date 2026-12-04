@@ -601,11 +601,12 @@ export interface CreativeStudioExactProps {
   shareRefusalReason?: string | null;
   /** Only the gallery mint is enabled for this scoped workspace. */
   shareGalleryOnly?: boolean;
+  shareAccountRankingAvailable?: boolean;
   /**
    * Rows currently ticked in the Assets table — the only way this toolbar
    * knows whether "Share with client" has anything to share. `undefined`
    * (no assets model wired yet) reads the same as 0: the button offers a
-   * nudge instead of opening with nothing selected.
+   * nudge unless account rankings can be configured without selected rows.
    */
   shareSelectedCount?: number;
   /** Served count of this account's live share links, or null while unread. */

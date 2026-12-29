@@ -1305,6 +1305,107 @@ async function main() {
       );
     }
 
+    // S15-S17 use the real database and actual lifecycle transports with a
+    // strictly local simulated Shopify token endpoint. No provider credentials
+    // or network calls leave this process.
+    {
+      const { resolveShopifyIntegration } = await import("@/lib/shopify/credential-lifecycle");
+      const expiringBusiness = await makeBusiness("Expiring fixture");
+      const shopDomain = "expiring-fixture.myshopify.com";
+      const expiry = new Date(Date.now() + 3_600_000);
+      const refreshExpiry = new Date(Date.now() + 7_776_000_000);
+      const context = await createShopifyInstallContext({
+        shopDomain, accessToken: "fixture-access", refreshToken: "fixture-refresh",
+        tokenExpiresAt: expiry, refreshTokenExpiresAt: refreshExpiry,
+        scopes: "read_orders", sessionId, preferredBusinessId: expiringBusiness,
+      });
+      const rawContext = await observer.query<{ access_token: string; refresh_token: string }>(
+        "SELECT access_token, refresh_token FROM shopify_install_contexts WHERE token = $1", [context.token],
+      );
+      assert(rawContext.rows[0]?.access_token.startsWith("enc:v1:") &&
+        rawContext.rows[0]?.refresh_token.startsWith("enc:v1:"), "S15: pending pair was not encrypted");
+      // Force a database write failure *after* the destructive claim. The
+      // entire transaction must roll back; the same onboarding can retry.
+      await client.query(`CREATE FUNCTION fixture_reject_expiring_insert() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture credential insert refused'; END $$`);
+      await client.query(`CREATE TRIGGER fixture_reject_expiring_insert BEFORE INSERT ON integration_credentials
+        FOR EACH ROW EXECUTE FUNCTION fixture_reject_expiring_insert()`);
+      const failed = await finalizeShopifyInstall({token:context.token,businessId:expiringBusiness,
+        sessionId,sideEffects:recordingSideEffects().sideEffects}).then(() => false, () => true);
+      await client.query("DROP TRIGGER fixture_reject_expiring_insert ON integration_credentials");
+      await client.query("DROP FUNCTION fixture_reject_expiring_insert()");
+      assert(failed && await contextCount(context.token) === 1 && !await getIntegration(expiringBusiness,"shopify"),
+        "S15: failed expiring claim was not rolled back");
+      const recorder = recordingSideEffects();
+      const outcomes = await Promise.all([1,2].map(() => finalizeShopifyInstall({ token:context.token,
+        businessId:expiringBusiness,sessionId,sideEffects:recorder.sideEffects })));
+      assert(outcomes.filter(x=>x.ok).length === 1 && recorder.calls.webhooks.length === 1 &&
+        recorder.calls.pixel.length === 1 && await contextCount(context.token) === 0,
+        "S15: concurrent pending finalization did not converge");
+      const connection = await getIntegration(expiringBusiness,"shopify");
+      assert(connection?.refresh_token === "fixture-refresh" && connection.token_expires_at &&
+        connection.refresh_token_expires_at, "S15: pair or independent expiry was lost");
+      console.log(`${LABEL} S15 PASS expiring claim rollback, single winner, encrypted pair and both expiries`);
+
+      // Expire the fixture access grant in the database, model a lost remote
+      // response and real failed DB write, then verify the previously stored
+      // refresh is replayed and concurrent reads converge into the same pair.
+      await client.query("UPDATE integration_credentials SET token_expires_at = now() - interval '1 minute' WHERE provider_connection_id = $1",[connection.id]);
+      const originalFetch = globalThis.fetch;
+      const oldShopifyClientId=process.env.SHOPIFY_CLIENT_ID;
+      const oldShopifySecret=process.env.SHOPIFY_CLIENT_SECRET;
+      process.env.SHOPIFY_CLIENT_ID="synthetic-fixture-app";
+      process.env.SHOPIFY_CLIENT_SECRET="synthetic-fixture-secret";
+      const refreshCalls: string[] = [];
+      let loseResponse = true;
+      globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+        assert(String(url).startsWith("https://"+shopDomain+"/admin/oauth/access_token"),
+          "S16: unexpected simulated provider endpoint");
+        const body = init?.body as URLSearchParams;
+        assert(body.get("grant_type") === "refresh_token","S16: not refresh transport");
+        refreshCalls.push(body.get("refresh_token") === "fixture-refresh" ? "original" : "unexpected");
+        if(loseResponse) {loseResponse=false; throw new Error("fixture response lost");}
+        return new Response(JSON.stringify({access_token:"fixture-new-access",refresh_token:"fixture-new-refresh",
+          expires_in:3600,refresh_token_expires_in:7776000,scope:"read_orders"}),{status:200});
+      }) as typeof fetch;
+      try {
+        const lost = await resolveShopifyIntegration(expiringBusiness).then(()=>false,()=>true);
+        assert(lost && (await getIntegration(expiringBusiness,"shopify"))?.refresh_token==="fixture-refresh",
+          "S16: lost refresh response changed the durable grant");
+        await client.query(`CREATE FUNCTION fixture_reject_expiring_update() RETURNS trigger
+          LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture credential update refused'; END $$`);
+        await client.query(`CREATE TRIGGER fixture_reject_expiring_update BEFORE UPDATE ON integration_credentials
+          FOR EACH ROW EXECUTE FUNCTION fixture_reject_expiring_update()`);
+        const rejected = await resolveShopifyIntegration(expiringBusiness).then(()=>false,()=>true);
+        await client.query("DROP TRIGGER fixture_reject_expiring_update ON integration_credentials");
+        await client.query("DROP FUNCTION fixture_reject_expiring_update()");
+        assert(rejected && (await getIntegration(expiringBusiness,"shopify"))?.refresh_token==="fixture-refresh",
+          "S16: failed durable update changed the grant");
+        const renewed = await Promise.all([1,2,3].map(()=>resolveShopifyIntegration(expiringBusiness)));
+        assert(renewed.every(row=>row?.access_token==="fixture-new-access" && row.refresh_token==="fixture-new-refresh" &&
+          row.connection_generation===connection.connection_generation) &&
+          refreshCalls.length===3 && refreshCalls.every(call=>call==="original"), "S16: refresh lock/replay failed");
+        const stored = await observer.query<{ access_token:string; refresh_token:string }>(
+          "SELECT access_token,refresh_token FROM integration_credentials WHERE provider_connection_id=$1",[connection.id]);
+        assert(stored.rows[0]?.access_token.startsWith("enc:v1:") && stored.rows[0]?.refresh_token.startsWith("enc:v1:"),
+          "S16: rotated provider pair is not encrypted");
+        console.log(`${LABEL} S16 PASS lost response, DB write rollback, three concurrent resolvers, one persisted generation-fenced rotation`);
+
+        await client.query("UPDATE integration_credentials SET token_expires_at = now() - interval '1 minute' WHERE provider_connection_id = $1",[connection.id]);
+        await db.runDbTransaction(async () => {
+          await db.getDb()`SELECT id FROM provider_connections WHERE id = ${connection.id} FOR UPDATE`;
+          const denied = await resolveShopifyIntegration(expiringBusiness).then(()=>false,error=>
+            error instanceof Error && error.message.includes("outside a caller database transaction"));
+          assert(denied && refreshCalls.length===3,"S17: caller holding authority lock entered remote exchange");
+        });
+        console.log(`${LABEL} S17 PASS caller-held row lock refuses nested credential exchange before network`);
+      } finally {
+        globalThis.fetch=originalFetch;
+        if(oldShopifyClientId==null) delete process.env.SHOPIFY_CLIENT_ID; else process.env.SHOPIFY_CLIENT_ID=oldShopifyClientId;
+        if(oldShopifySecret==null) delete process.env.SHOPIFY_CLIENT_SECRET; else process.env.SHOPIFY_CLIENT_SECRET=oldShopifySecret;
+      }
+    }
+
     console.log(`${LABEL} PASS`);
   } catch (error) {
     if (fs.existsSync(logFile)) {

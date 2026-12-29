@@ -22,6 +22,7 @@ vi.mock("@/lib/oauth/shopify-config", () => ({
 
 vi.mock("@/lib/shopify/credential-lifecycle", () => ({
   assertShopifyShopAvailableForIssue: vi.fn().mockResolvedValue(undefined),
+  assertShopifyLegacyIssueSafe: vi.fn().mockResolvedValue(undefined),
   withShopifyCredentialTransaction: vi.fn(async (_shop, fn) => fn()),
 }));
 
@@ -53,6 +54,7 @@ const access = await import("@/lib/access");
 const integrations = await import("@/lib/integrations");
 const installContext = await import("@/lib/shopify/install-context");
 const oauthState = await import("@/lib/shopify/oauth-state");
+const lifecycle = await import("@/lib/shopify/credential-lifecycle");
 const { GET } = await import("@/app/api/oauth/shopify/callback/route");
 
 describe("GET /api/oauth/shopify/callback", () => {
@@ -236,6 +238,18 @@ describe("GET /api/oauth/shopify/callback", () => {
       accessToken: "synthetic-access", refreshToken: "synthetic-refresh",
       tokenExpiresAt: expect.any(Date), refreshTokenExpiresAt: expect.any(Date),
     }));
+  });
+
+  it("does not issue a permanent token if a previous expiring grant exists", async () => {
+    vi.mocked(hmac.verifyShopifyQueryHmac).mockReturnValue(true);
+    vi.mocked(lifecycle.assertShopifyLegacyIssueSafe).mockRejectedValueOnce(new Error("expiring grant already exists"));
+    const state = oauthState.createShopifyOAuthState({ returnTo: "/integrations" });
+    const response = await GET(new NextRequest(
+      `https://adsecute.com/api/oauth/shopify/callback?code=abc&shop=test-shop.myshopify.com&state=${state}&hmac=ok&timestamp=1711939200`,
+    ));
+    expect(response.headers.get("location")).toContain("status=error");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(installContext.createShopifyInstallContext).not.toHaveBeenCalled();
   });
 
   it("does not persist a partial pair when the opt-in is on", async () => {

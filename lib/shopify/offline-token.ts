@@ -55,6 +55,7 @@ export async function refreshShopifyOfflineGrant(input: {
   if (!shop || shop !== input.shopDomain.toLowerCase()) {
     throw new Error("Shopify credential has an invalid shop domain.");
   }
+  const issuedNoEarlierThan = Date.now();
   const response = await fetch(SHOPIFY_CONFIG.tokenUrl(shop), {
     method: "POST",
     redirect: "error",
@@ -71,7 +72,7 @@ export async function refreshShopifyOfflineGrant(input: {
   if (!response.ok) {
     throw new Error(`Shopify offline credential refresh failed (HTTP ${response.status}).`);
   }
-  return parseShopifyExpiringOfflineGrant(await response.json());
+  return parseShopifyExpiringOfflineGrant(await response.json(), issuedNoEarlierThan);
 }
 
 /** Explicit per-install migration only. Original token remains stored until the
@@ -85,6 +86,7 @@ export async function exchangeLegacyShopifyOfflineGrant(input: {
   if (!shop || shop !== input.shopDomain.toLowerCase()) {
     throw new Error("Shopify credential has an invalid shop domain.");
   }
+  const issuedNoEarlierThan = Date.now();
   const response = await fetch(SHOPIFY_CONFIG.tokenUrl(shop), {
     method: "POST",
     redirect: "error",
@@ -104,5 +106,5 @@ export async function exchangeLegacyShopifyOfflineGrant(input: {
   if (!response.ok) {
     throw new Error(`Shopify offline migration failed (HTTP ${response.status}).`);
   }
-  return parseShopifyExpiringOfflineGrant(await response.json());
+  return parseShopifyExpiringOfflineGrant(await response.json(), issuedNoEarlierThan);
 }

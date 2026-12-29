@@ -16,7 +16,7 @@ import { verifyShopifyQueryHmac } from "@/lib/shopify/oauth-hmac";
 import { normalizeShopifyShopDomain } from "@/lib/shopify/shop-domain";
 import { validateShopifyOAuthCallbackState } from "@/lib/shopify/oauth-state";
 import { logRuntimeDebug } from "@/lib/runtime-logging";
-import { assertShopifyShopAvailableForIssue, withShopifyCredentialTransaction } from "@/lib/shopify/credential-lifecycle";
+import { assertShopifyShopAvailableForIssue, assertShopifyLegacyIssueSafe, withShopifyCredentialTransaction } from "@/lib/shopify/credential-lifecycle";
 import { parseShopifyExpiringOfflineGrant } from "@/lib/shopify/offline-token";
 
 /**
@@ -25,7 +25,7 @@ import { parseShopifyExpiringOfflineGrant } from "@/lib/shopify/offline-token";
  * Handles the OAuth redirect from Shopify:
  *   1. Validates the HMAC signature
  *   2. Validates the state parameter against the cookie when present
- *   3. Exchanges the authorization code for a permanent access token
+ *   3. Exchanges the authorization code for an offline access token
  *   4. Fetches shop metadata
  *   5. Either upserts the integration directly or stores a pending install context
  *   6. Redirects to onboarding / callback UI with status
@@ -88,6 +88,7 @@ export async function GET(request: NextRequest) {
   // New credential issuance remains opt-in until staging and duplicate-shop
   // ownership checks pass. An existing legacy grant is never exchanged here.
   const requestExpiring = process.env.SHOPIFY_EXPIRING_OFFLINE_TOKENS_ENABLED === "true";
+  let currencyToUpdate: { businessId: string; currency: string } | null = null;
   try {
     const exchangeAndPersist = async () => {
     if (requestExpiring) {
@@ -96,8 +97,11 @@ export async function GET(request: NextRequest) {
         if ("error" in access) throw new Error("Shopify workspace access could not be verified.");
       }
       await assertShopifyShopAvailableForIssue(shop, hasVerifiedState ? stateBusinessId : null);
+    } else {
+      await assertShopifyLegacyIssueSafe(shop);
     }
     // ── Exchange code for access token ───────────────
+    const issuedNoEarlierThan = Date.now();
     const tokenRes = await fetch(SHOPIFY_CONFIG.tokenUrl(shop), {
       method: "POST",
       headers: {
@@ -121,7 +125,7 @@ export async function GET(request: NextRequest) {
     }
 
     const expiringGrant = requestExpiring || tokenData.refresh_token != null || tokenData.expires_in != null
-      ? parseShopifyExpiringOfflineGrant(tokenData)
+      ? parseShopifyExpiringOfflineGrant(tokenData, issuedNoEarlierThan)
       : null;
     const accessToken: string = expiringGrant?.accessToken ?? tokenData.access_token;
     const grantedScopes: string = expiringGrant?.scopes ?? tokenData.scope ?? "";
@@ -184,13 +188,7 @@ export async function GET(request: NextRequest) {
           metadata,
         });
 
-        if (shopCurrency) {
-          try {
-            await updateBusinessCurrency(stateBusinessId, shopCurrency);
-          } catch (currencyErr) {
-            console.warn("[shopify-oauth-callback] Failed to sync shop currency (non-fatal):", currencyErr);
-          }
-        }
+        if (shopCurrency) currencyToUpdate = { businessId: stateBusinessId, currency: shopCurrency };
 
         logRuntimeDebug("shopify-oauth-callback", "integration_upserted", {
           businessId: stateBusinessId,
@@ -278,9 +276,18 @@ export async function GET(request: NextRequest) {
     }
     return response;
     };
-    return requestExpiring
-      ? await withShopifyCredentialTransaction(shop, exchangeAndPersist)
-      : await exchangeAndPersist();
+    const response = await withShopifyCredentialTransaction(shop, exchangeAndPersist);
+    // Best-effort metadata must never abort an already minted credential's
+    // transaction. The grant is durable before this optional write starts.
+    const committedCurrency = currencyToUpdate as { businessId: string; currency: string } | null;
+    if (committedCurrency) {
+      try {
+        await updateBusinessCurrency(committedCurrency.businessId, committedCurrency.currency);
+      } catch {
+        console.warn("[shopify-oauth-callback] Failed to sync shop currency (non-fatal)");
+      }
+    }
+    return response;
   } catch (err: unknown) {
     const message =
       err instanceof Error

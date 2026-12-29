@@ -26,7 +26,10 @@ async function main() {
              ic.token_expires_at, ic.refresh_token_expires_at,
              (SELECT count(*)::int FROM provider_connections peer
               WHERE peer.provider = 'shopify' AND peer.status = 'connected'
-                AND lower(peer.provider_account_id) = lower(pc.provider_account_id)) AS connections
+                AND lower(peer.provider_account_id) = lower(pc.provider_account_id)) AS connections,
+             (SELECT count(*)::int FROM shopify_install_contexts pending
+              WHERE lower(pending.shop_domain) = lower(pc.provider_account_id)
+                AND pending.expires_at > now()) AS pending_installs
       FROM provider_connections pc
       JOIN integration_credentials ic ON ic.provider_connection_id = pc.id
       WHERE pc.business_id = ${businessId} AND pc.provider = 'shopify'

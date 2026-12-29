@@ -23,8 +23,9 @@ A read-only preflight using the deployed runtime, never this cloud checkout:
 node --import tsx scripts/shopify-offline-token-migrate.ts --business-id=<id> --shop=<canonical.myshopify.com>
 ```
 
-Check status, generation, credential presence, both expiry fields, and `connections = 1`.
+Check status, generation, credential presence, both expiry fields, and `connections = 1`, `pending_installs = 0`.
 Do not migrate an installation with ambiguous ownership, an incomplete or unexpected credential, or active onboarding. Confirm the separate owner approval for that exact shop.
+Inventory external applications, merchant-operated scripts and scheduled workflows that may independently use the existing app credential. A legacy exchange invalidates the original token and can interrupt these clients even if their IP is allowed. Move each approved dependent workflow to the managed credential path, verify it, and record the owner's migration approval before exchange. Do not copy a live token into an external script.
 The operator can then request apply with the **exact** recorded `--expected-generation=<generation>:connected` and
 `--apply --confirm-invalidation=<same canonical shop>` on the same command.
 No bulk mode exists.
@@ -33,7 +34,10 @@ Shopify permanently invalidates the original offline token on this exchange. If 
 do not overwrite the original stored subject token, create a new connection, refresh a partially saved pair,
 or change the expected target. Shopify documents recovery by repeating the same migration request with original
 token/client credentials within seven days, until the issued pair is refreshed or otherwise retired.
-If recovery is not eligible, arrange an approved merchant reauthorization instead. Review the provider's response
+If recovery is not eligible, arrange an approved merchant reauthorization instead.
+For uncertain **refresh** (not legacy migration), Shopify's [resilient refresh behavior](https://shopify.dev/changelog/posts/more-resilient-refreshes-for-expiring-offline-access-tokens)
+allows the previous refresh credential until the replacement is first used, at most 30 days from its original first use and within its 90-day lifetime. Persist both returned tokens atomically before another request uses the new pair; if response or persistence fails, the next ordinary renewal uses the original stored token. Never aggressively retry or print either token.
+Credential exchange refuses to enter an outer database transaction, avoiding a second connection waiting on its caller's lock or rollback of unrelated work. Review the provider's response
 through authorized logs without copying credentials. No production exchanges were executed in developing this patch.
 
 ## Gate 3: verification

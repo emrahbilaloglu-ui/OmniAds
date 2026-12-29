@@ -1,5 +1,5 @@
 import { requireIntegrationSecretKey } from "@/lib/integration-secrets";
-import { getDb, runPinnedDbTransaction, withPinnedDbClient } from "@/lib/db";
+import { getDb, hasActiveDbTransaction, runPinnedDbTransaction, withPinnedDbClient } from "@/lib/db";
 import {
   getIntegration,
   providerConnectionGenerationTokenFromIntegration,
@@ -51,16 +51,22 @@ export async function resolveShopifyIntegration(businessId: string): Promise<Int
  * connection lock. This also serializes the pending-context handoff against a
  * new authorization exchange. Locks release at commit/rollback. */
 export async function withShopifyCredentialTransaction<T>(shopDomain: string, fn: () => Promise<T>): Promise<T> {
+  if (hasActiveDbTransaction()) {
+    throw new Error("Shopify credential exchange must start outside a caller database transaction.");
+  }
   return withPinnedDbClient((client) => runPinnedDbTransaction({
     client,
     timeoutMs: TRANSACTION_TIMEOUT_MS,
     lockTimeoutMs: LOCK_TIMEOUT_MS,
     fn: async () => {
       const sql = getDb();
+      // The provider fetch is bounded independently. A stalled process cannot
+      // hold this idle transaction indefinitely.
+      await sql.query("SET LOCAL idle_in_transaction_session_timeout = 35000");
       await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`shopify-offline:${shopDomain.toLowerCase()}`}, 0))`;
       return fn();
     },
-  }));
+  }), { timeoutMs: TRANSACTION_TIMEOUT_MS });
 }
 
 /** Do not permit issuing a pair for a shop bound to another workspace or an
@@ -82,6 +88,27 @@ export async function assertShopifyShopAvailableForIssue(shopDomain: string, all
   if (conflicts[0] || pending[0]) {
     throw new Error("A Shopify connection or pending install already exists. Complete it or reconnect from the intended workspace.");
   }
+}
+
+/** A stale rollout flag must never mint a legacy token for a shop already
+ * using an expiring pair. Check before provider issuance under the shop lock. */
+export async function assertShopifyLegacyIssueSafe(shopDomain: string): Promise<void> {
+  const sql = getDb();
+  const connected = await sql`
+    SELECT pc.id FROM provider_connections pc JOIN integration_credentials ic
+      ON ic.provider_connection_id = pc.id
+    WHERE pc.provider = 'shopify' AND pc.status = 'connected'
+      AND lower(pc.provider_account_id) = lower(${shopDomain})
+      AND (ic.refresh_token IS NOT NULL OR ic.token_expires_at IS NOT NULL OR ic.refresh_token_expires_at IS NOT NULL)
+    LIMIT 1
+  `;
+  const pending = await sql`
+    SELECT id FROM shopify_install_contexts
+    WHERE lower(shop_domain) = lower(${shopDomain}) AND expires_at > now()
+      AND (refresh_token IS NOT NULL OR token_expires_at IS NOT NULL OR refresh_token_expires_at IS NOT NULL)
+    LIMIT 1
+  `;
+  if (connected[0] || pending[0]) throw new Error("Shopify expiring credentials are already present; refusing legacy issuance.");
 }
 
 async function rotateUnderLock(businessId: string, shopDomain: string, migration?: { shopDomain: string; expectedGeneration: string }): Promise<IntegrationRow | null> {
@@ -121,6 +148,14 @@ async function rotateUnderLock(businessId: string, shopDomain: string, migration
       `;
       if (duplicates[0]) {
         throw new Error("Shopify shop is connected to multiple workspaces; refusing credential rotation until ownership is reconciled.");
+      }
+      if (migration) {
+        const pending = await sql`
+          SELECT id FROM shopify_install_contexts
+          WHERE lower(shop_domain) = lower(${current.provider_account_id}) AND expires_at > now()
+          LIMIT 1
+        `;
+        if (pending[0]) throw new Error("Shopify shop has an active onboarding context; refusing legacy migration.");
       }
       const generation = providerConnectionGenerationTokenFromIntegration(current);
       if (!generation || (!migration && !current.refresh_token)) {
@@ -190,8 +225,10 @@ export async function resolveBoundShopifyAccessToken(input: {
   connectionGeneration: string | null | undefined;
   accessToken: string;
 }): Promise<string> {
-  // Compatibility only for callers holding an older row/synthetic fixture.
-  if (!input.connectionGeneration) return input.accessToken;
+  // Production integration hydration always supplies the generation from the
+  // same joined connection/credential row. A missing generation cannot prove
+  // the long read still belongs to the same merchant grant.
+  if (!input.connectionGeneration) throw new Error("Shopify connection generation is unavailable.");
   const current = await resolveShopifyIntegration(input.businessId);
   if (!connected(current) ||
       current.provider_account_id !== input.shopDomain ||

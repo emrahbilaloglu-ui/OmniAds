@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   sql: vi.fn(),
   pinned: vi.fn(),
   transaction: vi.fn(),
+  activeTransaction: vi.fn(),
 }));
 vi.mock("@/lib/integrations", () => ({
   getIntegration: mocks.getIntegration,
@@ -17,6 +18,7 @@ vi.mock("@/lib/integrations", () => ({
 }));
 vi.mock("@/lib/db", () => ({
   getDb: () => mocks.sql,
+  hasActiveDbTransaction: mocks.activeTransaction,
   withPinnedDbClient: mocks.pinned,
   runPinnedDbTransaction: mocks.transaction,
 }));
@@ -24,7 +26,7 @@ vi.mock("@/lib/shopify/offline-token", () => ({
   refreshShopifyOfflineGrant: mocks.refresh,
   exchangeLegacyShopifyOfflineGrant: mocks.migrate,
 }));
-const { migrateApprovedShopifyInstallation, resolveShopifyIntegration, resolveBoundShopifyAccessToken } =
+const { migrateApprovedShopifyInstallation, resolveShopifyIntegration, resolveBoundShopifyAccessToken, assertShopifyLegacyIssueSafe } =
   await import("./credential-lifecycle");
 
 const shop = "fixture.myshopify.com";
@@ -41,6 +43,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv("INTEGRATION_TOKEN_ENCRYPTION_KEY", "synthetic-test-key");
   queued = Promise.resolve();
+  mocks.activeTransaction.mockReturnValue(false);
   row = {
     id: "connection", business_id: "biz", provider: "shopify", status: "connected",
     provider_account_id: shop, provider_account_name: "Fixture",
@@ -60,6 +63,7 @@ beforeEach(() => {
     await prior;
     try { return await fn(); } finally { release(); }
   });
+  Object.assign(mocks.sql, { query: vi.fn().mockResolvedValue([]) });
   mocks.sql.mockImplementation(async (sql: TemplateStringsArray) =>
     sql.join("?").includes("FOR UPDATE") ? [{ id: row.id }] : []);
   mocks.refresh.mockResolvedValue(grant);
@@ -83,6 +87,29 @@ describe("Shopify rotating offline credentials", () => {
       refreshTokenExpiresAt: grant.refreshTokenExpiresAt, expectedConnectionGeneration: "4:connected",
     });
     expect(result.map((value) => value?.access_token)).toEqual([grant.accessToken, grant.accessToken]);
+  });
+  it("refuses renewal in a caller transaction before acquiring another connection or sending a provider request", async () => {
+    mocks.activeTransaction.mockReturnValue(true);
+    await expect(resolveShopifyIntegration("biz")).rejects.toThrow("outside a caller database transaction");
+    expect(mocks.pinned).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+  it("fails closed on a missing long-read generation", async () => {
+    await expect(resolveBoundShopifyAccessToken({ businessId: "biz", shopDomain: shop, connectionGeneration: null, accessToken: "old-access" }))
+      .rejects.toThrow("generation is unavailable");
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+  it("retains and retries the old refresh token after loss of a refresh response or persistence failure", async () => {
+    mocks.refresh.mockRejectedValueOnce(new Error("response lost"));
+    await expect(resolveShopifyIntegration("biz")).rejects.toThrow("response lost");
+    expect(row.refresh_token).toBe("old-refresh");
+    mocks.persist.mockRejectedValueOnce(new Error("commit failed"));
+    await expect(resolveShopifyIntegration("biz")).rejects.toThrow("commit failed");
+    expect(row.refresh_token).toBe("old-refresh");
+    expect((await resolveShopifyIntegration("biz"))?.refresh_token).toBe("rotated-refresh");
+    expect(mocks.refresh.mock.calls).toEqual(Array.from({ length: 3 }, () => [{ shopDomain: shop, refreshToken: "old-refresh" }]));
+    expect((await resolveShopifyIntegration("biz"))?.access_token).toBe("rotated-access");
+    expect(mocks.refresh).toHaveBeenCalledTimes(3);
   });
   it("never auto-exchanges a permanent token", async () => {
     row = { ...row, token_expires_at: null, refresh_token: null, refresh_token_expires_at: null };
@@ -109,6 +136,21 @@ describe("Shopify rotating offline credentials", () => {
     await expect(migrateApprovedShopifyInstallation(input)).rejects.toThrow("not been enabled");
     vi.stubEnv("SHOPIFY_EXPIRING_OFFLINE_TOKENS_ENABLED", "true");
     await expect(migrateApprovedShopifyInstallation({ ...input, expectedGeneration: "3:connected" })).rejects.toThrow("generation changed");
+    expect(mocks.migrate).not.toHaveBeenCalled();
+  });
+  it("refuses legacy issuance when an expiring pair already exists", async () => {
+    mocks.sql.mockResolvedValueOnce([{ id: "existing" }]).mockResolvedValueOnce([]);
+    await expect(assertShopifyLegacyIssueSafe(shop)).rejects.toThrow("refusing legacy issuance");
+  });
+  it("refuses migration when an active pending install could be invalidated", async () => {
+    row = { ...row, token_expires_at: null, refresh_token: null, refresh_token_expires_at: null };
+    mocks.sql.mockImplementation(async (sql: TemplateStringsArray) => {
+      const text = sql.join("?");
+      return text.includes("FOR UPDATE") ? [{ id: row.id }] : text.includes("shopify_install_contexts") ? [{ id: "pending" }] : [];
+    });
+    vi.stubEnv("SHOPIFY_EXPIRING_OFFLINE_TOKENS_ENABLED", "true");
+    await expect(migrateApprovedShopifyInstallation({ businessId:"biz",shopDomain:shop,expectedGeneration:"4:connected" }))
+      .rejects.toThrow("active onboarding context");
     expect(mocks.migrate).not.toHaveBeenCalled();
   });
   it("retains the old credential on lost migration response and only retries the explicit same target", async () => {

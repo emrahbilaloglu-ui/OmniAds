@@ -1,5 +1,5 @@
 {
-  "manifestHash": "4c81b63ace2bdde0e38eff481d6dca59e5cc2f7850c12f712706e52a90671ceb",
+  "manifestHash": "491450c1275bd9f7023e16bbff5ae1ea4608cf9eaacbdaaa5d5d2b68353905c5",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -183,8 +183,12 @@
       "sha256": "a6c15cc4be30eff0eca55b698ffa9a4fb384b2d175fe613a0b8c0e88de616fd8"
     },
     {
+      "path": "app/admin/sync-health/legacy-page.tsx",
+      "sha256": "f138a3df27c29b6c6eb35619a7e975d1bca5a0092f0fc849cbf3051dcdd3a0bf"
+    },
+    {
       "path": "app/admin/system-capacity/legacy-page.tsx",
-      "sha256": "3e63aa58e451014fbb78a9040f9ae807244e7e35a270b9cab6b23211a34aeace"
+      "sha256": "1130f9c0d8fb9025d79697ac13eddcdd04a83cee69265321c0843e184b1d1c88"
     },
     {
       "path": "app/api/admin/businesses/[businessId]/route.ts",
@@ -475,6 +479,18 @@
       "sha256": "a2052c16d07a249e540775c31c519cb3e8ac1b974796caa7ee6bd28879119cd5"
     },
     {
+      "path": "app/api/oauth/sign-with-facebook/callback/route.ts",
+      "sha256": "3d2cd9a7ca6ce44bbb381cc2ca6c0f62daa72105f25e42d3f4e0706079d6dbd0"
+    },
+    {
+      "path": "app/api/oauth/sign-with-facebook/return-path.test.ts",
+      "sha256": "ff6e59ed9ca1d289b34de303865c98f8270bbf7f89b80337396ae88dfb39ecfb"
+    },
+    {
+      "path": "app/api/oauth/sign-with-facebook/start/route.ts",
+      "sha256": "9b3f660299f47df762224abce6f266bcfa1d27ff92755a60596b9032c21f898d"
+    },
+    {
       "path": "app/api/overview-summary/route.test.ts",
       "sha256": "3c5fef977184ea8008af3be23faaf7853358fc5003f748fadfcaab9797a1fdac"
     },
@@ -597,6 +613,14 @@
     {
       "path": "app/switch-business/[businessId]/route.ts",
       "sha256": "d205bc90d16df8095d3eb213d89a64f9133e9515d64f3f471bc554cd540f1c8f"
+    },
+    {
+      "path": "components/admin/sync-admission-evidence.test.tsx",
+      "sha256": "8f1bbc463126e06b765b79d07c271551121b6dbd0d15acaa3fdbd897146d7a51"
+    },
+    {
+      "path": "components/admin/sync-admission-evidence.tsx",
+      "sha256": "b7088c96e63fe58b001f0e21b846b11c36024d7bbabea17c6006606ef4503a21"
     },
     {
       "path": "components/business/RecentlyRemovedBusinesses.tsx",
@@ -1053,6 +1077,10 @@
     {
       "path": "docs/architecture/business-deletion-repair.md",
       "sha256": "972ca445e3c3d1d368cd78a5ec0320d578e862b0e33bace69bb45c4c8430167b"
+    },
+    {
+      "path": "docs/architecture/meta-marketing-write-qualification-2026-12.md",
+      "sha256": "2f5f08310586356f30660575f16caf131a4fd89f19fc7ca8b83393e0091690d3"
     },
     {
       "path": "docs/architecture/migration-replay-worker-recovery.md",
@@ -2224,7 +2252,7 @@
     },
     {
       "path": "lib/google-ads/query-builders.ts",
-      "sha256": "b60ff53852911763aacdab18f3698defcaae476f81144837e88c34d8073f49d3"
+      "sha256": "00703f1c2b83e0a29cdc585f8becfd72c1bd1befeaa508f8b493f22ceb645b7f"
     },
     {
       "path": "lib/google-ads/reporting-core.ts",
@@ -2232,11 +2260,11 @@
     },
     {
       "path": "lib/google-ads/reporting.test.ts",
-      "sha256": "defdf821ea5fd4549e6f9e96d11d409b2f5181d86ae29883f1191457744cf2fe"
+      "sha256": "77ae481328f7c898a5dcda35a300b57cc70385c9dfb13d562707e7c848443031"
     },
     {
       "path": "lib/google-ads/reporting.ts",
-      "sha256": "82f6b54580ade7092eb9b9502146f2a82f50eddc3ed0d39eb93acaa54c764bef"
+      "sha256": "f917a2adcdc109580b7b8a2ca0179ec85b1f7c09fe37a8040a2e65ad717724f4"
     },
     {
       "path": "lib/google-ads/warehouse.test.ts",

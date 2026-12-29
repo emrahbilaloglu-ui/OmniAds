@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import type { DbClient } from "@/lib/db";
-import { runAdCalibrationJob } from "@/lib/creative-decision-engine/jobs/ad-calibration-job";
+import { AD_CALIBRATION_JOB_NAME, computeNativeAdCalibrationCellSetHash, NATIVE_AD_CALIBRATION_CONTRACT_VERSION, runAdCalibrationJob } from "@/lib/creative-decision-engine/jobs/ad-calibration-job";
+import { AD_DECISIONS_JOB_NAME } from "@/lib/creative-decision-engine/jobs/ad-decisions-job";
+import { AD_DECISION_EVALUATION_CONTRACT_VERSION } from "@/lib/creative-decision-engine/evaluation-store";
+import { NATIVE_AD_ENGINE_VERSION } from "@/lib/creative-decision-engine/types";
 import {
   NATIVE_PUBLICATION_SURFACES,
   compareNativePublicationWithCalibration,
   readNativePublicationObservation,
+  verifyNativePublicationRead,
   type NativePublicationScope,
 } from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 
@@ -169,6 +173,154 @@ async function verifyCalibrationReceipt(client: Client) {
   }
 }
 
+async function insertReadFixture(client: Client, table: string, row: Record<string, unknown>) {
+  const keys = Object.keys(row);
+  assert([table, ...keys].every((name) => /^[a-z][a-z0-9_]*$/.test(name)));
+  await client.query(`INSERT INTO ${table} (${keys.join(",")}) VALUES (${keys.map((_, index) => `$${index + 1}`).join(",")})`, Object.values(row));
+}
+
+async function verifyReadAuthority(client: Client, peer: Client) {
+  const { rows: [clock] } = await client.query<{ as_of: string; cutoff: Date }>(`
+    SELECT to_char(statement_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS as_of,
+      statement_timestamp() AS cutoff`);
+  assert(clock);
+  const binding = await addBinding(client);
+  const scope = { ...binding, asOfDate: clock.as_of, cutoff: clock.cutoff.toISOString() };
+  await client.query("UPDATE provider_accounts SET timezone='UTC' WHERE id=$1::uuid", [binding.providerAccountRefId]);
+  await client.query(`
+    WITH manifests AS (
+      INSERT INTO meta_authoritative_source_manifests (business_id,business_ref_id,provider_account_ref_id,provider_account_id,day,surface,
+        account_timezone,source_kind,source_window_kind,run_id,fetch_status,completed_at,created_at,updated_at)
+      SELECT $1::text,$1::uuid,$2::uuid,$3,$4::date-n,'account_daily','UTC','finalize_day','historical',gen_random_uuid()::text,
+        'completed',close,close,close FROM generate_series(1,89) n
+      CROSS JOIN LATERAL (SELECT (($4::date-n+1)::timestamp AT TIME ZONE 'UTC') AS close) boundary
+      RETURNING *
+    ), slices AS (
+      INSERT INTO meta_authoritative_slice_versions (business_id,business_ref_id,provider_account_ref_id,provider_account_id,day,surface,manifest_id,
+        candidate_version,state,truth_state,validation_status,status,staged_row_count,source_run_id,published_at,created_at,updated_at)
+      SELECT business_id,business_ref_id,provider_account_ref_id,provider_account_id,day,g.surface,id,
+        1,'finalized_verified','finalized','passed','published',0,run_id,completed_at,completed_at,completed_at
+      FROM manifests CROSS JOIN unnest($5::text[]) AS g(surface) RETURNING *
+    ) INSERT INTO meta_authoritative_publication_pointers (business_id,business_ref_id,provider_account_ref_id,provider_account_id,day,surface,
+      active_slice_version_id,published_by_run_id,publication_reason,published_at,created_at,updated_at)
+    SELECT business_id,business_ref_id,provider_account_ref_id,provider_account_id,day,surface,id,source_run_id,'authoritative_finalize',
+      published_at,created_at,updated_at FROM slices`, [binding.businessId, binding.providerAccountRefId, binding.providerAccountId, scope.asOfDate, NATIVE_PUBLICATION_SURFACES]);
+
+  const db = queryClient(client);
+  const publication = await readNativePublicationObservation(db, scope);
+  assert.equal(publication.status, "observed");
+  assert(publication.surfaces.every((surface) => surface.finalized === 89 && surface.absent === 1));
+
+  const jobRunId = randomUUID(), calibrationId = randomUUID(), batchId = randomUUID(), cellId = randomUUID();
+  const evaluationId = randomUUID(), contextId = randomUUID(), providerAccountId = binding.providerAccountId;
+  const hash = "e".repeat(64);
+  const owner = { business_ref_id: binding.businessId, business_id: binding.businessId };
+  const account = { provider_account_ref_id: binding.providerAccountRefId, provider_account_id: providerAccountId };
+  const job = { ...owner, as_of_date: scope.asOfDate, engine_version: NATIVE_AD_ENGINE_VERSION,
+    status: "success", started_at: scope.cutoff, finished_at: scope.cutoff, row_count: 1 };
+  const source = { ...account, batch_id: batchId, generation_content_hash: hash, input_manifest_hash: hash,
+    source_manifest_hash: hash, cell_set_hash: computeNativeAdCalibrationCellSetHash([{
+      key: { businessId: binding.businessId, providerAccountRefId: binding.providerAccountRefId, providerAccountId,
+        accountTimezone: "UTC", accountCurrency: "USD", cellScope: "objective_cohort_context", objective: "sales",
+        cohort: "purchase", optimizationContext: "fixture" }, inputManifestHash: hash, sourceManifestHash: hash,
+    }]), source_publication: publication };
+  await insertReadFixture(client, "engine_v3_job_runs", { ...job, id: calibrationId, job_name: AD_CALIBRATION_JOB_NAME,
+    error_json: { metadata: { batches: [source] } } });
+  const parent = { ...owner, ...account, as_of_date: scope.asOfDate, as_of_cutoff: scope.cutoff,
+    computed_at: scope.cutoff, engine_version: NATIVE_AD_ENGINE_VERSION, policy_version: "publication-read-fixture", provider: "meta",
+    contract_version: NATIVE_AD_CALIBRATION_CONTRACT_VERSION, source_manifest_hash: hash, job_run_id: calibrationId };
+  const makeBatch = async (id: string, cell: string, generationHash: string, batchCutoff = scope.cutoff) => {
+    const clockBoundParent = { ...parent, as_of_cutoff: batchCutoff, computed_at: batchCutoff };
+    await insertReadFixture(client, "engine_v3_ad_account_calibration_batches", { ...clockBoundParent, id,
+      transaction_isolation: "repeatable read", source_mode: "current_transaction_snapshot",
+      source_provenance_json: { mode: "current_transaction_snapshot", transactionCutoff: batchCutoff,
+        transactionIsolation: "repeatable read", providerAccountRefId: binding.providerAccountRefId, providerAccountId },
+      expected_cell_count: 1, generation_content_hash: generationHash, input_manifest_hash: hash,
+      cell_set_hash: source.cell_set_hash, completeness_status: "writing" });
+    await insertReadFixture(client, "engine_v3_ad_account_calibration_daily", { ...clockBoundParent, id: cell, batch_id: id,
+      account_timezone: "UTC", account_currency: "USD", cell_scope: "objective_cohort_context", objective: "sales",
+      funnel_cohort: "purchase", optimization_context: "fixture", sample_window_start: scope.asOfDate,
+      sample_window_end: scope.asOfDate, sample_window_days: 1, source_ad_count: 1, source_day_count: 1,
+      eligible_ad_count: 1, mature_ad_count: 1, zero_conversion_ad_count: 0, account_cpa_sample_count: 1,
+      meta_attributed_aov_purchase_count_90d: 1, meta_attributed_revenue_90d: 100, meta_aov_quality: "low_sample",
+      funnel_calibration_json: {}, metric_sample_counts_json: {}, action_readiness_json: {}, quality_counts_json: {},
+      config_authority_counts_json: {}, quality_status: "low_sample", target_authority_status: "missing",
+      target_authority_hash: hash, batch_input_manifest_hash: hash, input_manifest_hash: hash });
+    await client.query("UPDATE engine_v3_ad_account_calibration_batches SET completeness_status='complete',completed_at=$2 WHERE id=$1", [id, batchCutoff]);
+  };
+  await makeBatch(batchId, cellId, hash);
+
+  const hydration = { ...account, expected_ad_count: 1, hydrated_ad_count: 1,
+    expected_manifest_hash: hash, hydrated_manifest_hash: hash, authoritative_for_prune: true };
+  const decision = { ...account, calibration_run_id: calibrationId, calibration_batch_id: batchId,
+    status: "matched", source_publication: publication };
+  const terminal = { metadata: { hydration_receipts: [hydration], source_publication_receipts: [decision] } };
+  await insertReadFixture(client, "engine_v3_job_runs", { ...job, id: jobRunId, job_name: AD_DECISIONS_JOB_NAME,
+    dependency_run_id: calibrationId, error_json: terminal });
+  const lineage = { ...owner, ...account, as_of_date: scope.asOfDate, engine_version: NATIVE_AD_ENGINE_VERSION,
+    scope_type: "account", scope_id: providerAccountId, job_run_id: jobRunId };
+  const builder = { ...lineage, contract_version: AD_DECISION_EVALUATION_CONTRACT_VERSION, evaluated_at: scope.cutoff };
+  const ad = { ...lineage, decision_entity_type: "ad", decision_entity_id: "fixture_ad_1", ad_id: "fixture_ad_1",
+    creative_id: "fixture_creative_1", raw_label: "keep", input_hash: hash, decision_hash: hash };
+  await insertReadFixture(client, "engine_v3_ad_decision_evaluation_contexts", { ...builder, id: contextId,
+    context_hash: hash, context_json: {}, account_profile_json: {}, data_health_json: {}, flags_json: {} });
+  await insertReadFixture(client, "engine_v3_ad_decision_evaluations", { ...builder, ...ad, id: evaluationId, context_id: contextId,
+    creative_input_json: {}, campaign_context_json: {}, prior_hysteresis_json: {}, decision_output_json: {} });
+  await insertReadFixture(client, "engine_v3_ad_decision_snapshots_daily", { ...ad, label: "keep", confidence: 40,
+    truth_source: "commercial_truth", effective_target_roas: 2, reason: "Owned publication read fixture",
+    calibration_row_id: cellId, evaluation_id: evaluationId, computed_at: scope.cutoff });
+
+  const read = (overrides: Partial<typeof scope> = {}) => verifyNativePublicationRead(db, { ...scope, ...overrides, jobRunId });
+  assert.equal(await read(), null, "current full account, publication, batch, and snapshot lineage must match");
+  assert.equal(await read({ providerAccountRefId: randomUUID() }), "native_publication_unavailable");
+  assert.equal(await read({ providerAccountId: "act_foreign" }), "native_publication_unavailable");
+  const updateTerminal = async (metadata: unknown) => client.query("UPDATE engine_v3_job_runs SET error_json=$2 WHERE id=$1", [jobRunId, { metadata }]);
+  await withRolledBack(client, async () => {
+    await updateTerminal({ hydration_receipts: [hydration] });
+    assert.equal(await read(), "native_publication_unverified", "legacy job cannot acquire authority from today's pointers");
+    await updateTerminal({ ...terminal.metadata, source_publication_receipts: {} });
+    assert.equal(await read(), "native_publication_unverified", "malformed metadata cannot leak a cast or array exception");
+    await updateTerminal({ ...terminal.metadata, source_publication_receipts: [decision, decision] });
+    assert.equal(await read(), "native_publication_unverified", "duplicate receipts cannot establish the scope");
+    await updateTerminal({ ...terminal.metadata, source_publication_receipts: [{ ...decision, calibration_batch_id: "forged" }] });
+    assert.equal(await read(), "native_publication_unverified", "a different batch cannot inherit the receipt");
+    await updateTerminal({ ...terminal.metadata, hydration_receipts: [{ ...hydration, expected_ad_count: 2 }] });
+    assert.equal(await read(), "native_publication_unverified", "incomplete snapshot scope cannot inherit the receipt");
+  });
+  await withRolledBack(client, async () => {
+    const otherCell = randomUUID();
+    const otherCutoff = new Date(clock.cutoff.getTime() + 1).toISOString();
+    await makeBatch(randomUUID(), otherCell, "f".repeat(64), otherCutoff);
+    await client.query("UPDATE engine_v3_ad_decision_snapshots_daily SET calibration_row_id=$2 WHERE job_run_id=$1", [jobRunId, otherCell]);
+    assert.equal(await read(), "native_publication_unverified", "a valid same-account cell in a different batch cannot inherit the original receipt");
+  });
+  await withRolledBack(client, async () => {
+    await client.query("DELETE FROM meta_authoritative_publication_pointers WHERE business_ref_id=$1 AND day=$2::date-89",
+      [scope.businessId, scope.asOfDate]);
+    const sparse = await readNativePublicationObservation(db, scope);
+    assert.equal(sparse.status, "observed");
+    await client.query("UPDATE engine_v3_job_runs SET error_json=$2 WHERE id=$1", [calibrationId,
+      { metadata: { batches: [{ ...source, source_publication: sparse }] } }]);
+    await updateTerminal({ ...terminal.metadata, source_publication_receipts: [{ ...decision, source_publication: sparse }] });
+    assert.equal(await read(), "native_publication_unavailable", "matching captured identities cannot authorize missing closed days");
+  });
+  await withRolledBack(client, async () => {
+    await insertReadFixture(client, "engine_v3_job_runs", { ...job, id: randomUUID(), job_name: AD_DECISIONS_JOB_NAME,
+      status: "failed", started_at: new Date(), finished_at: new Date() });
+    assert.equal(await read(), "native_publication_unverified", "a newer terminal generation removes the current claim");
+  });
+
+  await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  try {
+    assert.equal(await read(), null);
+    await peer.query(`UPDATE meta_authoritative_slice_versions SET validation_summary='{"changed":true}'::jsonb
+      WHERE business_ref_id=$1::uuid AND day=$2::date-1 AND surface='campaign_daily'`, [scope.businessId, scope.asOfDate]);
+    assert.equal(await read(), null, "a single MVCC snapshot keeps the proof it actually read");
+  } finally { await client.query("ROLLBACK"); }
+  assert.equal(await read(), "native_publication_changed", "changed publication is detected on the next authority read even with the same job marker");
+  console.log("[native-publication-authority-seam] PASS migrated current read, closed-day scope, exact batch and account, malformed/legacy receipts, newer terminal and concurrent publication changes");
+}
+
 export async function verifyNativePublicationAuthoritySeam(databaseUrl: string): Promise<void> {
   const url = new URL(databaseUrl);
   assert.equal(url.hostname, "127.0.0.1", "requires the dedicated loopback PostgreSQL instance");
@@ -281,6 +433,7 @@ export async function verifyNativePublicationAuthoritySeam(databaseUrl: string):
     assert.deepEqual(nextSnapshot.surfaces, baseline.surfaces, "equal publication counts do not mean identical proof");
     console.log("[native-publication-authority-seam] PASS real migrated PG16, three surfaces, closed dates, zero/absent/provisional coverage, scope refusal, stable clock-only republish and repeatable visibility");
     await verifyCalibrationReceipt(client);
+    await verifyReadAuthority(client, peer);
   } finally {
     await peer.end();
     await client.end();

@@ -1161,6 +1161,8 @@ describe("buildCreativeEvidenceWindowExactViewModel audit surface", () => {
   it.each([
     ["native_latest_account_manifest_incomplete_serving_last_successful_generation", "did not verify a complete generation"],
     ["native_engine_update_reconfirmation_pending", "prior-engine decisions are for review only"],
+    ["native_publication_changed", "Meta data changed after this decision was computed"],
+    ["native_publication_unavailable", "The selected Meta data could not be verified"],
   ])("explains retained review reason %s in buyer language", (reason, copy) => {
     const model = buildCreativeEvidenceWindowExactViewModel({
       decision: decisionFixture(),

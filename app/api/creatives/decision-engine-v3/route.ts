@@ -12,7 +12,7 @@ import {
   resolveEngineV3Flags,
   type EngineV3Flags,
 } from "@/lib/creative-decision-engine/feature-flags";
-import type { MetaCanonicalDecision } from "@/lib/meta/decisions-workspace-contract";
+import type { MetaCanonicalDecision, MetaDecisionSourceDegradation } from "@/lib/meta/decisions-workspace-contract";
 import {
   readMetaNativeCanonicalDecisionInventory,
   type MetaNativeDecisionGeneration,
@@ -32,6 +32,7 @@ export interface NativeAdDecisionServingResponse {
   engineVersion: string;
   dataSource: "native_persisted_generation";
   generation: Readonly<MetaNativeDecisionGeneration>;
+  sourceDegradation?: MetaDecisionSourceDegradation;
   inventory: {
     preFilterCount: number;
     selectedCount: number;
@@ -346,6 +347,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       inventory.items[0]?.sourceDecision.engineVersion ?? NATIVE_AD_ENGINE_VERSION,
     dataSource: "native_persisted_generation",
     generation: inventory.generation,
+    ...(inventory.sourceDegradation ? { sourceDegradation: inventory.sourceDegradation } : {}),
     inventory: {
       preFilterCount: inventory.generation.expectedAdCount,
       selectedCount: selectedItems.length,

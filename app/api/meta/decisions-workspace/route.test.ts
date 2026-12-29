@@ -44,6 +44,7 @@ const readModelMock = vi.hoisted(() => ({
   readMetaDecisionCampaignContextRows: vi.fn(),
   readMetaDecisionAdsetRoleRows: vi.fn(),
   readMetaDecisionsWorkspaceReadModel: vi.fn(),
+  recheckMetaDecisionsWorkspacePublication: vi.fn(),
 }));
 const governanceMock = vi.hoisted(() => ({
   readEffectiveMetaWriteGovernance: vi.fn(),
@@ -125,6 +126,8 @@ vi.mock("@/lib/meta/decisions-workspace-read-model", () => ({
     readModelMock.readMetaDecisionAdsetRoleRows,
   readMetaDecisionsWorkspaceReadModel:
     readModelMock.readMetaDecisionsWorkspaceReadModel,
+  recheckMetaDecisionsWorkspacePublication:
+    readModelMock.recheckMetaDecisionsWorkspacePublication,
 }));
 
 vi.mock("@/lib/meta/automation-control-plane", () => ({
@@ -399,6 +402,7 @@ describe("GET /api/meta/decisions-workspace", () => {
       status: "available",
       scope: { businessId: "biz_1", providerAccountId: "act_1" },
     });
+    readModelMock.recheckMetaDecisionsWorkspacePublication.mockImplementation(async (model) => model);
     readModelMock.readMetaDecisionCampaignContextRows.mockResolvedValue([]);
     readModelMock.readMetaDecisionAdsetRoleRows.mockResolvedValue([]);
     readModelMock.applyMetaExecutionGovernanceToReadModel.mockImplementation(
@@ -1228,6 +1232,123 @@ describe("GET /api/meta/decisions-workspace", () => {
       vi.unstubAllEnvs();
     }
   }, 30_000);
+
+  it("rechecks publication despite a warm cache, an unchanged job marker, and a later route dependency", async () => {
+    vi.stubEnv("VITEST", "");
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", undefined);
+    delete (globalThis as Record<string, unknown>).__omniadsServerCache;
+    assignmentsMock.getProviderAccountAssignments.mockResolvedValue({
+      id: "assignment_1",
+      business_id: "biz_1",
+      provider: "meta",
+      account_ids: ["act_1"],
+      created_at: "2026-07-01T00:00:00.000Z",
+      updated_at: "2026-07-01T00:00:00.000Z",
+    });
+    stubWorkspaceHttpUpstreams();
+    upstreamRouteMock.accountPulseGet.mockResolvedValue(jsonResponse(metaPulse()));
+    upstreamRouteMock.laneClassificationGet.mockResolvedValue(jsonResponse(metaLanePayload()));
+    const computedAt = new Date().toISOString();
+    const asOfDate = computedAt.slice(0, 10);
+    const jobRunId = "00000000-0000-4000-8000-000000000001";
+    const sql = mockDigestSql();
+    Object.assign(sql, { query: vi.fn(async (statement: string) => {
+      if (statement.includes("AS job_run_id")) return [{
+        job_run_id: jobRunId,
+        as_of_date: asOfDate,
+        status: "success",
+        finished_at: computedAt,
+        published_job_run_id: jobRunId,
+        published_status: "success",
+        published_updated_at: computedAt,
+      }];
+      if (statement.includes("AS latest_as_of")) return [{ latest_as_of: asOfDate }];
+      return [];
+    }) });
+    const { buildMetaDecisionPipelineHealth } = await vi.importActual<
+      typeof import("@/lib/meta/decision-pipeline-health")
+    >("@/lib/meta/decision-pipeline-health");
+    pipelineHealthMock.buildMetaDecisionPipelineHealth.mockImplementation(buildMetaDecisionPipelineHealth);
+    const availableModel = {
+      contractVersion: "meta-decisions-workspace.read.v5",
+      status: "available",
+      scope: { businessId: "biz_1", providerAccountId: "act_1" },
+      source: {
+        status: "available",
+        fallbackReason: null,
+        authority: "native_ad",
+        snapshotAsOf: asOfDate,
+        computedAt,
+        engineVersion: "native",
+        generation: { jobRunId, manifestHash: "a".repeat(64), expectedAdCount: 1 },
+      },
+    };
+    readModelMock.readMetaDecisionsWorkspaceReadModel.mockResolvedValue(availableModel);
+    const request = () => new NextRequest(
+      "http://localhost/api/meta/decisions-workspace?businessId=biz_1&providerAccountId=act_1",
+    );
+
+    try {
+      const initialResponse = await GET(request());
+      expect(initialResponse.status, JSON.stringify(await initialResponse.clone().json())).toBe(200);
+      expect(initialResponse.headers.get("cache-control")).toBe("private, max-age=0");
+      expect((await initialResponse.json()).system.pipelineHealth.executionReady).toBe(true);
+      expect((await GET(request())).status).toBe(200);
+      expect(readModelMock.readMetaDecisionsWorkspaceReadModel).toHaveBeenCalledTimes(1);
+
+      vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", "true");
+      const verified = await GET(request());
+      expect(verified.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+      expect((await verified.json()).system.pipelineHealth.executionReady).toBe(true);
+      expect(readModelMock.readMetaDecisionsWorkspaceReadModel).toHaveBeenCalledTimes(2);
+
+      const fallbackReason = "native_publication_changed";
+      let acknowledgeModel!: () => void;
+      const modelCaptured = new Promise<void>((resolve) => { acknowledgeModel = resolve; });
+      let releaseGovernance!: () => void;
+      const governanceBlocked = new Promise<void>((resolve) => { releaseGovernance = resolve; });
+      let publicationChanged = false;
+      const normalGovernance = governanceMock.readEffectiveMetaWriteGovernance.getMockImplementation()!;
+      governanceMock.readEffectiveMetaWriteGovernance.mockImplementationOnce(async () => {
+        await governanceBlocked;
+        publicationChanged = true;
+        return normalGovernance();
+      });
+      readModelMock.readMetaDecisionsWorkspaceReadModel.mockImplementationOnce(async () => {
+        acknowledgeModel();
+        return availableModel;
+      });
+      readModelMock.recheckMetaDecisionsWorkspacePublication.mockImplementationOnce(async (model) => {
+        expect(model.source.status).toBe("available");
+        return publicationChanged ? {
+          ...model,
+          source: { ...model.source, status: "unavailable", fallbackReason },
+        } : model;
+      });
+
+      const pending = GET(request());
+      await modelCaptured;
+      try {
+        expect(readModelMock.recheckMetaDecisionsWorkspacePublication).toHaveBeenCalledTimes(1);
+      } finally {
+        releaseGovernance();
+      }
+      const changedResponse = await pending;
+      expect(changedResponse.status).toBe(200);
+      const changedPayload = await changedResponse.json();
+      expect(changedPayload.decisionReadModel.source).toMatchObject({
+        status: "unavailable",
+        fallbackReason,
+      });
+      expect(changedPayload.system.pipelineHealth.executionReady).toBe(false);
+      expect(readModelMock.readMetaDecisionsWorkspaceReadModel).toHaveBeenCalledTimes(3);
+      expect(readModelMock.recheckMetaDecisionsWorkspacePublication).toHaveBeenCalledTimes(2);
+    } finally {
+      delete (globalThis as Record<string, unknown>).__omniadsServerCache;
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("reads decisions afresh when the native job marker query fails", async () => {
     vi.stubEnv("VITEST", "");

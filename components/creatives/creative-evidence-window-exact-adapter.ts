@@ -26,6 +26,7 @@ import {
   RETAINED_GENERATION_REVIEW_COPY,
 } from "@/components/meta/decision-center/meta-decision-center-exact-adapter";
 import {
+  isMetaDecisionPublicationRefusal,
   type MetaCanonicalDecision,
   type MetaDecisionConfigEvidenceRef,
   type MetaDecisionsWorkspaceReadModel,
@@ -1707,6 +1708,11 @@ function authorityRows(input: {
 function humanizeCode(value: string | null | undefined): string {
   const normalized = nonBlank(value);
   if (!normalized) return "";
+  if (isMetaDecisionPublicationRefusal(normalized)) {
+    return normalized === "native_publication_changed"
+      ? "Meta data changed after this decision was computed. Review only."
+      : "The selected Meta data could not be verified. Review only.";
+  }
   if (normalized === "native_latest_account_manifest_incomplete_serving_last_successful_generation") return "The latest run did not verify a complete generation for this account; these earlier decisions are for review only.";
   if (normalized === "native_engine_update_reconfirmation_pending") return "These prior-engine decisions are for review only; fresh confirmation under the new engine is required.";
   const spaced = normalized.replace(/_/g, " ");

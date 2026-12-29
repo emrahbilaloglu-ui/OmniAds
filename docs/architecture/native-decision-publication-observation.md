@@ -39,25 +39,47 @@ An SQL error during the opt-in observation follows the producer's existing
 rollback path. Any later activation needs a measured query budget and a
 policy for diagnostic timeouts.
 
-## Gates before enforcement or scheduling changes
+## Optional read enforcement
 
-1. Require identical current publication for every relevant account before
-   granting Creative Decisions or Briefing authority. Where legitimate,
-   preserve the immutable prior result as a read-only explanation. Carry the
-   fresh receipt into the request and cached result identity, and revalidate
-   cache hits. Older receipts without proof stay read-only once enforced.
-2. Bind the clicked job, snapshot, evaluation and decision hash for Creative
-   detail and action preflight. Recheck the exact click in pending action
+`ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED` defaults off. With the gate
+armed, the Creative Decisions, Workspace and Briefing readers compare the
+current publication in a single statement with the exact current generation,
+its matched calibration receipt and the selected account's persisted snapshot
+ownership. The immutable calibration batch, its recorded hashes and the cells
+actually linked to the snapshots must agree. Every closed provider-local day
+in the 90-day range needs all three finalized surfaces from a single manifest.
+A provisional open day is valid evidence of provisional state. The existing
+manifest, age, tenant and execution gates all still apply.
+
+The typed refusal distinguishes unavailable source proof, unverified stored
+lineage and a changed fingerprint. Existing snapshots can still explain the
+decision in review-only mode. A successful publication check never upgrades a
+decision that another gate has held. A legacy receipt cannot earn authority
+from the current pointers. Current detail requests bind the clicked job,
+snapshot, evaluation, physical account and both hashes, and recheck the source
+after reading the persisted evidence. Explicit historical lookups retain their
+archive contract.
+
+While the read gate is armed, Workspace and Inbox bypass their authority
+caches regardless of the job marker. Workspace and Briefing check again after
+their request fan-out and before building the decision response. A publish
+committing after the final read will be visible to the next request. Already
+rendered browser data remains a historical observation until refetched.
+
+## Remaining activation gates
+
+1. Recheck the exact clicked job, snapshot, evaluation and decision hash in
+   action preflight. Recheck the exact click in pending action
    claims and in native proposal projection, withdrawal and claim SQL. Compute
    each account/date proof once per operation. Preserve non-native/manual
    and unrelated budget or structure action contracts.
-3. Verify the same bound receipt again after the live provider read and
+2. Verify the same bound receipt again after the live provider read and
    durable attempt checks, immediately before any decision-origin provider
    POST. Exercise single, bulk and scheduled workflows with mock POSTs. If
    strict serialization is needed, separately review an account-scoped
    publication barrier shared by every relevant writer. A database check
    before remote dispatch cannot guarantee atomicity with that dispatch.
-4. Independently qualify receipt-aware canonical reuse, natural source
+3. Independently qualify receipt-aware canonical reuse, natural source
    refresh and capacity behavior before considering any cadence change.
    Legacy or unverified generations cannot be upgraded from current pointers
    or reconstructed timestamps. The existing ingestion, cadence and capacity

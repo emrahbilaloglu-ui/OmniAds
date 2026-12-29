@@ -1,4 +1,11 @@
 import type { DbClient } from "@/lib/db";
+import { AD_DECISION_EVALUATION_CONTRACT_VERSION } from "../evaluation-store";
+import { NATIVE_AD_ENGINE_VERSION } from "../types";
+import {
+  NATIVE_AD_DECISION_REUSE_ATTEMPT_JOB_NAME,
+  nativeGenerationReuseSlotStartSql,
+  nativeReuseCompletionReadSql,
+} from "./native-decision-reuse";
 
 export const NATIVE_PUBLICATION_OBSERVATION_CONTRACT = "native-selected-publication.v1";
 export const NATIVE_PUBLICATION_SURFACES = ["campaign_daily", "adset_daily", "ad_daily"] as const;
@@ -29,6 +36,16 @@ export type NativePublicationObservation = {
 
 export const nativePublicationReceiptsEnabled = () =>
   process.env.ENGINE_V3_NATIVE_PUBLICATION_RECEIPTS_ENABLED === "true";
+
+export const nativePublicationReadGateEnabled = () =>
+  process.env.ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED === "true";
+
+export type NativePublicationReadRefusal =
+  | "native_publication_unavailable"
+  | "native_publication_unverified"
+  | "native_publication_changed";
+
+type NativePublicationReadScope = Omit<NativePublicationScope, "cutoff"> & { jobRunId: string };
 
 type SelectedCalibrationBatch = {
   providerAccountRefId: string;
@@ -96,7 +113,8 @@ export function compareNativePublicationWithCalibration(
 export const READ_NATIVE_PUBLICATION_OBSERVATION_SQL = `
 WITH scope AS MATERIALIZED (
   SELECT b.business_id, b.provider_account_ref_id, b.provider_account_id,
-    $4::date AS as_of_date, $5::timestamptz AS cutoff
+    $4::date AS as_of_date, coalesce($5::timestamptz, statement_timestamp()) AS cutoff,
+    nullif(btrim(a.timezone), '') AS assigned_timezone
   FROM business_provider_accounts b
   JOIN provider_accounts a ON a.id = b.provider_account_ref_id
     AND a.provider = b.provider AND a.external_account_id = b.provider_account_id
@@ -112,7 +130,8 @@ WITH scope AS MATERIALIZED (
 ), timezone_names AS MATERIALIZED (
   SELECT name FROM pg_timezone_names
 ), chain AS (
-  SELECT s.business_id, s.provider_account_ref_id, s.provider_account_id, s.as_of_date,
+  SELECT s.business_id, s.provider_account_ref_id, s.provider_account_id, s.as_of_date, s.cutoff,
+    s.assigned_timezone, tz.name AS manifest_timezone,
     g.surface, g.ordinal, (s.as_of_date - offset_days.n)::date AS day,
     CASE
       WHEN p.id IS NULL THEN 'absent'
@@ -152,6 +171,18 @@ WITH scope AS MATERIALIZED (
   LEFT JOIN meta_authoritative_slice_versions v ON v.id = p.active_slice_version_id
   LEFT JOIN meta_authoritative_source_manifests m ON m.id = v.manifest_id
   LEFT JOIN timezone_names tz ON tz.name = m.account_timezone
+), closed_scope AS (
+  SELECT min(as_of_date) AS as_of_date, min(cutoff) AS cutoff,
+    min(manifest_timezone) FILTER (WHERE state = 'finalized') AS timezone
+  FROM chain
+  HAVING count(DISTINCT manifest_timezone) FILTER (WHERE state = 'finalized') = 1
+    AND (min(assigned_timezone) IS NULL OR min(assigned_timezone) = min(manifest_timezone) FILTER (WHERE state = 'finalized'))
+), closed_days AS (
+  SELECT chain.day,
+    count(*) = 3 AND bool_and(state = 'finalized') AND count(DISTINCT manifest_id) = 1 AS complete
+  FROM chain CROSS JOIN closed_scope scope
+  WHERE chain.day <= least(scope.as_of_date, (scope.cutoff AT TIME ZONE scope.timezone)::date - 1)
+  GROUP BY chain.day
 ), per_surface AS (
   SELECT business_id, provider_account_ref_id, provider_account_id, as_of_date, surface, ordinal,
     count(*) FILTER (WHERE state = 'finalized')::int AS finalized,
@@ -164,7 +195,8 @@ WITH scope AS MATERIALIZED (
   FROM chain
   GROUP BY business_id, provider_account_ref_id, provider_account_id, as_of_date, surface, ordinal
 )
-SELECT jsonb_agg(jsonb_build_object('surface', surface, 'finalized', finalized,
+SELECT (SELECT count(*) > 0 AND coalesce(bool_and(complete), false) FROM closed_days) AS complete_closed_coverage,
+  jsonb_agg(jsonb_build_object('surface', surface, 'finalized', finalized,
     'absent', absent, 'provisional', provisional, 'invalid', invalid) ORDER BY ordinal) AS surfaces,
   CASE WHEN count(*) = 3 AND bool_and(finalized > 0 AND invalid = 0) THEN
     encode(sha256(convert_to(jsonb_build_array('${NATIVE_PUBLICATION_OBSERVATION_CONTRACT}', business_id,
@@ -187,4 +219,135 @@ export async function readNativePublicationObservation(
   const fingerprint = surfaces.length > 0 && surfaces.every((item) => item.invalid === 0 && item.finalized > 0) &&
     isDigest(row?.fingerprint) ? row.fingerprint : null;
   return { contractVersion: NATIVE_PUBLICATION_OBSERVATION_CONTRACT, status: fingerprint ? "observed" : "unavailable", fingerprint, surfaces };
+}
+
+const NATIVE_DECISION_JOB = "engine_v3_native_ad_decisions_shadow_job";
+const NATIVE_CALIBRATION_JOB = "engine_v3_native_ad_calibration_shadow_job";
+const UUID_TEXT = "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$";
+const uuidText = new RegExp(UUID_TEXT);
+
+// This last read observes the current pointers and original receipts together.
+// A later request may see a different committed publication. This query
+// grants neither action authority nor a reservation on that later state.
+export const VERIFY_NATIVE_PUBLICATION_READ_SQL = `
+WITH publication AS MATERIALIZED (${READ_NATIVE_PUBLICATION_OBSERVATION_SQL}),
+generation AS (
+  SELECT d.* FROM engine_v3_job_runs d
+  WHERE d.id = $6::uuid AND d.business_ref_id = $1::uuid AND d.business_id = $1::text
+    AND d.as_of_date = $4::date AND d.engine_version = $7 AND d.job_name = '${NATIVE_DECISION_JOB}'
+    AND d.status = 'success' AND d.started_at <= statement_timestamp() AND d.finished_at <= statement_timestamp()
+), latest AS (
+  SELECT run.* FROM engine_v3_job_runs run
+  WHERE run.business_ref_id = $1::uuid AND run.business_id = $1::text
+    AND run.job_name IN ('${NATIVE_DECISION_JOB}', '${NATIVE_AD_DECISION_REUSE_ATTEMPT_JOB_NAME}')
+    AND run.as_of_date BETWEEN $4::date AND (statement_timestamp() AT TIME ZONE 'UTC')::date
+    AND run.started_at <= statement_timestamp() AND run.status <> 'running'
+    AND NOT (run.status = 'skipped' AND coalesce(run.error_message, '') ILIKE 'Advisory lock not acquired%'
+      AND EXISTS (SELECT 1 FROM engine_v3_job_runs holder
+        WHERE holder.business_ref_id = run.business_ref_id AND holder.business_id = run.business_id
+          AND holder.job_name = run.job_name AND holder.as_of_date = run.as_of_date AND holder.id <> run.id
+          AND holder.status IN ('success', 'failed') AND holder.started_at <= coalesce(run.finished_at,run.started_at)
+          AND holder.finished_at BETWEEN run.started_at AND statement_timestamp()))
+  ORDER BY run.as_of_date DESC, run.started_at DESC, run.id DESC LIMIT 1
+), current_generation AS (
+  SELECT g.* FROM generation g CROSS JOIN latest
+  WHERE latest.id = g.id OR (latest.job_name = '${NATIVE_AD_DECISION_REUSE_ATTEMPT_JOB_NAME}' AND EXISTS (
+    ${nativeReuseCompletionReadSql([
+      "g.id", "latest.id", "$1", "$7", nativeGenerationReuseSlotStartSql("latest.started_at"),
+      "statement_timestamp()", `'${AD_DECISION_EVALUATION_CONTRACT_VERSION}'`, "latest.dependency_run_id",
+    ])}
+  ))
+), scoped_receipts AS (
+  SELECT g.id, g.dependency_run_id,
+    ARRAY(SELECT r FROM jsonb_array_elements(CASE
+      WHEN jsonb_typeof(g.error_json#>'{metadata,source_publication_receipts}') = 'array'
+      THEN g.error_json#>'{metadata,source_publication_receipts}' ELSE '[]'::jsonb END) r
+      WHERE r->>'provider_account_ref_id' = $2::text OR r->>'provider_account_id' = $3) AS decision_receipts,
+    ARRAY(SELECT r FROM jsonb_array_elements(CASE
+      WHEN jsonb_typeof(g.error_json#>'{metadata,hydration_receipts}') = 'array'
+      THEN g.error_json#>'{metadata,hydration_receipts}' ELSE '[]'::jsonb END) r
+      WHERE r->>'provider_account_ref_id' = $2::text OR r->>'provider_account_id' = $3) AS hydration_receipts
+  FROM current_generation g
+), scoped_batch AS (
+  SELECT sr.*, run.error_json#>'{metadata,batches}' AS calibration_receipts,
+    b.id AS calibration_batch_id, b.generation_content_hash AS generation_hash, b.input_manifest_hash AS input_hash,
+    b.source_manifest_hash AS source_hash, b.cell_set_hash AS cell_hash
+  FROM scoped_receipts sr
+  JOIN engine_v3_job_runs run ON run.id = sr.dependency_run_id
+    AND run.business_ref_id = $1::uuid AND run.business_id = $1::text AND run.as_of_date = $4::date
+    AND run.engine_version = $7 AND run.job_name = '${NATIVE_CALIBRATION_JOB}' AND run.status = 'success'
+    AND run.started_at <= statement_timestamp() AND run.finished_at <= statement_timestamp()
+  JOIN engine_v3_ad_account_calibration_batches b ON b.id = CASE
+      WHEN sr.decision_receipts[1]->>'calibration_batch_id' ~ '${UUID_TEXT}'
+      THEN (sr.decision_receipts[1]->>'calibration_batch_id')::uuid END
+    AND b.business_ref_id = $1::uuid AND b.business_id = $1::text AND b.provider = 'meta'
+    AND b.provider_account_ref_id = $2::uuid AND b.provider_account_id = $3 AND b.as_of_date = $4::date
+    AND b.engine_version = $7 AND b.completeness_status = 'complete' AND b.completed_at <= run.finished_at
+), scope_ownership AS (
+  SELECT b.id, count(s.id)::int AS snapshot_count, count(c.id)::int AS calibrated_count,
+    bool_and(s.job_run_id = b.id AND (s.calibration_row_id IS NULL OR c.id IS NOT NULL)) AS owns_scope
+  FROM scoped_batch b
+  JOIN engine_v3_ad_decision_snapshots_daily s ON s.business_ref_id = $1::uuid AND s.business_id = $1::text
+    AND s.provider_account_ref_id = $2::uuid AND s.provider_account_id = $3 AND s.as_of_date = $4::date
+    AND s.engine_version = $7 AND s.scope_type = 'account' AND s.scope_id = $3
+    AND s.decision_entity_type = 'ad' AND s.decision_entity_id = s.ad_id
+  LEFT JOIN engine_v3_ad_account_calibration_daily c ON c.id = s.calibration_row_id AND c.batch_id = b.calibration_batch_id
+    AND c.business_ref_id = s.business_ref_id AND c.provider_account_ref_id = s.provider_account_ref_id
+    AND c.provider_account_id = s.provider_account_id AND c.as_of_date = s.as_of_date AND c.engine_version = s.engine_version
+  GROUP BY b.id
+)
+SELECT p.*, sr.dependency_run_id::text, sr.decision_receipts, sr.hydration_receipts,
+  b.calibration_receipts, b.calibration_batch_id::text, b.generation_hash, b.input_hash, b.source_hash, b.cell_hash,
+  o.snapshot_count, o.calibrated_count, o.owns_scope
+FROM publication p LEFT JOIN scoped_receipts sr ON true
+LEFT JOIN scoped_batch b ON b.id = sr.id LEFT JOIN scope_ownership o ON o.id = sr.id
+`;
+
+export async function verifyNativePublicationRead(
+  db: DbClient,
+  scope: NativePublicationReadScope,
+): Promise<NativePublicationReadRefusal | null> {
+  if (![scope.businessId, scope.providerAccountRefId, scope.jobRunId].every((value) => uuidText.test(value)) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(scope.asOfDate)) return "native_publication_unverified";
+  try {
+    const rows = await db.query(VERIFY_NATIVE_PUBLICATION_READ_SQL,
+      [scope.businessId, scope.providerAccountRefId, scope.providerAccountId, scope.asOfDate, null, scope.jobRunId, NATIVE_AD_ENGINE_VERSION]);
+    if (rows.length !== 1) return "native_publication_unavailable";
+    const [row] = rows;
+    const current = {
+      contractVersion: NATIVE_PUBLICATION_OBSERVATION_CONTRACT, status: "observed",
+      fingerprint: row.fingerprint, surfaces: row.surfaces,
+    } as const;
+    const currentFingerprint = readObservedFingerprint(current);
+    if (!currentFingerprint) return "native_publication_unavailable";
+    const receipt = oneScopedReceipt(row.decision_receipts, scope);
+    const hydration = oneScopedReceipt(row.hydration_receipts, scope);
+    if (receipt?.status !== "matched" || !row.dependency_run_id ||
+      receipt.calibration_run_id !== row.dependency_run_id || !row.calibration_batch_id ||
+      receipt.calibration_batch_id !== row.calibration_batch_id || hydration?.authoritative_for_prune !== true ||
+      !isDigest(hydration.expected_manifest_hash) || hydration.hydrated_manifest_hash !== hydration.expected_manifest_hash ||
+      !Number.isSafeInteger(hydration.expected_ad_count) || hydration.expected_ad_count !== hydration.hydrated_ad_count ||
+      hydration.expected_ad_count !== row.snapshot_count || row.owns_scope !== true ||
+      typeof row.calibrated_count !== "number" || row.calibrated_count <= 0) return "native_publication_unverified";
+
+    const boundFingerprint = readObservedFingerprint(receipt.source_publication);
+    const batch = oneScopedReceipt(row.calibration_receipts, scope);
+    if (!boundFingerprint || !batch || batch.batch_id !== row.calibration_batch_id ||
+      batch.input_manifest_hash !== row.input_hash || batch.source_manifest_hash !== row.source_hash ||
+      batch.cell_set_hash !== row.cell_hash || batch.generation_content_hash !== row.generation_hash ||
+      readObservedFingerprint(batch.source_publication) !== boundFingerprint) return "native_publication_unverified";
+    if (boundFingerprint !== currentFingerprint) return "native_publication_changed";
+    return row.complete_closed_coverage === true ? null : "native_publication_unavailable";
+  } catch {
+    return "native_publication_unavailable";
+  }
+}
+
+function oneScopedReceipt(value: unknown, scope: NativePublicationReadScope) {
+  if (!Array.isArray(value)) return null;
+  const matches = value.map(record).filter((row) =>
+    row?.provider_account_ref_id === scope.providerAccountRefId || row?.provider_account_id === scope.providerAccountId);
+  const [receipt] = matches;
+  return matches.length === 1 && receipt?.provider_account_ref_id === scope.providerAccountRefId &&
+    receipt?.provider_account_id === scope.providerAccountId ? receipt : null;
 }

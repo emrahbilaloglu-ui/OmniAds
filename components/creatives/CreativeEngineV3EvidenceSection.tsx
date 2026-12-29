@@ -8,6 +8,7 @@ import {
 } from "@/components/common/briefing/EvidenceAccordion";
 import type {
   DecisionEngineV3EvidenceResponse,
+  NativeAdDecisionEvidenceClick,
   NativeAdDecisionEvidenceResponse,
 } from "@/app/api/creatives/decision-engine-v3/evidence/route";
 
@@ -17,6 +18,8 @@ interface CreativeEngineV3EvidenceSectionProps {
   adId: string | null;
   creativeId?: string | null;
   open: boolean;
+  /** Immutable lineage carried by the current decision selected by the caller. */
+  clicked?: NativeAdDecisionEvidenceClick;
   /** Explicit history selection; never inferred from an unavailable current decision. */
   historical?: { jobRunId: string; evaluationId: string; asOfDate: string; engineVersion: string };
 }
@@ -27,6 +30,7 @@ export function CreativeEngineV3EvidenceSection({
   adId,
   creativeId,
   open,
+  clicked,
   historical,
 }: CreativeEngineV3EvidenceSectionProps) {
   const exactIdentityReady = Boolean(
@@ -39,9 +43,11 @@ export function CreativeEngineV3EvidenceSection({
       providerAccountId,
       adId,
       ...(historical ? ["historical", historical.jobRunId, historical.evaluationId, historical.asOfDate, historical.engineVersion] : []),
+      ...(!historical && clicked ? ["clicked", clicked.jobRunId, clicked.snapshotId, clicked.evaluationId,
+        clicked.providerAccountRefId, clicked.inputHash, clicked.decisionHash] : []),
     ],
     enabled: open && exactIdentityReady,
-    staleTime: 60_000,
+    staleTime: !historical && clicked ? 0 : 60_000,
     gcTime: 30 * 60 * 1000,
     refetchOnWindowFocus: false,
     retry: 1,
@@ -50,6 +56,7 @@ export function CreativeEngineV3EvidenceSection({
         businessId,
         providerAccountId: providerAccountId!,
         adId: adId!,
+        clicked,
         historical,
       }),
   });
@@ -172,6 +179,7 @@ async function fetchEngineV3Evidence(input: {
   businessId: string;
   providerAccountId: string;
   adId: string;
+  clicked?: NativeAdDecisionEvidenceClick;
   historical?: CreativeEngineV3EvidenceSectionProps["historical"];
 }): Promise<Exclude<DecisionEngineV3EvidenceResponse, { status: "unavailable" | "limited" }>> {
   const url = new URL(
@@ -187,6 +195,13 @@ async function fetchEngineV3Evidence(input: {
     url.searchParams.set("evaluationId", input.historical.evaluationId);
     url.searchParams.set("asOf", input.historical.asOfDate);
     url.searchParams.set("engineVersion", input.historical.engineVersion);
+  } else if (input.clicked) {
+    url.searchParams.set("clickedJobRunId", input.clicked.jobRunId);
+    url.searchParams.set("clickedSnapshotId", input.clicked.snapshotId);
+    url.searchParams.set("clickedEvaluationId", input.clicked.evaluationId);
+    url.searchParams.set("clickedProviderAccountRefId", input.clicked.providerAccountRefId);
+    url.searchParams.set("clickedInputHash", input.clicked.inputHash);
+    url.searchParams.set("clickedDecisionHash", input.clicked.decisionHash);
   }
 
   const response = await fetch(url.toString());
@@ -200,6 +215,17 @@ async function fetchEngineV3Evidence(input: {
   if (payload.status === "unavailable") throw new Error("Historical evidence is unavailable or failed integrity validation");
   if (payload.status === "limited") throw new Error("Historical archive request limit reached");
   if (input.historical && payload.status === "available") throw new Error("Current evidence cannot replace the requested historical generation");
+  const clicked = input.clicked;
+  if (clicked && payload.status === "available" && (payload.businessId !== input.businessId ||
+    payload.providerAccountId !== input.providerAccountId || payload.adId !== input.adId ||
+    payload.generation.jobRunId !== clicked.jobRunId || payload.lineage.jobRunId !== clicked.jobRunId ||
+    payload.generation.providerAccountRefId !== clicked.providerAccountRefId ||
+    payload.lineage.providerAccountRefId !== clicked.providerAccountRefId ||
+    payload.lineage.snapshot.id !== clicked.snapshotId || payload.lineage.evaluation.id !== clicked.evaluationId ||
+    payload.lineage.snapshot.inputHash !== clicked.inputHash || payload.lineage.evaluation.inputHash !== clicked.inputHash ||
+    payload.lineage.snapshot.decisionHash !== clicked.decisionHash || payload.lineage.evaluation.decisionHash !== clicked.decisionHash)) {
+    throw new Error("Current evidence lineage differs from the selected decision");
+  }
   if (payload.status === "historical_available" && (!input.historical || payload.providerAuthority !== false ||
     payload.currentDecisionEligible !== false || payload.reclaimEligible !== false ||
     payload.generation.businessId !== input.businessId || payload.generation.jobRunId !== input.historical.jobRunId ||

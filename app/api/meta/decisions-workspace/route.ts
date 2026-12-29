@@ -19,6 +19,7 @@ import {
   resolveMetaCredentials,
 } from "@/lib/api/meta";
 import { getDb, getDbRuntimeDiagnostics } from "@/lib/db";
+import { nativePublicationReadGateEnabled } from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import { readLatestNativeDecisionJobMarker } from "@/lib/meta/decision-job-marker";
 import { META_ACTION_DIGEST_ROW_CAP } from "./action-digest-window";
 import {
@@ -42,6 +43,7 @@ import {
   readMetaDecisionCampaignContextRows,
   readMetaDecisionAdsetRoleRows,
   readMetaDecisionsWorkspaceReadModel,
+  recheckMetaDecisionsWorkspacePublication,
   type MetaCurrentAdStatusSourceRow,
   type MetaDecisionCampaignContextSourceRow,
 } from "@/lib/meta/decisions-workspace-read-model";
@@ -1576,6 +1578,10 @@ async function readMetaDecisionsWorkspace(request: NextRequest) {
     return NextResponse.json({ error: "invalid_ad_page", message: "A valid source-bound decision page is required." }, { status: 400 });
   }
   const compactOsSurface = request.nextUrl.searchParams.get("surface") === "os";
+  const verifyNativePublication = nativePublicationReadGateEnabled();
+  const workspaceCacheControl = verifyNativePublication
+    ? "private, no-store, max-age=0"
+    : "private, max-age=0";
   // The full Decision Center payload also needs only the verified current-Ad
   // projection. `surface=os` controls response shape, not decision authority.
   const activeAdDecisions =
@@ -1975,10 +1981,12 @@ async function readMetaDecisionsWorkspace(request: NextRequest) {
         activeOnly: activeAdDecisions,
         generatedAt: requestGeneratedAt,
       });
+    // Source pointers can advance while the native job marker stays the same.
+    // With publication enforcement, run the authoritative read on every GET.
     const decisionRead =
       process.env.VITEST === "true" ||
       process.env.NODE_ENV === "test" ||
-      nativeDecisionMarkerReadFailed || freshAdPage || adCandidateOffset > 0
+      verifyNativePublication || nativeDecisionMarkerReadFailed || freshAdPage || adCandidateOffset > 0
         ? await loadDecisionRead()
         : (
             await getCachedValue({
@@ -2141,23 +2149,30 @@ async function readMetaDecisionsWorkspace(request: NextRequest) {
         status: decisionRead.status,
       });
     }
+    // A source publication can change during the route's independent reads.
+    // Finish those awaits before deriving the response's action controls.
+    const verifiedAssignedAccountStates = verifyNativePublication
+      ? await assignedAccountStatesPromise
+      : null;
+    const currentDecisionReadModel = verifyNativePublication
+      ? await recheckMetaDecisionsWorkspacePublication(decisionRead.model)
+      : decisionRead.model;
     if (adCandidateOffset > 0) {
-      if (decisionRead.model.status !== "available") {
+      if (currentDecisionReadModel.status !== "available") {
         return NextResponse.json({ error: "ad_page_unavailable", message: "The decision page could not be verified. Previously loaded decisions remain available." }, { status: 503 });
       }
-      if (decisionRead.model.queue.adCandidates?.selectionKey !== adSelectionKey) {
+      if (currentDecisionReadModel.queue.adCandidates?.selectionKey !== adSelectionKey) {
         return NextResponse.json({ error: "ad_population_changed", message: "Decision population changed. Return to the first page to read the new population." }, { status: 409 });
       }
     }
-
     const decisionBundleCompletedAt = performance.now();
     const pipelineHealth = buildMetaDecisionPipelineHealth({
       operational: operationalPipelineHealth,
-      decisionReadModel: decisionRead.model,
+      decisionReadModel: currentDecisionReadModel,
       now: requestEvaluatedAt,
     });
     const decisionReadModel = applyMetaExecutionGovernanceToReadModel({
-      model: decisionRead.model,
+      model: currentDecisionReadModel,
       governance: executionGovernance,
       pipeline: {
         verified: pipelineHealth.overall !== "unavailable",
@@ -2552,7 +2567,9 @@ async function readMetaDecisionsWorkspace(request: NextRequest) {
     // D078 R4: server-owned account-coverage evidence. Fail-closed: an
     // unreadable states read serves null (rendered unavailable), never an
     // invented single-account list.
-    const assignedAccountStates = await assignedAccountStatesPromise;
+    const assignedAccountStates = verifyNativePublication
+      ? verifiedAssignedAccountStates
+      : await assignedAccountStatesPromise;
 
     const payload: MetaDecisionsWorkspacePayload & {
       decisionReadModel: MetaDecisionsWorkspaceReadModel;
@@ -2749,14 +2766,14 @@ async function readMetaDecisionsWorkspace(request: NextRequest) {
       };
       return NextResponse.json(compactPayload, {
         headers: {
-          "Cache-Control": "private, max-age=0",
+          "Cache-Control": workspaceCacheControl,
           "Server-Timing": serverTiming,
         },
       });
     }
     return NextResponse.json(payload, {
       headers: {
-        "Cache-Control": "private, max-age=0",
+        "Cache-Control": workspaceCacheControl,
         "Server-Timing": serverTiming,
       },
     });

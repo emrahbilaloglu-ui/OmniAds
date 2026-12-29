@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { sanitizeNextPath } from "@/lib/auth-routing";
+import { META_CONFIG } from "@/lib/oauth/meta-config";
 
 /**
  * GET /api/oauth/sign-with-facebook/start
@@ -37,7 +38,7 @@ export async function GET(request: NextRequest) {
     state,
   });
 
-  const authorizationUrl = `https://www.facebook.com/v19.0/dialog/oauth?${params.toString()}`;
+  const authorizationUrl = `${META_CONFIG.authUrl}?${params.toString()}`;
 
   // Store state in httpOnly cookie for CSRF validation
   const response = NextResponse.redirect(authorizationUrl);

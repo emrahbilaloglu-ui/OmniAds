@@ -33,7 +33,7 @@ interface ShopifyGraphqlSubscription {
   }>;
 }
 
-const BILLING_API_VERSION = process.env.SHOPIFY_BILLING_API_VERSION ?? "2024-10";
+const BILLING_API_VERSION = process.env.SHOPIFY_BILLING_API_VERSION ?? "2026-04";
 
 const PLAN_PRICE_TO_ID: Record<string, PlanId> = {
   "39": "growth",
@@ -201,15 +201,13 @@ export async function checkSubscription(input: {
           test
           lineItems {
             plan {
-              ... on AppRecurringPricing {
-                pricingDetails {
-                  __typename
-                  ... on AppRecurringPricingDetails {
-                    interval
-                    price {
-                      amount
-                      currencyCode
-                    }
+              pricingDetails {
+                __typename
+                ... on AppRecurringPricing {
+                  interval
+                  price {
+                    amount
+                    currencyCode
                   }
                 }
               }

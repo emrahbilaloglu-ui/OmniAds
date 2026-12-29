@@ -487,6 +487,40 @@ describe("syncShopifyCommerceReports", () => {
     );
   });
 
+  it("continues independent orders coverage, never advances unsupported returns and avoids retrying that historical chunk", async () => {
+    process.env.SHOPIFY_HISTORICAL_SYNC_ENABLED = "true";
+    process.env.SHOPIFY_HISTORICAL_SYNC_CHUNKS_PER_RUN = "3";
+    vi.mocked(commerceSync.syncShopifyReturnsWindow).mockResolvedValue({
+      success: false,
+      reason: "returns_contract_unsupported",
+      returns: 0,
+      pages: 0,
+      maxUpdatedAt: null,
+    } as never);
+
+    const result = await syncShopifyCommerceReports("biz_1");
+
+    expect(result).toEqual(expect.objectContaining({
+      success: true,
+      orders: 4,
+      reconciliation: expect.objectContaining({ returnsSyncReason: "returns_contract_unsupported" }),
+      historical: expect.objectContaining({ orders: 12, returnPages: 0, chunks: 3 }),
+    }));
+    expect(commerceSync.syncShopifyReturnsWindow).toHaveBeenCalledTimes(2);
+    expect(commerceSync.syncShopifyOrdersWindow).toHaveBeenCalledTimes(4);
+    const writes = vi.mocked(syncState.upsertShopifySyncState).mock.calls.map(([row]) => row);
+    const returnWrites = writes.filter((row) => row.syncTarget.startsWith("commerce_returns"));
+    expect(returnWrites.some((row) => row.lastError === "returns_contract_unsupported")).toBe(true);
+    for (const row of returnWrites) {
+      expect(row.readyThroughDate ?? null).toBeNull();
+      expect(row.latestSuccessfulSyncWindowStart ?? null).toBeNull();
+      expect(row.latestSuccessfulSyncWindowEnd ?? null).toBeNull();
+      expect(row.latestSuccessfulSyncAt ?? null).toBeNull();
+      expect(row.cursorValue ?? null).toBeNull();
+    }
+    expect(writes.filter((row) => row.syncTarget === "commerce_orders_historical" && row.readyThroughDate)).toHaveLength(3);
+  });
+
   it("does not block historical orders backfill when read_returns is unavailable", async () => {
     process.env.SHOPIFY_HISTORICAL_SYNC_ENABLED = "true";
     process.env.SHOPIFY_HISTORICAL_SYNC_CHUNKS_PER_RUN = "1";

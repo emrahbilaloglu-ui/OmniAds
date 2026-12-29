@@ -99,7 +99,7 @@ function buildRolloutSummary(input: {
 
   const defaultCutoverReady = isShopifyDefaultCutoverEvidenceReady(input.status.reconciliation);
   const previewCanaryReady =
-    input.status.state === "ready" &&
+    (input.status.orderFinancialReady ?? input.status.state === "ready") &&
     (input.ledgerConsistency === null || input.ledgerConsistency.withinThreshold === true);
   const broaderLocalServingReady =
     previewCanaryReady || input.override?.mode === "force_warehouse";

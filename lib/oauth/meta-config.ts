@@ -23,9 +23,9 @@ export const META_CONFIG = {
     const base = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
     return `${base}/api/oauth/meta/callback`;
   },
-  authUrl: "https://www.facebook.com/v21.0/dialog/oauth",
-  tokenUrl: "https://graph.facebook.com/v21.0/oauth/access_token",
-  meUrl: "https://graph.facebook.com/v21.0/me",
+  authUrl: "https://www.facebook.com/v25.0/dialog/oauth",
+  tokenUrl: "https://graph.facebook.com/v25.0/oauth/access_token",
+  meUrl: "https://graph.facebook.com/v25.0/me",
   scopes: [
     "ads_read",
     "ads_management",

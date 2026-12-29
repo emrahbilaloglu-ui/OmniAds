@@ -49,6 +49,53 @@ describe("getShopifyStatus", () => {
     });
   });
 
+  it("does not treat retained historical return receipts as coverage after a contract refusal", async () => {
+    vi.mocked(integrations.getIntegrationMetadata).mockResolvedValue({
+      status: "connected", provider_account_id: "shop", scopes: "read_orders,read_all_orders,read_returns",
+    } as never);
+    const ready = { latestSyncStatus: "succeeded", latestSuccessfulSyncAt: new Date().toISOString(),
+      readyThroughDate: "2026-03-31", historicalTargetEnd: "2026-03-31" };
+    const refused = { ...ready, latestSyncStatus: "failed", lastError: "returns_contract_unsupported" };
+    vi.mocked(syncState.getShopifySyncState)
+      .mockResolvedValueOnce(ready as never).mockResolvedValueOnce(refused as never)
+      .mockResolvedValueOnce(ready as never).mockResolvedValueOnce(ready as never);
+    vi.mocked(warehouse.getShopifyServingState).mockResolvedValue(null as never);
+    vi.mocked(warehouse.listShopifyReconciliationRuns).mockResolvedValue([] as never);
+    vi.mocked(db.getDb).mockReturnValue(vi.fn()
+      .mockResolvedValueOnce([{ row_count: "10", first_date: "2026-03-01", last_date: "2026-03-31" }])
+      .mockResolvedValueOnce([{ row_count: "2" }]).mockResolvedValueOnce([{ row_count: "0" }]) as never);
+    const status = await getShopifyStatus({ businessId: "biz_1", startDate: "2026-03-01", endDate: "2026-03-31" });
+    expect(status.state).toBe("partial");
+    expect(status.orderFinancialReady).toBe(true);
+    expect(status.returnsWindowCoverage).toBe("unsupported");
+    expect(status.issues).toContain("Recent returns sync error: returns_contract_unsupported");
+    expect(status.issues).toContain("Historical Shopify returns backfill is not complete yet.");
+  });
+
+  it.each([
+    { orderError: null, expectedState: "stale" },
+    { orderError: "orders_auth_error", expectedState: "action_required" },
+  ])("classifies stale orders independently of return capability refusal ($expectedState)", async ({ orderError, expectedState }) => {
+    vi.mocked(integrations.getIntegrationMetadata).mockResolvedValue({
+      status: "connected", provider_account_id: "shop", scopes: "read_orders,read_all_orders,read_returns",
+    } as never);
+    const ready = { latestSyncStatus: "ready", readyThroughDate: "2026-03-31", historicalTargetEnd: "2026-03-31" };
+    vi.mocked(syncState.getShopifySyncState)
+      .mockResolvedValueOnce({ latestSyncStatus: orderError ? "failed" : "succeeded",
+        latestSuccessfulSyncAt: "2026-01-01T00:00:00Z", lastError: orderError } as never)
+      .mockResolvedValueOnce({ latestSyncStatus: "failed", lastError: "returns_contract_unsupported" } as never)
+      .mockResolvedValueOnce(ready as never).mockResolvedValueOnce(ready as never);
+    vi.mocked(warehouse.getShopifyServingState).mockResolvedValue(null as never);
+    vi.mocked(warehouse.listShopifyReconciliationRuns).mockResolvedValue([] as never);
+    vi.mocked(db.getDb).mockReturnValue(vi.fn()
+      .mockResolvedValueOnce([{ row_count: "10" }]).mockResolvedValueOnce([{ row_count: "2" }])
+      .mockResolvedValueOnce([{ row_count: "0" }]) as never);
+    const status = await getShopifyStatus("biz_1");
+    expect(status.state).toBe(expectedState);
+    expect(status.orderFinancialReady).toBe(false);
+    expect(status.returnsWindowCoverage).toBe("unsupported");
+  });
+
   it("reports partial when recent sync is healthy but historical backfill is incomplete", async () => {
     vi.mocked(integrations.getIntegrationMetadata).mockResolvedValue({
       status: "connected",
@@ -129,7 +176,7 @@ describe("getShopifyStatus", () => {
 
     expect(status.state).toBe("partial");
     expect(status.issues).toContain("Historical Shopify orders backfill has not produced state yet.");
-    expect(status.issues).toContain("Historical Shopify returns backfill has not produced state yet.");
+    expect(status.issues).toContain("Historical Shopify returns backfill is not complete yet.");
     expect(status.issues).toContain("Historical Shopify backfill is not complete yet.");
   });
 
@@ -287,7 +334,9 @@ describe("getShopifyStatus", () => {
       endDate: "2026-03-31",
     });
 
-    expect(status.state).toBe("ready");
+    expect(status.state).toBe("partial");
+    expect(status.orderFinancialReady).toBe(true);
+    expect(status.returnsWindowCoverage).toBe("unsupported");
     expect(status.issues).not.toContain("Shopify warehouse canary is blocked by trust checks.");
     expect(status.issues).not.toContain("Shopify warehouse canary trust is stale relative to recent sync.");
   });
@@ -339,12 +388,14 @@ describe("getShopifyStatus", () => {
       ignoreServingTrust: true,
     });
 
-    expect(status.state).toBe("ready");
+    expect(status.state).toBe("partial");
+    expect(status.orderFinancialReady).toBe(true);
+    expect(status.returnsWindowCoverage).toBe("unsupported");
     expect(status.issues).not.toContain("Shopify warehouse canary trust is stale relative to recent sync.");
     expect(status.issues).not.toContain("Shopify warehouse canary is blocked by trust checks.");
   });
 
-  it("treats unsupported returns as optional when core commerce readiness is healthy", async () => {
+  it("refuses legacy unavailable return coverage without a new refusal while core order readiness remains healthy", async () => {
     vi.mocked(integrations.getIntegrationMetadata).mockResolvedValue({
       status: "connected",
       provider_account_id: "test-shop.myshopify.com",
@@ -386,8 +437,11 @@ describe("getShopifyStatus", () => {
       endDate: "2026-03-31",
     });
 
-    expect(status.state).toBe("ready");
+    expect(status.state).toBe("partial");
+    expect(status.orderFinancialReady).toBe(true);
+    expect(status.returnsWindowCoverage).toBe("unsupported");
     expect(status.issues).not.toContain("Recent returns sync error: returns_api_unavailable");
+    expect(status.issues).toContain("Shopify return-event coverage is unavailable: returns_contract_unsupported.");
     expect(status.issues).not.toContain("Historical Shopify backfill is not complete yet.");
   });
 
@@ -514,7 +568,9 @@ describe("getShopifyStatus", () => {
       endDate: "2026-03-31",
     });
 
-    expect(status.state).toBe("ready");
+    expect(status.state).toBe("partial");
+    expect(status.orderFinancialReady).toBe(true);
+    expect(status.returnsWindowCoverage).toBe("unsupported");
     expect(status.issues).not.toContain(
       "Shopify warehouse canary trust no longer matches the latest sync watermark state."
     );
@@ -720,7 +776,9 @@ describe("getShopifyStatus", () => {
       endDate: "2026-03-31",
     });
 
-    expect(result.state).toBe("ready");
+    expect(result.state).toBe("partial");
+    expect(result.orderFinancialReady).toBe(true);
+    expect(result.returnsWindowCoverage).toBe("unsupported");
     expect(result.reconciliation).toEqual(
       expect.objectContaining({
         stableRunCount: 2,

@@ -4,7 +4,7 @@ import { getCachedReport, getReportingDateRangeKey } from "@/lib/reporting-cache
 import { logRuntimeInfo } from "@/lib/runtime-logging";
 
 const SHOPIFY_OVERVIEW_CACHE_TTL_MINUTES = 15;
-const SHOPIFY_ANALYTICS_API_VERSION = process.env.SHOPIFY_ANALYTICS_API_VERSION ?? "2025-10";
+const SHOPIFY_ANALYTICS_API_VERSION = process.env.SHOPIFY_ANALYTICS_API_VERSION ?? "2026-04";
 const SHOPIFY_OVERVIEW_REPORT_TYPE = "overview_shopify_orders_aggregate_v6";
 const SHOPIFY_ORDER_PAGE_SIZE = 250;
 const SHOPIFY_ORDER_PAGE_LIMIT = 40;

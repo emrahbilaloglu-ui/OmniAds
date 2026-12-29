@@ -591,8 +591,10 @@ export async function syncShopifyCommerceReports(
     });
 
     const result = {
-      success: true as const,
-      reason: "ok" as const,
+      // Orders and returns have independent receipts. A returns-only call
+      // must not report success if no return data was measured.
+      success: runOrdersRecent || returnsResult.success,
+      reason: !runOrdersRecent && !returnsResult.success ? returnsResult.reason : "ok",
       orders: ordersResult.orders,
       orderLines: ordersResult.orderLines,
       refunds: ordersResult.refunds,
@@ -634,6 +636,7 @@ export async function syncShopifyCommerceReports(
         },
         historicalTriggered: allowHistorical,
         returnsSyncReason: returnsResult.success ? null : returnsResult.reason,
+        returnsWindowMeasured: runReturnsRecent && returnsResult.success,
       },
     };
     logValidationPhase("recent_sync_succeeded", {
@@ -661,6 +664,7 @@ export async function syncShopifyCommerceReports(
       const runHistoricalReturns = hasShopifyScope(credentials.scopes, "read_returns");
       let historicalOrdersCursorValue = existingHistoricalOrdersState?.cursorValue ?? null;
       let historicalReturnsCursorValue = existingHistoricalReturnsState?.cursorValue ?? null;
+      let historicalReturnsBlocked = false;
       const maxHistoricalChunksPerRun = shopifyHistoricalChunksPerRun();
 
       for (let chunkIndex = 0; chunkIndex < maxHistoricalChunksPerRun; chunkIndex += 1) {
@@ -678,7 +682,7 @@ export async function syncShopifyCommerceReports(
           chunkDays: historical.chunkDays,
           existingCursorValue: historicalOrdersCursorValue,
         });
-        const returnsChunk = runHistoricalReturns
+        const returnsChunk = runHistoricalReturns && !historicalReturnsBlocked
           ? computeHistoricalChunk({
               targetStartDate: historical.targetStartDate,
               targetEndDate: historical.targetEndDate,
@@ -751,8 +755,10 @@ export async function syncShopifyCommerceReports(
               }),
         ]);
 
-        if (historicalOrdersResult.success && historicalReturnsResult.success) {
-          if (ordersChunk) {
+        const ordersChunkSucceeded = Boolean(ordersChunk && historicalOrdersResult.success);
+        const returnsChunkSucceeded = Boolean(returnsChunk && historicalReturnsResult.success);
+        if (ordersChunkSucceeded || returnsChunkSucceeded) {
+          if (ordersChunk && historicalOrdersResult.success) {
             await upsertShopifySyncState({
               businessId,
               providerAccountId: credentials.shopId,
@@ -783,7 +789,7 @@ export async function syncShopifyCommerceReports(
             });
             historicalOrdersCursorValue = ordersChunk.endDate;
           }
-          if (returnsChunk) {
+          if (returnsChunk && historicalReturnsResult.success) {
             await upsertShopifySyncState({
               businessId,
               providerAccountId: credentials.shopId,
@@ -809,8 +815,9 @@ export async function syncShopifyCommerceReports(
             historicalReturnsCursorValue = returnsChunk.endDate;
           }
 
-          const chunkStartDate = (ordersChunk ?? returnsChunk)!.startDate;
-          const chunkEndDate = (ordersChunk ?? returnsChunk)!.endDate;
+          const completedChunk = ordersChunkSucceeded ? ordersChunk! : returnsChunk!;
+          const chunkStartDate = completedChunk.startDate;
+          const chunkEndDate = completedChunk.endDate;
           historicalResult = historicalResult
             ? {
                 orders: historicalResult.orders + historicalOrdersResult.orders,
@@ -838,7 +845,8 @@ export async function syncShopifyCommerceReports(
                 chunkStartDate,
                 chunkEndDate,
               };
-        } else {
+        }
+        if (!historicalOrdersResult.success || !historicalReturnsResult.success) {
           if (ordersChunk && !historicalOrdersResult.success) {
             await upsertShopifySyncState({
               businessId,
@@ -865,7 +873,11 @@ export async function syncShopifyCommerceReports(
               lastError: historicalReturnsResult.reason,
             });
           }
-          break;
+          // Preserve independently verified order history when the separate
+          // return contract is blocked. Never advance a failed return cursor,
+          // and never repeat the same unsupported window in this run.
+          if (returnsChunk && !historicalReturnsResult.success) historicalReturnsBlocked = true;
+          if (!historicalOrdersResult.success || !ordersChunkSucceeded) break;
         }
       }
     }
@@ -952,7 +964,7 @@ export async function syncShopifyCommerceReports(
         syncTarget: "commerce_returns_recent",
         historicalTargetStart: existingReturnsState?.historicalTargetStart ?? window.startDate,
         historicalTargetEnd: existingReturnsState?.historicalTargetEnd ?? window.endDate,
-        readyThroughDate: window.endDate,
+        readyThroughDate: returnsResult.success ? window.endDate : null,
         cursorTimestamp:
           returnsResult.success
             ? returnsResult.maxUpdatedAt ?? `${window.endDate}T23:59:59.000Z`
@@ -968,11 +980,7 @@ export async function syncShopifyCommerceReports(
         latestSyncWindowStart: window.startDate,
         latestSyncWindowEnd: window.endDate,
         /*
-          Conditional, unlike `readyThroughDate` two fields up.
-
-          This single upsert serves both outcomes, and the returns row's
-          `readyThroughDate` is written even on failure — a pre-existing quirk
-          this change deliberately does not copy. A window is retained here only
+          This single upsert serves both outcomes. A window is retained here only
           when the pass that read it actually succeeded; otherwise the columns
           are left NULL and the upsert preserves whatever an earlier successful
           returns pass proved.

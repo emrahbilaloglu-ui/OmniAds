@@ -94,6 +94,10 @@ describe("getShopifyOverviewAggregate", () => {
       endDate: "2026-03-02",
     });
 
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://test-shop.myshopify.com/admin/api/2026-04/graphql.json",
+      expect.objectContaining({ method: "POST" }),
+    );
     expect(aggregate).toEqual({
       revenue: 300,
       grossRevenue: null,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { AlertTriangle, Database, HardDrive, RefreshCw, Server } from "lucide-react";
 import type {
   AdminDiskCapacity,
@@ -354,6 +355,8 @@ export default function AdminSystemCapacityPage() {
           </button>
         </div>
       </div>
+
+      <p className="rounded-xl border border-gray-200 bg-white px-5 py-3 text-sm text-gray-600">This status reflects physical disk telemetry, not logical sync admission. See <Link href="/admin/sync-health" className="font-medium text-indigo-700 underline">Sync health admission evidence</Link> for provider refusals.</p>
 
       {payload.nativeArchiveLifecycle ? (
         <div className="rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm">

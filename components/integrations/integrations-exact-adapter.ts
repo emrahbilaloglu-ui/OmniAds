@@ -325,7 +325,9 @@ export function shopifyFirstSyncSignals(
     // Shopify reports a ready-through date, not a day count: it can prove the
     // backfill finished but cannot say how far along an unfinished one is.
     backfillFraction: readyThrough && target ? (readyThrough >= target ? 1 : null) : null,
-    snapshotReady: status.state === "ready",
+    // The first order snapshot can land while independent return coverage is
+    // unsupported; do not leave the importer spinning forever.
+    snapshotReady: status.orderFinancialReady ?? status.state === "ready",
     connectedAt,
   };
 }

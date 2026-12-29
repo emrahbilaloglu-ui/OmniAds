@@ -4,6 +4,7 @@ import { findOrCreateFacebookUser } from "@/lib/account-store";
 import { listUserBusinesses } from "@/lib/access";
 import { logServerAuthEvent } from "@/lib/auth-diagnostics";
 import { sanitizeNextPath } from "@/lib/auth-routing";
+import { META_CONFIG } from "@/lib/oauth/meta-config";
 
 interface FacebookTokenResponse {
   access_token?: string;
@@ -90,7 +91,7 @@ export async function GET(request: NextRequest) {
     });
 
     const tokenRes = await fetch(
-      `https://graph.facebook.com/v19.0/oauth/access_token?${tokenParams.toString()}`,
+      `${META_CONFIG.tokenUrl}?${tokenParams.toString()}`,
     );
 
     const tokenData = (await tokenRes.json()) as FacebookTokenResponse;
@@ -119,7 +120,7 @@ export async function GET(request: NextRequest) {
     });
 
     const userInfoRes = await fetch(
-      `https://graph.facebook.com/me?${userInfoParams.toString()}`,
+      `${META_CONFIG.meUrl}?${userInfoParams.toString()}`,
     );
 
     if (!userInfoRes.ok) {

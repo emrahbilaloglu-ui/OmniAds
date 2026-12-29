@@ -1,5 +1,5 @@
 {
-  "manifestHash": "4c81b63ace2bdde0e38eff481d6dca59e5cc2f7850c12f712706e52a90671ceb",
+  "manifestHash": "acedc7a6301b266edcf43a801b685fae4cf30d862108bf56215531fbc2ff9314",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -183,8 +183,12 @@
       "sha256": "a6c15cc4be30eff0eca55b698ffa9a4fb384b2d175fe613a0b8c0e88de616fd8"
     },
     {
+      "path": "app/admin/sync-health/legacy-page.tsx",
+      "sha256": "f138a3df27c29b6c6eb35619a7e975d1bca5a0092f0fc849cbf3051dcdd3a0bf"
+    },
+    {
       "path": "app/admin/system-capacity/legacy-page.tsx",
-      "sha256": "3e63aa58e451014fbb78a9040f9ae807244e7e35a270b9cab6b23211a34aeace"
+      "sha256": "1130f9c0d8fb9025d79697ac13eddcdd04a83cee69265321c0843e184b1d1c88"
     },
     {
       "path": "app/api/admin/businesses/[businessId]/route.ts",
@@ -597,6 +601,14 @@
     {
       "path": "app/switch-business/[businessId]/route.ts",
       "sha256": "d205bc90d16df8095d3eb213d89a64f9133e9515d64f3f471bc554cd540f1c8f"
+    },
+    {
+      "path": "components/admin/sync-admission-evidence.test.tsx",
+      "sha256": "8f1bbc463126e06b765b79d07c271551121b6dbd0d15acaa3fdbd897146d7a51"
+    },
+    {
+      "path": "components/admin/sync-admission-evidence.tsx",
+      "sha256": "b7088c96e63fe58b001f0e21b846b11c36024d7bbabea17c6006606ef4503a21"
     },
     {
       "path": "components/business/RecentlyRemovedBusinesses.tsx",

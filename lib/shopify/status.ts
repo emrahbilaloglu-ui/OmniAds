@@ -14,6 +14,9 @@ export interface ShopifyStatusResponse {
     | "action_required"
     | "ready";
   connected: boolean;
+  /** Independent order/refund readiness; never certifies return-event coverage. */
+  orderFinancialReady?: boolean;
+  returnsWindowCoverage?: "unsupported";
   shopId: string | null;
   warehouse: {
     orderRowCount: number;
@@ -90,20 +93,11 @@ export function isShopifyDefaultCutoverEvidenceReady(
   );
 }
 
-function isOptionalReturnsSyncState(
-  syncState: Awaited<ReturnType<typeof getShopifySyncState>> | null
-) {
-  return (
-    syncState?.latestSyncStatus === "succeeded" ||
-    syncState?.latestSyncStatus === "ready" ||
-    syncState?.lastError === "returns_api_unavailable"
-  );
-}
-
 function shouldIgnoreReturnsBasis(
   syncState: Awaited<ReturnType<typeof getShopifySyncState>> | null
 ) {
-  return syncState == null || syncState.lastError === "returns_api_unavailable";
+  return syncState == null || syncState.lastError === "returns_api_unavailable" ||
+    syncState.lastError === "returns_contract_unsupported";
 }
 
 function hasScope(scopes: unknown, scope: string) {
@@ -378,35 +372,17 @@ export async function getShopifyStatus(
   const issues: string[] = [];
   const sync = { ordersRecent, returnsRecent, ordersHistorical, returnsHistorical };
   const hasReadAllOrdersScope = hasScope(integration.scopes, "read_all_orders");
-  const hasReadReturnsScope = hasScope(integration.scopes, "read_returns");
   const requiresHistoricalOrders = hasReadAllOrdersScope !== false;
-  const requiresHistoricalReturns = hasReadReturnsScope !== false;
 
+  // No supported independent return-window source exists in the current API.
+  // Neither retained success receipts nor scope grants certify return coverage,
+  // and a worker fence must not delay reporting this capability limitation.
   const recentHealthy =
     ordersRecent?.latestSyncStatus === "succeeded" &&
-    isFreshTimestamp(ordersRecent.latestSuccessfulSyncAt, 6) &&
-    (
-      returnsRecent == null ||
-      (
-        isOptionalReturnsSyncState(returnsRecent) &&
-        (
-          returnsRecent.lastError === "returns_api_unavailable" ||
-          isFreshTimestamp(returnsRecent.latestSuccessfulSyncAt, 6)
-        )
-      )
-    );
+    isFreshTimestamp(ordersRecent.latestSuccessfulSyncAt, 6);
 
   const ordersHistoricalReady =
     !requiresHistoricalOrders || syncStateCoversTarget(ordersHistorical);
-  const returnsContractUnsupported =
-    returnsRecent?.lastError === "returns_contract_unsupported" ||
-    returnsHistorical?.lastError === "returns_contract_unsupported";
-  const returnsHistoricalReady =
-    !requiresHistoricalReturns ||
-    (!returnsContractUnsupported &&
-      (returnsHistorical?.lastError === "returns_api_unavailable" ||
-        syncStateCoversTarget(returnsHistorical)));
-  const historicalReady = ordersHistoricalReady && returnsHistoricalReady;
   const ignoreServingTrust =
     typeof input !== "string" && input.ignoreServingTrust === true;
   const reconciliationTrustReady = hasFreshStableReconciliationTrust(reconciliation);
@@ -446,16 +422,9 @@ export async function getShopifyStatus(
   } else if (!ordersHistoricalReady) {
     issues.push("Historical Shopify orders backfill is not complete yet.");
   }
-  if (
-    requiresHistoricalReturns &&
-    !returnsHistorical &&
-    returnsRecent?.lastError !== "returns_api_unavailable"
-  ) {
-    issues.push("Historical Shopify returns backfill has not produced state yet.");
-  } else if (!returnsHistoricalReady) {
-    issues.push("Historical Shopify returns backfill is not complete yet.");
-  }
-  if (!historicalReady) {
+  issues.push("Shopify return-event coverage is unavailable: returns_contract_unsupported.");
+  issues.push("Historical Shopify returns backfill is not complete yet.");
+  if (!ordersHistoricalReady) {
     issues.push("Historical Shopify backfill is not complete yet.");
   }
   if (
@@ -504,20 +473,23 @@ export async function getShopifyStatus(
     ignoreServingTrust ||
     reconciliation?.defaultCutoverEligible === true;
 
+  const orderFinancialReady =
+    warehouse.orderRowCount > 0 && recentHealthy && ordersHistoricalReady &&
+    servingTrustReady && defaultCutoverReady;
   const state: ShopifyStatusResponse["state"] =
     warehouse.orderRowCount <= 0
       ? "syncing"
-      : recentHealthy && historicalReady && servingTrustReady && defaultCutoverReady
-        ? "ready"
-        : recentHealthy
-          ? "partial"
-          : issues.some((issue) => issue.toLowerCase().includes("error"))
-            ? "action_required"
-            : "stale";
+      : recentHealthy
+        ? "partial"
+        : issues.some((issue) => issue.toLowerCase().includes("error"))
+          ? "action_required"
+          : "stale";
 
   return {
     state,
     connected: true,
+    orderFinancialReady,
+    returnsWindowCoverage: "unsupported",
     shopId: integration.provider_account_id,
     warehouse,
     sync,

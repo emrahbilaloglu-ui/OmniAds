@@ -596,11 +596,11 @@ export async function GET(request: NextRequest) {
     (point) => point.grossRevenue ?? 0
   );
   const shopifyReturnEventsSeries = toSparklineSeries(
-    currentShopify?.dailyTrends ?? [],
+    (currentShopify?.dailyTrends ?? []).filter((point) => point.returnEvents != null),
     (point) => point.returnEvents ?? 0
   );
   const shopifyReturnRateSeries = toPercentSparklineSeries(
-    currentShopify?.dailyTrends ?? [],
+    (currentShopify?.dailyTrends ?? []).filter((point) => point.returnEvents != null),
     (point) => point.returnEvents ?? 0,
     (point) => point.purchases ?? 0
   );
@@ -699,8 +699,20 @@ export async function GET(request: NextRequest) {
     grossSalesPrevious !== null && grossSalesPrevious > 0 && refundedRevenuePrevious !== null
       ? (refundedRevenuePrevious / grossSalesPrevious) * 100
       : null;
-  const returnEventsCurrent = currentShopify?.returnEvents ?? null;
-  const returnEventsPrevious = previousShopify?.returnEvents ?? null;
+  const currentReturnCoverageUnsupported =
+    currentShopifyResult.status === "fulfilled" &&
+    currentShopifyResult.value?.serving?.returnsWindowCoverage === "unsupported";
+  const previousReturnCoverageUnsupported =
+    previousShopifyResult.status === "fulfilled" &&
+    previousShopifyResult.value?.serving?.returnsWindowCoverage === "unsupported";
+  const returnEventsCurrent = currentReturnCoverageUnsupported ? null : currentShopify?.returnEvents ?? null;
+  const returnEventsPrevious = previousReturnCoverageUnsupported ? null : previousShopify?.returnEvents ?? null;
+  const returnMetricSource = currentReturnCoverageUnsupported
+    ? { key: "shopify_unavailable", label: "Shopify" }
+    : selectedShopifyMetricSource;
+  const returnMetricHelper = currentReturnCoverageUnsupported
+    ? tr("Shopify return-event coverage is unavailable.", "Shopify iade olayı kapsamı kullanılamıyor.")
+    : shopifyStoreMetricHelper;
   const returnRateCurrent =
     currentShopify?.purchases !== null &&
     currentShopify?.purchases !== undefined &&
@@ -952,10 +964,10 @@ export async function GET(request: NextRequest) {
       value: returnEventsCurrent,
       previousValue: returnEventsPrevious,
       unit: "count",
-      sourceKey: selectedShopifyMetricSource.key,
-      sourceLabel: selectedShopifyMetricSource.label,
-      helperText: shopifyStoreMetricHelper,
-      sparklineData: shopifyReturnEventsSeries,
+      sourceKey: returnMetricSource.key,
+      sourceLabel: returnMetricSource.label,
+      helperText: returnMetricHelper,
+      sparklineData: currentReturnCoverageUnsupported ? [] : shopifyReturnEventsSeries,
       compareMode,
       icon: "activity",
     }),
@@ -966,10 +978,10 @@ export async function GET(request: NextRequest) {
       value: returnRateCurrent,
       previousValue: returnRatePrevious,
       unit: "percent",
-      sourceKey: selectedShopifyMetricSource.key,
-      sourceLabel: selectedShopifyMetricSource.label,
-      helperText: shopifyStoreMetricHelper,
-      sparklineData: shopifyReturnRateSeries,
+      sourceKey: returnMetricSource.key,
+      sourceLabel: returnMetricSource.label,
+      helperText: returnMetricHelper,
+      sparklineData: currentReturnCoverageUnsupported ? [] : shopifyReturnRateSeries,
       compareMode,
       icon: "target",
     }),

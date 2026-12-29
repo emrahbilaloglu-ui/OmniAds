@@ -693,6 +693,28 @@ describe("GET /api/overview-summary", () => {
     expect(overviewSummarySupport.getGa4LtvSnapshot).not.toHaveBeenCalled();
   });
 
+  it("reports unmeasured return event metrics as unavailable while preserving refunds", async () => {
+    const prior = await overviewService.getShopifyOverviewServingData({} as never);
+    vi.mocked(overviewService.getShopifyOverviewServingData).mockResolvedValue({
+      ...prior,
+      serving: { ...prior.serving, returnsWindowCoverage: "unsupported" },
+    } as never);
+    const response = await GET(new NextRequest(
+      "http://localhost:3000/api/overview-summary?businessId=biz_1&startDate=2026-03-01&endDate=2026-03-30&compareMode=none"
+    ) as never);
+    const { summary } = await response.json();
+    expect(response.status).toBe(200);
+    for (const id of ["store-return-events", "store-return-rate"]) {
+      expect(summary.storeMetrics.find((metric: { id: string }) => metric.id === id)).toEqual(
+        expect.objectContaining({
+          value: null, status: "unavailable", sparklineData: [],
+          dataSource: { key: "shopify_unavailable", label: "Shopify" },
+        }),
+      );
+    }
+    expect(summary.storeMetrics.find((metric: { id: string }) => metric.id === "store-refunded-revenue").value).toBe(40);
+  });
+
   it("uses Shopify conversion and customer values without rescaling percentages", async () => {
     vi.mocked(businessCommercial.getBusinessCommercialTruthSnapshot).mockRejectedValue(
       new Error("commercial truth unavailable")

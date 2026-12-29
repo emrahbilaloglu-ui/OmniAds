@@ -105,9 +105,11 @@ describe("getShopifyOverviewReadCandidate", () => {
     expect(candidate.canServeWarehouse).toBe(false);
   });
 
-  it("prefers ledger truth even when warehouse canary is disabled", async () => {
+  it("prefers verified order ledger with unsupported returns even when warehouse canary is disabled", async () => {
     vi.mocked(status.getShopifyStatus).mockResolvedValue({
-      state: "ready",
+      state: "partial",
+      orderFinancialReady: true,
+      returnsWindowCoverage: "unsupported",
       connected: true,
       shopId: "shop",
       warehouse: null,
@@ -180,6 +182,8 @@ describe("getShopifyOverviewReadCandidate", () => {
     expect(result.decisionReasons).toEqual([]);
     expect(result.servingMetadata.source).toBe("ledger");
     expect(result.servingMetadata.trustState).toBe("trusted");
+    expect(result.servingMetadata.returnsWindowCoverage).toBe("unsupported");
+    expect(result.servingMetadata.coverageStatus).toBe("recent_only");
     expect(result.servingMetadata.productionMode).toBe("auto");
     expect(warehouseState.getShopifyServingState).not.toHaveBeenCalled();
     expect(status.getShopifyStatus).toHaveBeenCalledWith({
@@ -200,6 +204,29 @@ describe("getShopifyOverviewReadCandidate", () => {
       startDate: "2026-03-01",
       endDate: "2026-03-31",
     });
+  });
+
+  it("keeps persisted order financial trust but removes old complete return coverage before sync", async () => {
+    vi.mocked(warehouseState.getShopifyServingState).mockResolvedValue({
+      preferredSource: "ledger",
+      trustState: "trusted",
+      canServeWarehouse: true,
+      canaryEnabled: true,
+      coverageStatus: "recent_ready",
+      productionMode: "auto",
+      assessedAt: new Date().toISOString(),
+      decisionReasons: [],
+    } as never);
+    const result = await getShopifyOverviewSummaryReadCandidate({
+      businessId: "biz_1", startDate: "2026-03-01", endDate: "2026-03-31",
+    });
+    expect(result.preferredSource).toBe("ledger");
+    expect(result.ledger?.revenue).toBe(1001);
+    expect(result.ledger?.refundedRevenue).toBe(19);
+    expect(result.status.state).toBe("partial");
+    expect(result.servingMetadata.returnsWindowCoverage).toBe("unsupported");
+    expect(result.servingMetadata.coverageStatus).toBe("recent_only");
+    expect(overview.getShopifyOverviewAggregate).not.toHaveBeenCalled();
   });
 
   it("accepts customer-event coverage only for the active Shopify account", async () => {

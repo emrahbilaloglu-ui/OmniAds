@@ -14,8 +14,11 @@ The independent return-updated window now refuses locally. Numeric sync
 counters remain rows written, with `returnsSyncReason` and
 `returnsWindowMeasured` distinguishing incomplete data. We do not advance
 return coverage/cursors when refused; independently successful order
-history can continue. Existing return records are not erased. A previously
-retained false receipt cannot certify coverage after a contract refusal.
+history can continue. Existing return records are not erased. Previously
+retained success or unavailable receipts cannot certify coverage, even before a
+new sync records a refusal. Order financial readiness is reported separately;
+existing validated order/ledger routes still serve financial facts under their
+original trust gates. Unmeasured return counts and their trends are unavailable.
 The financial refund facts are independently obtained from the order
 payload and remain unchanged; nonfinancial return-event coverage must
 not be read as complete.

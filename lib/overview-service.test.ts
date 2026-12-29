@@ -1184,7 +1184,7 @@ describe("overview-service canonical orchestration", () => {
           grossRevenue: 37827.13,
           refundedRevenue: 1381.14,
           purchases: 158,
-          returnEvents: 0,
+          returnEvents: 5,
           averageOrderValue: 239.41,
           daily: [
             {
@@ -1193,7 +1193,7 @@ describe("overview-service canonical orchestration", () => {
               refundedRevenue: 0,
               netRevenue: 2487.4,
               orders: 11,
-              returnEvents: 0,
+              returnEvents: 2,
             },
           ],
         },
@@ -1204,6 +1204,7 @@ describe("overview-service canonical orchestration", () => {
           fallbackReason: "range_serving_state_unavailable",
           lastSyncedAt: null,
           coverageStatus: "unknown",
+          returnsWindowCoverage: "unsupported",
           productionMode: "auto",
           pendingRepair: false,
           pendingRepairStartedAt: null,
@@ -1227,6 +1228,9 @@ describe("overview-service canonical orchestration", () => {
 
     expect(result.aggregate?.revenue).toBe(36445.99);
     expect(result.aggregate?.purchases).toBe(158);
+    expect(result.aggregate?.refundedRevenue).toBe(1381.14);
+    expect(result.aggregate?.returnEvents).toBeNull();
+    expect(result.aggregate?.dailyTrends[0]?.returnEvents).toBeNull();
     expect(result.serving.source).toBe("warehouse");
     expect(result.serving.trustState).toBe("live_fallback");
   });

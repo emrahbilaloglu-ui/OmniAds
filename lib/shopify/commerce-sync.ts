@@ -10,7 +10,6 @@ import {
   upsertShopifyOrders,
   upsertShopifyOrderTransactions,
   upsertShopifyRefunds,
-  upsertShopifyReturns,
   upsertShopifySalesEvents,
 } from "@/lib/shopify/warehouse";
 import type {
@@ -36,20 +35,12 @@ function shopifyOrdersMaxPagesPerWindow() {
   return getPositiveIntegerEnv("SHOPIFY_ORDERS_MAX_PAGES_PER_WINDOW", 20);
 }
 
-function shopifyReturnsMaxPagesPerWindow() {
-  return getPositiveIntegerEnv("SHOPIFY_RETURNS_MAX_PAGES_PER_WINDOW", 20);
-}
-
 function boundedPositiveIntegerEnv(name: string, fallback: number, max: number) {
   return Math.min(getPositiveIntegerEnv(name, fallback), max);
 }
 
 function shopifyOrdersPageSize() {
   return boundedPositiveIntegerEnv("SHOPIFY_ORDERS_PAGE_SIZE", 250, 250);
-}
-
-function shopifyReturnsPageSize() {
-  return boundedPositiveIntegerEnv("SHOPIFY_RETURNS_PAGE_SIZE", 250, 250);
 }
 
 type MoneyBag = {
@@ -183,16 +174,6 @@ interface ShopifyGraphqlReturnNode {
   } | null;
 }
 
-interface ShopifyReturnsPagePayload {
-  returns?: {
-    pageInfo?: {
-      hasNextPage?: boolean | null;
-      endCursor?: string | null;
-    } | null;
-    edges?: Array<{ node?: ShopifyGraphqlReturnNode | null } | null> | null;
-  } | null;
-}
-
 const ORDERS_QUERY = `
   query ShopifyCommerceOrders($query: String!, $cursor: String, $pageSize: Int!) {
     orders(first: $pageSize, after: $cursor, sortKey: UPDATED_AT, query: $query) {
@@ -265,28 +246,6 @@ const ORDERS_QUERY = `
             gateway
             processedAt
             amountSet { shopMoney { amount currencyCode } }
-          }
-        }
-      }
-    }
-  }
-`;
-
-const RETURNS_QUERY = `
-  query ShopifyCommerceReturns($query: String!, $cursor: String, $pageSize: Int!) {
-    returns(first: $pageSize, after: $cursor, sortKey: UPDATED_AT, query: $query) {
-      pageInfo {
-        hasNextPage
-        endCursor
-      }
-      edges {
-        node {
-          id
-          status
-          createdAt
-          updatedAt
-          order {
-            id
           }
         }
       }
@@ -908,154 +867,23 @@ export async function syncShopifyOrdersWindow(input: {
   };
 }
 
-export async function syncShopifyReturnsWindow(input: {
+/**
+ * Shopify Admin GraphQL 2026-04 has no QueryRoot.returns list and Return has
+ * no updatedAt. The old query was structurally invalid, not an empty result.
+ * Order.returns is a supported relationship, but until the change/window
+ * semantics and nested pagination are verified it cannot certify this
+ * independent return-updated window. Refuse locally, before a provider call.
+ */
+export async function syncShopifyReturnsWindow(_input: {
   businessId: string;
   startDate: string;
   endDate: string;
 }) {
-  const credentials = await resolveShopifyAdminCredentials(input.businessId);
-  if (!credentials) {
-    return {
-      success: false,
-      reason: "not_connected" as const,
-      returns: 0,
-      pages: 0,
-      maxUpdatedAt: null as string | null,
-    };
-  }
-
-  if (!hasShopifyScope(credentials.scopes, "read_returns")) {
-    return {
-      success: false,
-      reason: "missing_read_returns_scope" as const,
-      returns: 0,
-      pages: 0,
-      maxUpdatedAt: null as string | null,
-    };
-  }
-
-  let cursor: string | null = null;
-  let pageCount = 0;
-  let returnsWritten = 0;
-  let maxUpdatedAt: string | null = null;
-  let truncatedByPageLimit = false;
-  const maxPagesPerWindow = shopifyReturnsMaxPagesPerWindow();
-  const pageSize = shopifyReturnsPageSize();
-  const timeZone =
-    typeof credentials.metadata?.iana_timezone === "string"
-      ? credentials.metadata.iana_timezone
-      : null;
-  const query = `updated_at:>=${input.startDate}T00:00:00Z updated_at:<=${input.endDate}T23:59:59Z`;
-
-  while (pageCount < maxPagesPerWindow) {
-    pageCount += 1;
-    let payload: ShopifyReturnsPagePayload;
-    try {
-      payload = await shopifyAdminGraphql<ShopifyReturnsPagePayload>({
-        shopId: credentials.shopId,
-        accessToken: credentials.accessToken,
-        query: RETURNS_QUERY,
-        variables: {
-          query,
-          cursor,
-          pageSize,
-        },
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const returnsSurfaceUnavailable =
-        message.includes("Field 'returns' doesn't exist on type 'QueryRoot'") ||
-        message.includes('Cannot query field "returns" on type "QueryRoot"');
-      if (returnsSurfaceUnavailable) {
-        return {
-          success: true,
-          reason: "returns_api_unavailable" as const,
-          returns: 0,
-          pages: 0,
-          maxUpdatedAt: null as string | null,
-        };
-      }
-      throw error;
-    }
-
-    const snapshotId = await insertShopifyRawSnapshot({
-      businessId: input.businessId,
-      providerAccountId: credentials.shopId,
-      endpointName: "returns",
-      entityScope: "return",
-      startDate: input.startDate,
-      endDate: input.endDate,
-      payloadJson: payload,
-      payloadHash: buildShopifyRawSnapshotHash({
-        businessId: input.businessId,
-        providerAccountId: credentials.shopId,
-        endpointName: "returns",
-        startDate: input.startDate,
-        endDate: input.endDate,
-        payload,
-      }),
-      requestContext: {
-        cursor,
-        query,
-      },
-      status: "fetched",
-    });
-
-    const mapped = (Array.isArray(payload.returns?.edges) ? payload.returns.edges : [])
-      .map((edge) => edge?.node)
-      .filter((node): node is ShopifyGraphqlReturnNode => Boolean(node?.id && (node?.updatedAt ?? node?.createdAt)))
-      .map((node) =>
-        mapShopifyReturnNodeToWarehouseRow({
-          businessId: input.businessId,
-          providerAccountId: credentials.shopId,
-          shopId: credentials.shopId,
-          node,
-          sourceSnapshotId: snapshotId,
-          timeZone,
-        })
-      );
-
-    for (const row of mapped) {
-      const candidate = row.updatedAt ?? row.createdAt;
-      if (candidate && (!maxUpdatedAt || candidate > maxUpdatedAt)) {
-        maxUpdatedAt = candidate;
-      }
-    }
-
-    returnsWritten += await upsertShopifyReturns(mapped);
-    await upsertShopifySalesEvents(
-      mapped.map((row) =>
-        mapShopifySalesEventFromReturnWarehouseRow({
-          row,
-        })
-      )
-    );
-
-    if (!payload.returns?.pageInfo?.hasNextPage || !payload.returns?.pageInfo?.endCursor) {
-      break;
-    }
-    if (pageCount >= maxPagesPerWindow) {
-      truncatedByPageLimit = true;
-      break;
-    }
-    cursor = payload.returns.pageInfo.endCursor;
-  }
-
-  if (truncatedByPageLimit) {
-    return {
-      success: false,
-      reason: "returns_page_limit_exceeded" as const,
-      returns: returnsWritten,
-      pages: pageCount,
-      maxUpdatedAt,
-    };
-  }
-
   return {
-    success: true,
-    reason: "ok" as const,
-    returns: returnsWritten,
-    pages: pageCount,
-    maxUpdatedAt,
+    success: false,
+    reason: "returns_contract_unsupported" as const,
+    returns: 0, // rows written, not a count of merchant returns
+    pages: 0,
+    maxUpdatedAt: null as string | null,
   };
 }

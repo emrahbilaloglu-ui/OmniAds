@@ -45,6 +45,7 @@ export interface ShopifyOverviewServingMetadata {
   fallbackReason: string | null;
   lastSyncedAt: string | null;
   coverageStatus: ShopifyServingCoverageStatus;
+  returnsWindowCoverage?: "unsupported";
   productionMode: ShopifyProductionServingMode;
   pendingRepair: boolean;
   pendingRepairStartedAt: string | null;
@@ -127,19 +128,9 @@ function resolveCoverageStatus(status: Awaited<ReturnType<typeof getShopifyStatu
   if (!status.sync) return "unknown";
   const ordersHistoricalReady = Boolean(status.sync.ordersHistorical?.readyThroughDate);
   const ordersRecentReady = Boolean(status.sync.ordersRecent?.latestSuccessfulSyncAt);
-  const returnsHistoricalUnavailable =
-    status.sync.returnsHistorical?.lastError === "returns_api_unavailable";
-  const returnsRecentUnavailable =
-    status.sync.returnsRecent?.lastError === "returns_api_unavailable";
-  const returnsHistoricalReady =
-    returnsHistoricalUnavailable || Boolean(status.sync.returnsHistorical?.readyThroughDate);
-  const returnsRecentReady =
-    returnsRecentUnavailable || Boolean(status.sync.returnsRecent?.latestSuccessfulSyncAt);
-
-  if (ordersHistoricalReady && returnsHistoricalReady) return "recent_ready";
-  if (ordersRecentReady && returnsRecentReady) return "historical_incomplete";
-  if (ordersRecentReady || returnsRecentReady) return "recent_only";
-  return "unknown";
+  // Keep verified order facts, but no previous return receipt can certify
+  // the unsupported independent return-event window.
+  return ordersRecentReady || ordersHistoricalReady ? "recent_only" : "unknown";
 }
 
 function warehouseReadCanaryEnabled() {
@@ -230,6 +221,7 @@ function buildServingMetadata(input: {
   trustState?: ShopifyServingTrustState;
   lastSyncedAt?: string | null;
   coverageStatus?: ShopifyServingCoverageStatus;
+  returnsWindowCoverage?: "unsupported";
   divergence?: Record<string, unknown> | null;
 }) {
   const persistedServing = input.persistedServing;
@@ -257,6 +249,7 @@ function buildServingMetadata(input: {
       persistedServing?.assessedAt ??
       null,
     coverageStatus: input.coverageStatus ?? persistedServing?.coverageStatus ?? "unknown",
+    ...(input.returnsWindowCoverage ? { returnsWindowCoverage: input.returnsWindowCoverage } : {}),
     productionMode: input.productionMode ?? persistedServing?.productionMode ?? "disabled",
     pendingRepair: persistedServing?.pendingRepair === true,
     pendingRepairStartedAt: persistedServing?.pendingRepairStartedAt ?? null,
@@ -294,12 +287,16 @@ function buildServingMetadataFromPersisted(input: {
   preferredSource: ShopifyPreferredOverviewSource;
   productionMode?: ShopifyProductionServingMode;
   fallbackReason?: string | null;
+  coverageStatus?: ShopifyServingCoverageStatus;
+  returnsWindowCoverage?: "unsupported";
 }) {
   return buildServingMetadata({
     persistedServing: input.persistedServing,
     preferredSource: input.preferredSource,
     productionMode: input.productionMode,
     fallbackReason: input.fallbackReason,
+    coverageStatus: input.coverageStatus,
+    returnsWindowCoverage: input.returnsWindowCoverage,
   });
 }
 
@@ -433,21 +430,19 @@ export async function getShopifyOverviewSummaryReadCandidate(input: {
     }
   }
 
+  const persistedCoverage = persistedServing?.coverageStatus ?? "unknown";
+  const summaryCoverage = persistedCoverage === "unknown" ? "unknown" : "recent_only";
   return {
     status: {
-      state:
-        integration?.status === "connected"
-          ? preferredSource === "none"
-            ? "partial"
-            : "ready"
-          : "not_connected",
+      state: integration?.status === "connected" ? "partial" : "not_connected",
       connected: integration?.status === "connected",
+      ...(providerAccountId ? { returnsWindowCoverage: "unsupported" as const } : {}),
       shopId: providerAccountId,
       warehouse: null,
       sync: null,
       serving: persistedServing,
       reconciliation: null,
-      issues: [],
+      issues: providerAccountId ? ["Shopify return-event coverage is unavailable: returns_contract_unsupported."] : [],
     },
     live,
     warehouse,
@@ -469,13 +464,16 @@ export async function getShopifyOverviewSummaryReadCandidate(input: {
             trustState: preferredSource === "none" ? "no_data" : "trusted",
             fallbackReason: null,
             lastSyncedAt: trustedReconciliationRun.recordedAt ?? null,
-            coverageStatus: persistedServing?.coverageStatus ?? "unknown",
+            coverageStatus: summaryCoverage,
+            ...(providerAccountId ? { returnsWindowCoverage: "unsupported" as const } : {}),
             divergence: trustedReconciliationRun.divergence ?? null,
           })
         : buildServingMetadataFromPersisted({
             persistedServing,
             preferredSource,
             productionMode,
+            coverageStatus: providerAccountId ? summaryCoverage : undefined,
+            ...(providerAccountId ? { returnsWindowCoverage: "unsupported" as const } : {}),
             fallbackReason:
               preferredSource === "warehouse_shadow" && !persistedServing
                 ? "range_serving_state_unavailable"
@@ -555,7 +553,8 @@ export async function getShopifyOverviewReadCandidate(input: {
   const previewAllowed = isPreviewCanaryBusiness(input.businessId);
   const defaultCutoverEligible = status.reconciliation?.defaultCutoverEligible === true;
 
-  if (status.state !== "ready") {
+  const orderFinancialReady = status.orderFinancialReady ?? status.state === "ready";
+  if (!orderFinancialReady) {
     decisionReasons.push(`status_${status.state}`);
   }
   if (!warehouse) {
@@ -601,7 +600,7 @@ export async function getShopifyOverviewReadCandidate(input: {
     !forcedLive &&
     !shopForcedLive &&
     !shopDisabled &&
-    status.state === "ready" &&
+    orderFinancialReady &&
     divergence?.withinThreshold === true;
   const ledgerTrusted =
     forcedWarehouse || shopForcedWarehouse
@@ -698,9 +697,7 @@ export async function getShopifyOverviewReadCandidate(input: {
   const coverageStatus = resolveCoverageStatus(status);
   const lastSyncedAt = pickLatestTimestamp([
     status.sync?.ordersRecent?.latestSuccessfulSyncAt ?? null,
-    status.sync?.returnsRecent?.latestSuccessfulSyncAt ?? null,
     status.sync?.ordersHistorical?.latestSuccessfulSyncAt ?? null,
-    status.sync?.returnsHistorical?.latestSuccessfulSyncAt ?? null,
   ]);
 
   return {
@@ -730,6 +727,7 @@ export async function getShopifyOverviewReadCandidate(input: {
       fallbackReason,
       lastSyncedAt,
       coverageStatus,
+      ...(providerAccountId ? { returnsWindowCoverage: "unsupported" as const } : {}),
       productionMode,
       pendingRepair: shouldHoldLiveForPendingRepair,
       pendingRepairStartedAt:

@@ -41,6 +41,23 @@ export interface ServingFreshnessStatusLastObserved {
   latestManualObservedAt?: string | null;
 }
 
+/** Returns are not evidence that an order projection was refreshed. */
+export function buildShopifyOrderOwnerObservation(
+  ordersRecent: Awaited<ReturnType<typeof getShopifySyncState>>,
+) {
+  const lastObserved = {
+    ownerLatestSyncStartedAt: ordersRecent?.latestSyncStartedAt ?? null,
+    ownerLatestSuccessfulSyncAt: ordersRecent?.latestSuccessfulSyncAt ?? null,
+    ownerLatestSyncWindowStart: ordersRecent?.latestSyncWindowStart ?? null,
+    ownerLatestSyncWindowEnd: ordersRecent?.latestSyncWindowEnd ?? null,
+  } satisfies ServingFreshnessStatusLastObserved;
+  const notes = ["Shopify return-event coverage is unavailable: returns_contract_unsupported."];
+  if (ordersRecent?.latestSyncStatus && ordersRecent.latestSyncStatus !== "succeeded") {
+    notes.push(`Latest Shopify orders recent sync status=${ordersRecent.latestSyncStatus}.`);
+  }
+  return { lastObserved, notes };
+}
+
 export interface ServingFreshnessStatusAgeMs {
   targetUpdatedAt?: number | null;
   targetCreatedAt?: number | null;
@@ -971,29 +988,14 @@ async function buildStatusEntry(
         applicable = false;
         notes.push("Shopify provider account id is not available for recent-window owner status.");
       } else {
-        const [ordersRecent, returnsRecent] = await Promise.all([
-          getShopifySyncState({
-            businessId: input.businessId,
-            providerAccountId,
-            syncTarget: "commerce_orders_recent",
-          }).catch(() => null),
-          getShopifySyncState({
-            businessId: input.businessId,
-            providerAccountId,
-            syncTarget: "commerce_returns_recent",
-          }).catch(() => null),
-        ]);
-        lastObserved.ownerLatestSyncStartedAt = ordersRecent?.latestSyncStartedAt ?? null;
-        lastObserved.ownerLatestSuccessfulSyncAt =
-          ordersRecent?.latestSuccessfulSyncAt ?? returnsRecent?.latestSuccessfulSyncAt ?? null;
-        lastObserved.ownerLatestSyncWindowStart = ordersRecent?.latestSyncWindowStart ?? null;
-        lastObserved.ownerLatestSyncWindowEnd = ordersRecent?.latestSyncWindowEnd ?? null;
-        if (ordersRecent?.latestSyncStatus && ordersRecent.latestSyncStatus !== "succeeded") {
-          notes.push(`Latest Shopify orders recent sync status=${ordersRecent.latestSyncStatus}.`);
-        }
-        if (returnsRecent?.latestSyncStatus && returnsRecent.latestSyncStatus !== "succeeded") {
-          notes.push(`Latest Shopify returns recent sync status=${returnsRecent.latestSyncStatus}.`);
-        }
+        const ordersRecent = await getShopifySyncState({
+          businessId: input.businessId,
+          providerAccountId,
+          syncTarget: "commerce_orders_recent",
+        }).catch(() => null);
+        const observation = buildShopifyOrderOwnerObservation(ordersRecent);
+        Object.assign(lastObserved, observation.lastObserved);
+        notes.push(...observation.notes);
       }
     }
 
@@ -1080,23 +1082,14 @@ async function buildStatusEntry(
       applicable = false;
       notes.push("Shopify integration is not currently connected for this business.");
     } else {
-      const [ordersRecent, returnsRecent] = await Promise.all([
-        getShopifySyncState({
-          businessId: input.businessId,
-          providerAccountId,
-          syncTarget: "commerce_orders_recent",
-        }).catch(() => null),
-        getShopifySyncState({
-          businessId: input.businessId,
-          providerAccountId,
-          syncTarget: "commerce_returns_recent",
-        }).catch(() => null),
-      ]);
-      lastObserved.ownerLatestSyncStartedAt = ordersRecent?.latestSyncStartedAt ?? null;
-      lastObserved.ownerLatestSuccessfulSyncAt =
-        ordersRecent?.latestSuccessfulSyncAt ?? returnsRecent?.latestSuccessfulSyncAt ?? null;
-      lastObserved.ownerLatestSyncWindowStart = ordersRecent?.latestSyncWindowStart ?? null;
-      lastObserved.ownerLatestSyncWindowEnd = ordersRecent?.latestSyncWindowEnd ?? null;
+      const ordersRecent = await getShopifySyncState({
+        businessId: input.businessId,
+        providerAccountId,
+        syncTarget: "commerce_orders_recent",
+      }).catch(() => null);
+      const observation = buildShopifyOrderOwnerObservation(ordersRecent);
+      Object.assign(lastObserved, observation.lastObserved);
+      notes.push(...observation.notes);
 
       if (spec.kind === "shopify_serving_state") {
         if (!(await tableReady("shopify_serving_state"))) {

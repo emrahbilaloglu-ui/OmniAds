@@ -562,6 +562,7 @@ async function resolveShopifyOverviewAggregateForRead(input: {
   // Request-time reads stay projection-backed; the full diagnostic candidate remains
   // available to sync/evidence lanes that still need live-vs-warehouse comparison.
   const candidate = await getShopifyOverviewSummaryReadCandidate(input);
+  const returnsUnsupported = candidate.servingMetadata.returnsWindowCoverage === "unsupported";
   const customerEventsTimeZone =
     input.timeZone ??
     (input.purpose === "full"
@@ -620,7 +621,7 @@ async function resolveShopifyOverviewAggregateForRead(input: {
               purchases: 0,
               grossRevenue: 0,
               refundedRevenue: 0,
-              returnEvents: 0,
+              returnEvents: returnsUnsupported ? null : 0,
               newCustomers: null,
               returningCustomers: null,
             }),
@@ -647,7 +648,7 @@ async function resolveShopifyOverviewAggregateForRead(input: {
         averageOrderValue: candidate.warehouse.averageOrderValue,
         grossRevenue: candidate.warehouse.grossRevenue,
         refundedRevenue: candidate.warehouse.refundedRevenue,
-        returnEvents: candidate.warehouse.returnEvents,
+        returnEvents: returnsUnsupported ? null : candidate.warehouse.returnEvents,
         sessions: candidate.live?.sessions ?? null,
         conversionRate: candidate.live?.conversionRate ?? null,
         newCustomers: candidate.live?.newCustomers ?? null,
@@ -659,7 +660,7 @@ async function resolveShopifyOverviewAggregateForRead(input: {
             revenue: row.netRevenue,
             grossRevenue: row.orderRevenue,
             refundedRevenue: row.refundedRevenue,
-            returnEvents: row.returnEvents,
+            returnEvents: returnsUnsupported ? null : row.returnEvents,
             purchases: row.orders,
             sessions: liveRow?.sessions ?? null,
             conversionRate: liveRow?.conversionRate ?? null,
@@ -688,7 +689,7 @@ async function resolveShopifyOverviewAggregateForRead(input: {
         averageOrderValue: candidate.warehouse.averageOrderValue,
         grossRevenue: candidate.warehouse.grossRevenue,
         refundedRevenue: candidate.warehouse.refundedRevenue,
-        returnEvents: candidate.warehouse.returnEvents,
+        returnEvents: returnsUnsupported ? null : candidate.warehouse.returnEvents,
         sessions: candidate.live?.sessions ?? null,
         conversionRate: candidate.live?.conversionRate ?? null,
         newCustomers: candidate.live?.newCustomers ?? null,
@@ -700,7 +701,7 @@ async function resolveShopifyOverviewAggregateForRead(input: {
             revenue: row.netRevenue,
             grossRevenue: row.orderRevenue,
             refundedRevenue: row.refundedRevenue,
-            returnEvents: row.returnEvents,
+            returnEvents: returnsUnsupported ? null : row.returnEvents,
             purchases: row.orders,
             sessions: liveRow?.sessions ?? null,
             conversionRate: liveRow?.conversionRate ?? null,
@@ -730,7 +731,7 @@ async function resolveShopifyOverviewAggregateForRead(input: {
         averageOrderValue: candidate.ledger.averageOrderValue,
         grossRevenue: candidate.ledger.grossRevenue,
         refundedRevenue: candidate.ledger.refundedRevenue,
-        returnEvents: candidate.ledger.returnEvents,
+        returnEvents: returnsUnsupported ? null : candidate.ledger.returnEvents,
         sessions: candidate.live?.sessions ?? null,
         conversionRate: candidate.live?.conversionRate ?? null,
         newCustomers: candidate.live?.newCustomers ?? null,
@@ -742,7 +743,7 @@ async function resolveShopifyOverviewAggregateForRead(input: {
             revenue: row.netRevenue,
             grossRevenue: row.orderRevenue,
             refundedRevenue: row.refundedRevenue,
-            returnEvents: row.returnEvents,
+            returnEvents: returnsUnsupported ? null : row.returnEvents,
             purchases: row.orders,
             sessions: liveRow?.sessions ?? null,
             conversionRate: liveRow?.conversionRate ?? null,

@@ -9,6 +9,7 @@ import { evidencePath,type Sample } from "../native-storage-batch/http-proof";
 import { need,UUID,writeExclusive } from "../native-storage-batch/common";
 import { coldDirectory,coldJson,coldPath,writeColdJson } from "./files";
 import type { ColdUnitState,CurrentReadBaseline } from "./types";
+import { readColdHttpOwnerId } from "./owner-membership";
 
 const CONTRACT="native-cold-authenticated-http.v1",MAX=512*1024;
 type Phase="before"|"after";
@@ -92,10 +93,11 @@ export async function verifyColdHttpProof(state:ColdUnitState,config:UnitConfig,
 export async function collectColdHttpProof(db:Pick<PoolClient,"query">,state:ColdUnitState,config:UnitConfig,phase:Phase,
   save:()=>Promise<void>){
   need(state.publication&&state.capture&&state.capture.samples.length>=1&&state.capture.samples.length<=33,"FINITE_AUTHENTICATED_HTTP_SCOPE");
-  const owners=(await db.query<{owner:string}>(`SELECT b.owner_id::text owner FROM businesses b JOIN memberships m
-    ON m.business_id=b.id AND m.user_id=b.owner_id AND m.role='admin' AND m.status='active'
-    WHERE b.id=$1::uuid AND NOT EXISTS(SELECT 1 FROM business_deletion_jobs d WHERE d.business_ref_id=b.id AND d.hidden_at IS NOT NULL)`,[state.businessId])).rows;
-  need(owners.length===1&&UUID.test(owners[0]!.owner),"ACTUAL_OWNER_MEMBERSHIP_REQUIRED");
+  // Pre-capture eligibility can change after publication. Always re-read the
+  // exact true-owner membership immediately before minting the ephemeral
+  // authenticated HTTP proof; no preflight result grants a session.
+  const owner=await readColdHttpOwnerId(db,state.businessId);
+  need(owner!==null,"ACTUAL_OWNER_MEMBERSHIP_REQUIRED");
   if(state.session){await cleanupOwnedColdSession(db,state.session);delete state.session;await save();}
   const directory=await coldDirectory(coldPath("jobs",state.businessId,state.purpose,`http-${phase}`));
   // This phase has not dispatched retirement. Refresh only its own fixed proof
@@ -105,7 +107,7 @@ export async function collectColdHttpProof(db:Pick<PoolClient,"query">,state:Col
   for(const name of await readdir(directory)){need(allowed.has(name),"OWNED_HTTP_PROOF_FILES_ONLY");const path=join(directory,name),s=await lstat(path);
     need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.uid===process.getuid?.()&&!(s.mode&0o022)&&s.size<=MAX+32,"OWNED_HTTP_PROOF_FILE");await unlink(path);}
   const token=randomBytes(32).toString("hex"),session:OwnedColdSession={contract:"native-cold-temporary-session.v1",
-    sessionId:randomUUID(),userId:owners[0]!.owner,businessId:state.businessId,tokenSha256:archiveDigest(token)};
+    sessionId:randomUUID(),userId:owner,businessId:state.businessId,tokenSha256:archiveDigest(token)};
   state.session=session;await save();
   const key=held(),records:BodyRecord[]=[],current:CurrentReadBaseline[]=[];
   try{

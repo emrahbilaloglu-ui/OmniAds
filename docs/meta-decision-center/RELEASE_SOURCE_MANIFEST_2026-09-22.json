@@ -1,5 +1,5 @@
 {
-  "manifestHash": "1f971d54c7160b600c3a48f87356c7fbfb7da3fd2c5aecf29bc7761664e18192",
+  "manifestHash": "09489ffcb5ce31a5a86d638f50dea6c547c0a610842dfa7fc82f9cad7889c793",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1136,7 +1136,7 @@
     },
     {
       "path": "docs/architecture/native-cold-lifecycle.md",
-      "sha256": "43de6d3f05c0d43b6e85a04d4de12e63c274b7f477c8a3505463bd4690df48f8"
+      "sha256": "86ff998b2c0428bf4b10669286c257c7f491ec008a2adfdd9727503b5a38b405"
     },
     {
       "path": "docs/architecture/native-cold-runtime-host-operator.md",
@@ -3983,6 +3983,10 @@
       "sha256": "ca12482aa4d33de9d3f1615cacdb7cc2effee1baf049503fad4ba13101e44934"
     },
     {
+      "path": "scripts/ephemeral-postgres-native-cold-owner-seam.ts",
+      "sha256": "f06ee1f18a047ebb868e60fe583b18366b6b1c2a16e168007853c442611fc60b"
+    },
+    {
       "path": "scripts/ephemeral-postgres-provider-fixture-seam.ts",
       "sha256": "d99612cb0c7ba506a6e84ae5a1f10f350c3bb4bd30af069fc04c93585296ad67"
     },
@@ -4172,11 +4176,11 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/controller-protocol.test.ts",
-      "sha256": "233d6fbbe87824b291f385d25ad9cd8a66a5e515ec74a4b05cac546bca62304d"
+      "sha256": "ae7fe99b36a3d1e256e46332b8b3f5f9709c209185a4ec56ebc60508523e98df"
     },
     {
       "path": "scripts/native-cold-lifecycle/controller.ts",
-      "sha256": "fb1cf5def662ae2c3496bd92024e3f6040813e963b989ef575d29ba987cffcd3"
+      "sha256": "2709936dab90dfd0295fb9a0bebffad531da8d2bb33043760e32b8f5ff105a65"
     },
     {
       "path": "scripts/native-cold-lifecycle/erasure.test.ts",
@@ -4192,15 +4196,15 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/hold.test.ts",
-      "sha256": "0182eaa8048fce5dc7956e8ee9a81ce3cfd0d1905c7216cb827158353044eb30"
+      "sha256": "bbaecfb879b45380dfd534cc5a77c051cc76b2a2cf8f7c827e0873db13e240eb"
     },
     {
       "path": "scripts/native-cold-lifecycle/hold.ts",
-      "sha256": "ba0135c1bbcc632d7ffaeab13b2fb5ecdf51c0806fbe6318ede5aef7ba0b1a07"
+      "sha256": "b1a48e906ce5c7f6866fb7e7fdb1696cd16552e4fff6d11286a9c2001a65e35e"
     },
     {
       "path": "scripts/native-cold-lifecycle/http.ts",
-      "sha256": "1418951cc017838c78ecb754019ef9daefb8da5f09e31b102f41ddfff566e7fc"
+      "sha256": "4b9f610d28cf2f8fe6b5ddf87bb7cb2f6793f351d1207bf3b777a86bb4611bd3"
     },
     {
       "path": "scripts/native-cold-lifecycle/install_common.py",
@@ -4243,6 +4247,14 @@
       "sha256": "ec83377e81c6dfcbd71d9b29b6751aab1b9d8e7f84a4aa48e973a10ce38898dc"
     },
     {
+      "path": "scripts/native-cold-lifecycle/owner-membership.test.ts",
+      "sha256": "f82da5bd266e60f2cfdd39291c82b1b5286acb97d77aacd17c702428bd7d0838"
+    },
+    {
+      "path": "scripts/native-cold-lifecycle/owner-membership.ts",
+      "sha256": "c0c0ba3c4817d16a04f32ad95e12ef7fc74a2e650ec21c3e46d2dfc44a9c5221"
+    },
+    {
       "path": "scripts/native-cold-lifecycle/private-original.ts",
       "sha256": "199b65b1cb46f4de865860ec427c368004f43d04b2434be82521d6116fb8a51d"
     },
@@ -4268,11 +4280,11 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "fbbdcd5f260a3e4927ef9763735d6fb84815f3945438b6433e56bd9cb990893e"
+      "sha256": "edbccede24320c14a664e1915b3f7608755d3a29c34eafee80ef8dfb34dfe401"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
-      "sha256": "03dbd46afdce1aff9a3a1ef40b3d33970e521988e8e6cec687a610cd5a28df77"
+      "sha256": "4e2fb82fcc750bd6626303d11ca75fb9b5f1739ba5f85001d133df2c1cad07bf"
     },
     {
       "path": "scripts/native-cold-lifecycle/unit-child.ts",
@@ -4476,7 +4488,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "4267326a61026bd2f99234d380d2ce4f69df840c4401340c0ffca117e033402e"
+      "sha256": "cbfd3a9c29bc404e8450ad5dceb7b97d8eb740db922f050426dc63880d2f7488"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

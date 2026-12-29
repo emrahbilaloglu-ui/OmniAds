@@ -1,5 +1,5 @@
 {
-  "manifestHash": "1f971d54c7160b600c3a48f87356c7fbfb7da3fd2c5aecf29bc7761664e18192",
+  "manifestHash": "a6d8b6494d3c3c66c07c7b1a0821fbecba481e2a765becf023cee912617ff3d4",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1145,6 +1145,10 @@
     {
       "path": "docs/architecture/native-compact-root-history.md",
       "sha256": "6216ce96962c5b6d45abc60d1d91f373b1f9c44b084a21ce569a0b6ae7019f5c"
+    },
+    {
+      "path": "docs/architecture/native-decision-component-storage-prototype.md",
+      "sha256": "395a5ea0d887eb524ece3436a8fc566797d037090149b3d3762c4d64e380b605"
     },
     {
       "path": "docs/architecture/native-evidence-archive-contract.md",
@@ -4021,6 +4025,18 @@
     {
       "path": "scripts/ephemeral-postgres-sync-retention-seam.ts",
       "sha256": "376441151d6a282b501b74487ffab6dcac41a5bf5fba990684f16c4fd114714d"
+    },
+    {
+      "path": "scripts/experiments/native-decision-component-storage-prototype.ts",
+      "sha256": "53a841eee5d58a9210727d7b52086eb461af66e4c70446f702e2d1967dd02a37"
+    },
+    {
+      "path": "scripts/experiments/native-decision-components-codec.test.ts",
+      "sha256": "b13092718d6aa1d2f1c633c8dd5267646518c8ec6ace6c04d3c5264f1c28e1f9"
+    },
+    {
+      "path": "scripts/experiments/native-decision-components-codec.ts",
+      "sha256": "b637dc671a806fd16ad03d726f7113ee6f3a900c32d61defb83a81af229ffd4d"
     },
     {
       "path": "scripts/fixtures/business-archive-erasure.ts",

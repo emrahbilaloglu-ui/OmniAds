@@ -53,18 +53,6 @@ export const OVERVIEW_LAYOUT_STORAGE_PREFIX = "adsecute:overview-layout:v1:";
 
 const LAYOUT_DEFINITIONS: readonly LayoutDefinition[] = [
   {
-    id: "trend",
-    label: "Spend & ROAS",
-    defaultSize: "wide",
-    allowedSizes: ["half", "wide", "full"],
-  },
-  {
-    id: "economics",
-    label: "Economics context",
-    defaultSize: "full",
-    allowedSizes: ["half", "wide", "full"],
-  },
-  {
     id: "meta-morning",
     label: "Meta this morning",
     defaultSize: "half",
@@ -75,6 +63,18 @@ const LAYOUT_DEFINITIONS: readonly LayoutDefinition[] = [
     label: "AI daily brief",
     defaultSize: "half",
     allowedSizes: ["compact", "half", "full"],
+  },
+  {
+    id: "trend",
+    label: "Spend & ROAS",
+    defaultSize: "wide",
+    allowedSizes: ["half", "wide", "full"],
+  },
+  {
+    id: "economics",
+    label: "Economics context",
+    defaultSize: "full",
+    allowedSizes: ["half", "wide", "full"],
   },
   {
     id: "attribution",

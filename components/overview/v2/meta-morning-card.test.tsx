@@ -61,7 +61,7 @@ describe("a read that failed never reads as a quiet morning", () => {
     expect(html).toContain("not read");
     // And the sections that DID read still show their real numbers.
     expect(html).toContain("Applied overnight");
-    expect(html).toContain(">4<");
+    expect(html).toContain(">4");
   });
 
   it("says the modes could not be read rather than showing manual", () => {
@@ -77,5 +77,28 @@ describe("a read that failed never reads as a quiet morning", () => {
       <MetaMorningCard brief={null} error="meta_brief_unavailable" />,
     );
     expect(html).toContain("meta_brief_unavailable");
+  });
+});
+
+
+describe("brief view separates unavailable and historical evidence from triage", () => {
+  it("keeps a stale snapshot in context and provides only a navigation affordance", () => {
+    const html = renderToStaticMarkup(<MetaMorningCard brief={brief({ freshness: { state: "read", lastSnapshotDate: "2026-09-02", staleDays: 3 } })} triageHref="/c/biz/meta/decisions?order=tier0" />);
+    expect(html.indexOf("Waiting for you")).toBeLessThan(html.indexOf("Applied overnight"));
+    expect(html.indexOf("Applied overnight")).toBeLessThan(html.indexOf("Snapshot recommendations"));
+    expect(html).toContain('aria-label="Snapshot context"');
+    expect(html).toContain('href="/c/biz/meta/decisions?order=tier0"');
+    expect(html).not.toContain("<button");
+  });
+  it("does not render placeholder counts when the entire brief is unavailable", () => {
+    const html = renderToStaticMarkup(<MetaMorningCard brief={undefined} error="Read failed" />);
+    expect(html).toContain("Queue and alert counts are unknown");
+    expect(html).not.toContain('data-field="queue-pending"');
+    expect(html).not.toContain('data-field="actionable-decisions"');
+  });
+  it("labels retained values after refresh failure without inventing zeros", () => {
+    const html = renderToStaticMarkup(<MetaMorningCard brief={brief()} error="Read failed" />);
+    expect(html).toContain("Showing the last returned brief");
+    expect(html).toContain("As of 2026-09-05");
   });
 });

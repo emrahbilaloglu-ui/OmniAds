@@ -495,9 +495,9 @@ describe("OverviewPage timezone date selection", () => {
     expect(Array.from(html.matchAll(/data-overview-section="([^"]+)"/g), (match) => match[1])).toEqual([
       "headline",
       "mobile-triage",
-      "trend",
       "meta-morning",
       "ai-brief",
+      "trend",
       "attribution",
       "meta-platform",
       "google-platform",

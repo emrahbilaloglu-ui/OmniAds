@@ -78,11 +78,17 @@ describe("Overview layout parsing and packing", () => {
     const parsed = parseOverviewLayout(
       JSON.stringify({ version: 1, entries: [{ id: "trend", size: "full" }] }),
     );
-    expect(parsed?.[0]).toEqual({ id: "trend", size: "full" });
+    expect(parsed?.find((entry) => entry.id === "trend")).toEqual({ id: "trend", size: "full" });
+    expect(defaultOverviewLayout().slice(0, 2).map((entry) => entry.id)).toEqual(["meta-morning", "ai-brief"]);
     expect(parsed?.some((entry) => entry.id === "web-analytics")).toBe(true);
     expect(parsed!.findIndex((entry) => entry.id === "meta-morning")).toBeLessThan(
       parsed!.findIndex((entry) => entry.id === "attribution"),
     );
+  });
+
+  it("keeps an existing complete saved layout rather than forcing the new triage-first default", () => {
+    const custom = defaultOverviewLayout().reverse();
+    expect(parseOverviewLayout(JSON.stringify({ version: 1, entries: custom }))).toEqual(custom);
   });
 
   it("fills incomplete visual rows without changing DOM order", () => {

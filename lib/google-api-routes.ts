@@ -18,6 +18,7 @@ import {
   resolveGoogleAccountsToQuery,
   uniqueByKey,
 } from "@/lib/google-api-routes-support";
+import { asNumber, asString, getCompatObject, getCompatValue } from "@/lib/google-ads/normalizers";
 import type { AppLanguage } from "@/lib/i18n";
 import { resolveRequestLanguage } from "@/lib/request-language";
 import { logRuntimeDebug } from "@/lib/runtime-logging";
@@ -349,10 +350,9 @@ export async function getGoogleAssetsRoute(request: NextRequest) {
       errorLabel: "assets",
       buildQuery: () => `
             SELECT
-              asset_group_asset.asset_group.name,
-              asset_group_asset.asset.type,
-              asset_group_asset.asset.name,
-              asset_group_asset.performance_label,
+              asset_group.name,
+              asset.type,
+              asset.name,
               metrics.cost_micros,
               metrics.conversions_value
             FROM asset_group_asset
@@ -363,17 +363,20 @@ export async function getGoogleAssetsRoute(request: NextRequest) {
     });
 
     const assets = allResults.flatMap((result) => result.results || []).map((row, index) => {
-      const assetGroupAsset = row.asset_group_asset as any;
-      const metrics = row as any;
-      const cost = normalizeCostMicros(metrics.metrics?.cost_micros || 0);
-      const convValue = parseFloat(metrics.metrics?.conversions_value || "0");
+      const assetGroup = getCompatObject(row, "asset_group");
+      const asset = getCompatObject(row, "asset");
+      const metrics = getCompatObject(row, "metrics");
+      const cost = normalizeCostMicros(asNumber(getCompatValue(metrics, "cost_micros")) ?? 0);
+      const convValue = asNumber(getCompatValue(metrics, "conversions_value")) ?? 0;
+      const assetType = asString(getCompatValue(asset, "type"));
 
       return {
         id: `ast-${index}`,
-        asset_group: assetGroupAsset?.asset_group?.name || "Unknown Asset Group",
-        asset_type: normalizeAssetType(assetGroupAsset?.asset?.type),
-        asset_name: assetGroupAsset?.asset?.name || `${assetGroupAsset?.asset?.type || "Unknown"} Asset`,
-        performance_label: normalizePerformanceLabel(assetGroupAsset?.performance_label),
+        asset_group: asString(getCompatValue(assetGroup, "name")) || "Unknown Asset Group",
+        asset_type: normalizeAssetType(assetType ?? undefined),
+        asset_name: asString(getCompatValue(asset, "name")) || `${assetType || "Unknown"} Asset`,
+        // Google removed the provider label; measured cost/ROAS do not imply a label.
+        performance_label: "Unknown",
         cost,
         conv_value: convValue,
         roas: calculateRoas(convValue, cost),
@@ -631,29 +634,8 @@ export async function getGoogleRecommendationsRoute(request: NextRequest) {
     const zeroConvRec = computeZeroConversionSpend(allCampaigns, language);
     if (zeroConvRec) recommendations.push(zeroConvRec);
 
-    const assetResults = await Promise.all(
-      accountsToQuery.map((customerId) =>
-        executeGaqlQuery({
-          businessId,
-          customerId,
-          query: `
-            SELECT
-              asset_group_asset.performance_label,
-              metrics.cost_micros,
-              metrics.conversions_value,
-              metrics.conversions
-            FROM asset_group_asset
-            WHERE segments.date >= '${dateRangeParams.startDate}'
-              AND segments.date <= '${dateRangeParams.endDate}'
-            ORDER BY metrics.cost_micros DESC
-          `,
-        }).catch(() => ({ results: [] }))
-      )
-    );
-
-    const allAssets = assetResults.flatMap((result: any) => result.results || []);
-    const assetRec = computeAssetGaps(allAssets, language);
-    if (assetRec) recommendations.push(assetRec);
+    // The asset-gap recommendation depended solely on the removed provider
+    // performance label. Do not substitute a cost or ROAS heuristic for it.
 
     return NextResponse.json({ data: recommendations, count: recommendations.length });
   } catch (error) {
@@ -759,15 +741,6 @@ function normalizeAssetType(type: string | undefined): "image" | "video" | "text
   if (lower.includes("image")) return "image";
   if (lower.includes("video")) return "video";
   return "unknown";
-}
-
-function normalizePerformanceLabel(label: string | undefined): "Best" | "Good" | "Low" | "Unknown" {
-  if (!label) return "Unknown";
-  const lower = label.toLowerCase();
-  if (lower.includes("best")) return "Best";
-  if (lower.includes("good")) return "Good";
-  if (lower.includes("low")) return "Low";
-  return "Unknown";
 }
 
 function normalizeMatchType(status: string | undefined): "Broad" | "Phrase" | "Exact" {
@@ -956,46 +929,6 @@ function computeZeroConversionSpend(campaigns: any[], language: AppLanguage): Re
       { label: tr(language, "Campaigns at risk", "Riskli kampanyalar"), value: String(zeroConvCampaigns.length) },
       { label: tr(language, "Spend with 0 conv", "0 conv ile harcama"), value: `$${zeroSpend.toFixed(0)}` },
       { label: tr(language, "Recommended action", "Önerilen aksiyon"), value: tr(language, "Optimize or pause", "Optimize et veya duraklat") },
-    ],
-  };
-}
-
-function computeAssetGaps(assets: any[], language: AppLanguage): Recommendation | null {
-  if (!assets.length) return null;
-
-  const lowAssets = assets.filter((asset) => {
-    const label = (asset.asset_group_asset?.performance_label || "").toLowerCase();
-    return label.includes("low");
-  });
-
-  if (lowAssets.length === 0) return null;
-
-  const lowCost = lowAssets.reduce((sum, asset) => {
-    return sum + normalizeCostMicros((asset as any).metrics?.cost_micros || 0);
-  }, 0);
-
-  return {
-    id: "rec-asset-gaps",
-    title: tr(language, "PMax asset performance gaps", "PMax asset performans bosluklari"),
-    description: tr(
-      language,
-      "Deploy new creatives to replace low-performing assets",
-      "Düşük performanslı asset'leri değiştirmek için yeni creative'ler yayinlayin"
-    ),
-    impact: "Med",
-    summary: [
-      tr(language, `${lowAssets.length} assets marked with low performance.`, `${lowAssets.length} asset düşük performans etiketi almis durumda.`),
-      tr(language, `These assets have spent $${lowCost.toFixed(0)}.`, `Bu asset'ler toplam $${lowCost.toFixed(0)} harcadi.`),
-      tr(
-        language,
-        "Test new headlines, images, or videos to improve engagement.",
-        "Engagement'i iyileştirmek için yeni headline, image veya video testleri yapin."
-      ),
-    ],
-    evidence: [
-      { label: tr(language, "Low-performing assets", "Düşük performanslı asset'ler"), value: String(lowAssets.length) },
-      { label: tr(language, "Spend on low assets", "Düşük performanslı asset harcamasi"), value: `$${lowCost.toFixed(0)}` },
-      { label: tr(language, "Recommended action", "Önerilen aksiyon"), value: tr(language, "Refresh creatives", "Creative'leri yenile") },
     ],
   };
 }

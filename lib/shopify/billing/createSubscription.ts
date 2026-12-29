@@ -18,7 +18,7 @@ export interface CreateSubscriptionResult {
   confirmationUrl: string | null;
 }
 
-const BILLING_API_VERSION = process.env.SHOPIFY_BILLING_API_VERSION ?? "2024-10";
+const BILLING_API_VERSION = process.env.SHOPIFY_BILLING_API_VERSION ?? "2026-04";
 const BILLING_CURRENCY = process.env.SHOPIFY_BILLING_CURRENCY ?? "USD";
 
 const PLAN_DETAILS: Record<

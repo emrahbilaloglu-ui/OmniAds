@@ -532,6 +532,9 @@ describe("app/api/oauth/meta/callback/route.ts", () => {
       callbackRequest(`code=auth-code&state=${STATE}`),
     );
     const location = redirectLocation(response);
+    expect(vi.mocked(fetch)).toHaveBeenCalledWith(
+      expect.stringContaining("https://graph.facebook.com/v25.0/oauth/access_token?"),
+    );
 
     expectNoProviderLeak(location);
     expectNoProviderLeak(loggedText());

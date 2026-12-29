@@ -186,7 +186,7 @@ export const SHOPIFY_CONFIG = {
    * @param shop – e.g. "mystore.myshopify.com"
    */
   shopInfoUrl(shop: string) {
-    return `https://${shop}/admin/api/2024-10/shop.json`;
+    return `https://${shop}/admin/api/2026-04/shop.json`;
   },
   appStoreUrl: "https://apps.shopify.com/adsecute",
 } as const;

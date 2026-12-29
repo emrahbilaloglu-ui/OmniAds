@@ -309,9 +309,9 @@ export function buildKeywordQualityQuery(
       select: [
         "ad_group_criterion.criterion_id",
         "ad_group_criterion.quality_info.quality_score",
-        "ad_group_criterion.quality_info.expected_click_through_rate",
-        "ad_group_criterion.quality_info.ad_relevance",
-        "ad_group_criterion.quality_info.landing_page_experience",
+        "ad_group_criterion.quality_info.search_predicted_ctr",
+        "ad_group_criterion.quality_info.creative_quality_score",
+        "ad_group_criterion.quality_info.post_click_quality_score",
       ],
       from: "keyword_view",
       where: [

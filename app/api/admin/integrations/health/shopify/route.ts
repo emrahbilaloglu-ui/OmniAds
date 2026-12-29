@@ -409,10 +409,15 @@ export async function PATCH(request: NextRequest) {
     // request: an operator opens the panel, a reconnect lands, and the action
     // then registers webhooks under a credential nobody looked at — pointing a
     // different shop's order events at this business.
-    const grantAuthorityAtStart = action
-      ? await resolveShopifyIntegration(businessId)
-          .then((row) => (row ? readShopifyGrantAuthority(row) : null))
-          .catch(() => null)
+    let actionCredentialReadFailed = false;
+    const integrationAtStart = action
+      ? await resolveShopifyIntegration(businessId).catch(() => {
+          actionCredentialReadFailed = true;
+          return null;
+        })
+      : null;
+    const grantAuthorityAtStart = integrationAtStart
+      ? readShopifyGrantAuthority(integrationAtStart)
       : null;
 
     if (productionMode) {
@@ -465,13 +470,16 @@ export async function PATCH(request: NextRequest) {
 
     let actionResult: unknown = null;
     if (action) {
-      const integration = await resolveShopifyIntegration(businessId).catch(() => null);
-      if (
-        !integration ||
-        integration.status !== "connected" ||
-        !integration.provider_account_id ||
-        !integration.access_token
-      ) {
+      // Never perform a second unbound credential resolution here. A
+      // replacement grant might already need renewal, and a stale action must
+      // not rotate that grant before its authority check refuses the action.
+      if (actionCredentialReadFailed) {
+        return NextResponse.json(
+          { error: "shopify_authority_unknown", message: "The Shopify connection could not be read when this request started. Nothing was sent by this action to Shopify." },
+          { status: 503 },
+        );
+      }
+      if (!grantAuthorityAtStart || integrationAtStart?.status !== "connected") {
         return NextResponse.json({ error: "shopify_not_connected" }, { status: 400 });
       }
       // The grant captured at the top of the request must still be the current
@@ -516,15 +524,15 @@ export async function PATCH(request: NextRequest) {
       switch (action) {
         case "register_webhooks":
           actionResult = await registerShopifySyncWebhooks({
-            shopId: integration.provider_account_id,
-            accessToken: integration.access_token,
+            shopId: grantAuthorityAtStart.shopDomain,
+            accessToken: stillOurs.renewedAccessToken ?? grantAuthorityAtStart.accessToken,
             assertStillAuthorized: assertGrantStillOurs,
           });
           break;
         case "verify_webhooks":
           actionResult = await verifyShopifySyncWebhooks({
-            shopId: integration.provider_account_id,
-            accessToken: integration.access_token,
+            shopId: grantAuthorityAtStart.shopDomain,
+            accessToken: stillOurs.renewedAccessToken ?? grantAuthorityAtStart.accessToken,
             assertStillAuthorized: assertGrantStillOurs,
           });
           break;

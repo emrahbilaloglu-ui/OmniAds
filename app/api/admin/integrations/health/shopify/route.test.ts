@@ -5,9 +5,18 @@ vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: vi.fn(),
 }));
 
-vi.mock("@/lib/integrations", () => ({
-  getIntegration: vi.fn(),
-  mergeIntegrationMetadata: vi.fn(),
+vi.mock("@/lib/integrations", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/integrations")>();
+  return {
+    getIntegration: vi.fn(),
+    mergeIntegrationMetadata: vi.fn(),
+    providerConnectionGenerationTokenFromIntegration: actual.providerConnectionGenerationTokenFromIntegration,
+  };
+});
+
+vi.mock("@/lib/shopify/offline-token", () => ({
+  refreshShopifyOfflineGrant: vi.fn(),
+  exchangeLegacyShopifyOfflineGrant: vi.fn(),
 }));
 
 vi.mock("@/lib/shopify/admin", () => ({
@@ -60,6 +69,7 @@ vi.mock("@/lib/shopify/webhooks", () => ({
 const adminAuth = await import("@/lib/admin-auth");
 const integrations = await import("@/lib/integrations");
 const shopifyAdmin = await import("@/lib/shopify/admin");
+const offlineToken = await import("@/lib/shopify/offline-token");
 const shopifyStatus = await import("@/lib/shopify/status");
 const shopifyWarehouse = await import("@/lib/shopify/warehouse");
 const warehouseOverview = await import("@/lib/shopify/warehouse-overview");
@@ -78,6 +88,10 @@ describe("GET /api/admin/integrations/health/shopify", () => {
     vi.mocked(integrations.getIntegration).mockResolvedValue({
       provider_account_id: "test-shop.myshopify.com",
       access_token: "token",
+      refresh_token: null,
+      token_expires_at: null,
+      refresh_token_expires_at: null,
+      connection_generation: 3,
       scopes: "read_orders,read_returns",
       metadata: { shopifyProductionServingMode: "auto" },
       status: "connected",
@@ -277,6 +291,12 @@ describe("GET /api/admin/integrations/health/shopify", () => {
           provider_account_id: "someone-else.myshopify.com",
           access_token: "other_token",
           connection_generation: 8,
+          // The replacement connection is not only a different generation but
+          // is itself expired. The stale action must not renew it as a side
+          // effect of its authority check.
+          refresh_token: "replacement-refresh",
+          token_expires_at: new Date(Date.now() - 60_000).toISOString(),
+          refresh_token_expires_at: new Date(Date.now() + 86_400_000).toISOString(),
         }) as never,
       );
 
@@ -294,6 +314,46 @@ describe("GET /api/admin/integrations/health/shopify", () => {
     expect(response.status).toBe(409);
     expect(payload.error).toBe("shopify_connection_changed");
     expect(shopifyWebhooks.registerShopifySyncWebhooks).not.toHaveBeenCalled();
+    expect(offlineToken.refreshShopifyOfflineGrant).not.toHaveBeenCalled();
+    expect(integrations.getIntegration).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses a renewed access token for the same generation without changing the target shop", async () => {
+    const grant = {
+      provider_account_id: "test-shop.myshopify.com",
+      access_token: "original-access",
+      refresh_token: "original-refresh",
+      token_expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      refresh_token_expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+      connection_generation: 3,
+      scopes: "read_orders,read_returns",
+      metadata: {},
+      status: "connected",
+    };
+    vi.mocked(integrations.getIntegration)
+      .mockResolvedValueOnce(grant as never)
+      .mockResolvedValue({ ...grant, access_token: "rotated-access", refresh_token: "rotated-refresh" } as never);
+    const request = new NextRequest("http://localhost:3000/api/admin/integrations/health/shopify", {
+      method: "PATCH", body: JSON.stringify({ businessId: "biz_1", action: "register_webhooks" }),
+    });
+    const response = await PATCH(request);
+    expect(response.status).toBe(200);
+    expect(shopifyWebhooks.registerShopifySyncWebhooks).toHaveBeenCalledWith(expect.objectContaining({
+      shopId: "test-shop.myshopify.com", accessToken: "rotated-access",
+    }));
+    expect(offlineToken.refreshShopifyOfflineGrant).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 only when no connected Shopify grant exists", async () => {
+    vi.mocked(integrations.getIntegration).mockResolvedValue(null);
+    const request = new NextRequest("http://localhost:3000/api/admin/integrations/health/shopify", {
+      method: "PATCH", body: JSON.stringify({ businessId: "biz_1", action: "register_webhooks" }),
+    });
+    const response = await PATCH(request);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "shopify_not_connected" });
+    expect(shopifyWebhooks.registerShopifySyncWebhooks).not.toHaveBeenCalled();
+    expect(offlineToken.refreshShopifyOfflineGrant).not.toHaveBeenCalled();
   });
 
   it("treats an unreadable connection as retryable, not as unchanged", async () => {
@@ -310,6 +370,7 @@ describe("GET /api/admin/integrations/health/shopify", () => {
     const response = await PATCH(request as never);
 
     expect(shopifyWebhooks.registerShopifySyncWebhooks).not.toHaveBeenCalled();
-    expect([400, 503]).toContain(response.status);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: "shopify_authority_unknown" });
   });
 });

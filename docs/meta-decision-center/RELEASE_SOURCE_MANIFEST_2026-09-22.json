@@ -1,5 +1,5 @@
 {
-  "manifestHash": "f1c0f75cdef7752d909d5dc1a78fa1e31b7b8c1467f12ff5e6538b0e12b89057",
+  "manifestHash": "54c185336098310a8c194180ea0894782853c8f572e705d362cf013db515a0be",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -199,8 +199,12 @@
       "sha256": "2248aa4249e4b0995d7565b3c41cc22d4da5db599a1576c051c8c4b562d6d4f3"
     },
     {
+      "path": "app/api/admin/integrations/health/shopify/route.test.ts",
+      "sha256": "8a5866e5a715a2171532b41dc6173ea125fe8cde2de8056d9aeb5a37ac355c6d"
+    },
+    {
       "path": "app/api/admin/integrations/health/shopify/route.ts",
-      "sha256": "50593d8df7b95218ffcb818ef27740fd4c0f06b547b0785d205fb0658b2a3bdf"
+      "sha256": "8486013c4a9d2b57b5dfb4546ed8894903aaf1604771aa746135e0deda1b17d0"
     },
     {
       "path": "app/api/business-commercial-settings/route.test.ts",

@@ -13,6 +13,7 @@ import { COLD_COPY_ROOT,coldJson,coldPath,writeColdJson } from "./files";
 import { freshColdGate,sourceConnection,staticColdGate,verifyRuntimeObservation } from "./gate";
 import { collectColdHttpProof,verifyColdHttpProof } from "./http";
 import { readColdOwnerHold } from "./hold";
+import { readColdHttpOwnerId } from "./owner-membership";
 import { readColdPrivateConfig } from "./private-original";
 import { dropPrivateRestore } from "./private-restore";
 import { createCapacityRequest,createCopyRequest,readReplicaAck,removeReplicaRequest,waitReplicaAck } from "./replica";
@@ -79,7 +80,8 @@ export async function runNativeColdLifecycleTick(stopping:()=>boolean=()=>false)
       for(const candidate of selected.candidates){
         global.cursor={asOfDate:candidate.generation.asOfDate,jobRunId:candidate.generation.jobRunId};
         if(!await coldBusinessAvailable(db,candidate.generation.businessId))continue;
-        const veto=candidate.metadataVeto??await readColdOwnerHold(candidate.generation);
+        const veto=candidate.metadataVeto??await readColdOwnerHold(candidate.generation)??
+          (await readColdHttpOwnerId(db,candidate.generation.businessId)===null?"ACTUAL_OWNER_MEMBERSHIP_REQUIRED":null);
         if(veto){global.vetoes.push({generation:candidate.generation,reason:veto,observedAt:new Date().toISOString()});
           global.vetoes=global.vetoes.slice(-64);continue;}
         const now=Date.now(),purpose=randomBytes(6).toString("hex");

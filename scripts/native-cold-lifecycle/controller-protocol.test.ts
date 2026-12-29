@@ -14,10 +14,12 @@ vi.mock("./gate",()=>({staticColdGate:async()=>({inventory:"inventory",reviewSha
 vi.mock("../../lib/business-archive-configuration",async original=>({...await original<typeof import("../../lib/business-archive-configuration")>(),
   resolveBusinessArchiveConfiguration:async()=>({rootSha256:fixture.root})}));
 vi.mock("./hold",()=>({readColdOwnerHold:vi.fn(async()=>null)}));
+vi.mock("./owner-membership",()=>({readColdHttpOwnerId:vi.fn(async()=>"00000000-0000-4000-9000-000000000999")}));
 vi.mock("../native-storage-batch/maintenance",()=>({selectClosedDayCandidates:vi.fn()}));
 vi.mock("./private-original",()=>({readColdPrivateConfig:async()=>({config:{generation:{},evaluationRowSha256:{}}})}));
 vi.mock("./private-restore",()=>({dropPrivateRestore:async()=>undefined}));
-vi.mock("./replica",()=>({readReplicaAck:async()=>({}),removeReplicaRequest:async()=>undefined}));
+vi.mock("./replica",()=>({readReplicaAck:async()=>({}),removeReplicaRequest:async()=>undefined,
+  createCapacityRequest:vi.fn(async()=>{throw Error("COLD_ADMISSION_REFUSED:FIXTURE");})}));
 vi.mock("./child",()=>({runColdChild:vi.fn(async(_state:unknown,op:string)=>{
   fixture.calls.push(op);if(op==="readback")return {exactUnitAbsent:true,retainedRootsFullBytesMatch:true,inputEvidence:{match:true}};
   if(op==="pins")return {selectedPinClosureMatches:false};throw Error("UNEXPECTED_RETIREMENT_REPLAY");})}));
@@ -26,6 +28,8 @@ vi.mock("./http",()=>({collectColdHttpProof:vi.fn(async()=>({requests:8,observed
 vi.mock("./routing",()=>({ensureTenantRouting:async()=>undefined,publishServedOriginal:vi.fn(async(_c:unknown,_l:unknown,_p:unknown,authorize:(n:number)=>Promise<void>)=>{
   await authorize(1024);return {rootSha256:fixture.root,previousRootSha256:fixture.root,publishedAt:new Date().toISOString(),existing:true};})}));
 import { readColdOwnerHold } from "./hold";
+import { readColdHttpOwnerId } from "./owner-membership";
+import { createCapacityRequest } from "./replica";
 import { selectClosedDayCandidates } from "../native-storage-batch/maintenance";
 import { runNativeColdLifecycleTick } from "./controller";
 import { collectColdHttpProof } from "./http";
@@ -34,6 +38,8 @@ const business="00000000-0000-4000-9000-000000000777",job="00000000-0000-4000-90
   unitPath=`/owned-cold/jobs/${business}/${purpose}/state.json`,globalPath="/owned-cold/state.json";
 afterEach(()=>vi.unstubAllEnvs());
 beforeEach(()=>{fixture.files.clear();fixture.hidden.clear();fixture.calls=[];fixture.root="current-root";vi.clearAllMocks();
+  vi.mocked(readColdOwnerHold).mockResolvedValue(null);
+  vi.mocked(readColdHttpOwnerId).mockResolvedValue("00000000-0000-4000-9000-000000000999");
   vi.stubEnv("NATIVE_COLD_LIFECYCLE_ENABLED","true");vi.stubEnv("ADSECUTE_SYNC_GLOBAL_ENABLED","enabled");vi.stubEnv("ADSECUTE_SYNC_LANE_NATIVE_ARCHIVE_ENABLED","enabled");
   fixture.files.set(globalPath,{contract:"native-cold-controller.v1",active:{businessId:business,jobRunId:job,purpose},cursor:null,
     nextEligibleAt:null,archivedOriginals:0,vetoes:[],reads:[],observations:[],lastSuccess:null,lastFailure:null});
@@ -95,4 +101,35 @@ it("skips a business in its restore window without blocking inspection of anothe
   expect(await runNativeColdLifecycleTick()).toMatchObject({outcome:"no_eligible_original",metadataHeadersRead:2});
   expect(readColdOwnerHold).toHaveBeenCalledExactlyOnceWith(generation);
   expect(fixture.calls).toEqual([]);
+});
+
+it("vetoes a missing true owner before capture, copy, publication, session or archive credit",async()=>{
+  const global=fixture.files.get(globalPath);global.active=null;
+  const generation={businessId:business,jobRunId:job,asOfDate:"2026-09-27",engineVersion:"engine"};
+  vi.mocked(selectClosedDayCandidates).mockResolvedValue({candidates:[{generation,metadataVeto:null,evaluations:100,contexts:1}]} as never);
+  vi.mocked(readColdHttpOwnerId).mockResolvedValue(null);
+  expect(await runNativeColdLifecycleTick()).toMatchObject({outcome:"no_eligible_original",metadataHeadersRead:1});
+  expect(readColdHttpOwnerId).toHaveBeenCalledOnce();expect(fixture.calls).toEqual([]);
+  expect(createCapacityRequest).not.toHaveBeenCalled();expect(collectColdHttpProof).not.toHaveBeenCalled();expect(publishServedOriginal).not.toHaveBeenCalled();
+  const after=fixture.files.get(globalPath);expect(after.active).toBeNull();expect(after.archivedOriginals).toBe(0);
+  expect(after.vetoes).toMatchObject([{generation,reason:"ACTUAL_OWNER_MEMBERSHIP_REQUIRED"}]);
+  expect(after.observations).toEqual([]);expect([...fixture.files.keys()].some(p=>p.includes("/copies/"))).toBe(false);
+});
+
+it("examines the next genuine-owner candidate only through the unchanged capacity gate",async()=>{
+  const global=fixture.files.get(globalPath);global.active=null;
+  const first={businessId:business,jobRunId:job,asOfDate:"2026-09-27",engineVersion:"engine"};
+  const second={...first,businessId:"00000000-0000-4000-9000-000000000778",jobRunId:"00000000-0000-4000-9000-000000000002"};
+  vi.mocked(selectClosedDayCandidates).mockResolvedValue({candidates:[
+    {generation:first,metadataVeto:null,evaluations:100,contexts:1},
+    {generation:second,metadataVeto:null,evaluations:100,contexts:1},
+  ]} as never);
+  vi.mocked(readColdHttpOwnerId).mockResolvedValueOnce(null).mockResolvedValueOnce("00000000-0000-4000-9000-000000000999");
+  expect(await runNativeColdLifecycleTick()).toMatchObject({outcome:"deferred",reason:"COLD_ADMISSION_REFUSED:FIXTURE"});
+  expect(readColdHttpOwnerId).toHaveBeenCalledTimes(2);
+  expect(createCapacityRequest).toHaveBeenCalledOnce();expect(createCapacityRequest).toHaveBeenCalledWith(second.businessId,second.jobRunId,expect.any(String),expect.any(Number));
+  expect(fixture.calls).toEqual([]);expect(collectColdHttpProof).not.toHaveBeenCalled();
+  const after=fixture.files.get(globalPath);expect(after.active).toMatchObject({businessId:second.businessId,jobRunId:second.jobRunId});
+  expect(after.archivedOriginals).toBe(0);expect(after.observations).toEqual([]);
+  expect(after.vetoes).toMatchObject([{generation:first,reason:"ACTUAL_OWNER_MEMBERSHIP_REQUIRED"}]);
 });

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "e514c5fc149db3418e256dee0457133c42d70e07a60db97932dd21d09b92bfec",
+  "manifestHash": "ad288e85dabcf283329b0533ccd2bf60523aab07b002fcddab7c59df5426c9f7",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1229,6 +1229,10 @@
     {
       "path": "docs/self-hosted-db-ops.md",
       "sha256": "cddebc0c21cf717f440b9c6e53ef00493f90d122800783e17bb69f9f7104ef06"
+    },
+    {
+      "path": "docs/shopify-return-window-contract.md",
+      "sha256": "b54d29f5c3b7b099c18a30c4569332862e1e297abf6888a431d2bad6424beff7"
     },
     {
       "path": "hooks/currency-support.ts",
@@ -3143,6 +3147,30 @@
       "sha256": "4e459e663df35cf090aad70d0b0e6c96ff8b2561adbb372f1d88dff558fb1263"
     },
     {
+      "path": "lib/shopify/commerce-sync-pagination.test.ts",
+      "sha256": "6e77f06d3bce4571a3f1e0a77aa9984be442a642ec6829def8587c846f56560b"
+    },
+    {
+      "path": "lib/shopify/commerce-sync.ts",
+      "sha256": "269276fd1b5ed62a99365a77c41eb36aa7f0bf83581c91d259588a5fb8c9f985"
+    },
+    {
+      "path": "lib/shopify/read-adapter.test.ts",
+      "sha256": "a60cef575703a14313ddb8907bf13a03e646af6997212b698349e694e813cd8f"
+    },
+    {
+      "path": "lib/shopify/read-adapter.ts",
+      "sha256": "f76577a0d314f8cefa3569935a63852e2115890b85b9042976f2e3fda797ffd6"
+    },
+    {
+      "path": "lib/shopify/status.test.ts",
+      "sha256": "e3a84ab92a425f66c0c4f1fe3d726f568039908d2255ae73fc4ef1ad8422ba3d"
+    },
+    {
+      "path": "lib/shopify/status.ts",
+      "sha256": "7eb1bec300773a6ac06025df72e7cafb6abc3bc244bbe61a254018de5a900105"
+    },
+    {
       "path": "lib/shopify/warehouse-payload-archives.test.ts",
       "sha256": "2201fce5d64e5cf06820c54cf28692b2d7514965f28418e4e43d19d8c3f6530c"
     },
@@ -3297,6 +3325,14 @@
     {
       "path": "lib/sync/runtime-contract.ts",
       "sha256": "5d00b15d522f925ed9f9c3d561b6c51ca9a892b3fffa8ca99e78ee40563597dc"
+    },
+    {
+      "path": "lib/sync/shopify-sync.test.ts",
+      "sha256": "5469e4bd1b5d6456f0ae5d40bc31ebd685746f3f23eebd7a40ab07dfd20f741a"
+    },
+    {
+      "path": "lib/sync/shopify-sync.ts",
+      "sha256": "5951e7548a6e6f076992021b37a9ef7158933505280c59918c0a39764c592d16"
     },
     {
       "path": "lib/sync/storage-containment.ts",

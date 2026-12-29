@@ -49,6 +49,27 @@ describe("getShopifyStatus", () => {
     });
   });
 
+  it("does not treat retained historical return receipts as coverage after a contract refusal", async () => {
+    vi.mocked(integrations.getIntegrationMetadata).mockResolvedValue({
+      status: "connected", provider_account_id: "shop", scopes: "read_orders,read_all_orders,read_returns",
+    } as never);
+    const ready = { latestSyncStatus: "succeeded", latestSuccessfulSyncAt: new Date().toISOString(),
+      readyThroughDate: "2026-03-31", historicalTargetEnd: "2026-03-31" };
+    const refused = { ...ready, latestSyncStatus: "failed", lastError: "returns_contract_unsupported" };
+    vi.mocked(syncState.getShopifySyncState)
+      .mockResolvedValueOnce(ready as never).mockResolvedValueOnce(refused as never)
+      .mockResolvedValueOnce(ready as never).mockResolvedValueOnce(ready as never);
+    vi.mocked(warehouse.getShopifyServingState).mockResolvedValue(null as never);
+    vi.mocked(warehouse.listShopifyReconciliationRuns).mockResolvedValue([] as never);
+    vi.mocked(db.getDb).mockReturnValue(vi.fn()
+      .mockResolvedValueOnce([{ row_count: "10", first_date: "2026-03-01", last_date: "2026-03-31" }])
+      .mockResolvedValueOnce([{ row_count: "2" }]).mockResolvedValueOnce([{ row_count: "0" }]) as never);
+    const status = await getShopifyStatus({ businessId: "biz_1", startDate: "2026-03-01", endDate: "2026-03-31" });
+    expect(status.state).toBe("action_required");
+    expect(status.issues).toContain("Recent returns sync error: returns_contract_unsupported");
+    expect(status.issues).toContain("Historical Shopify returns backfill is not complete yet.");
+  });
+
   it("reports partial when recent sync is healthy but historical backfill is incomplete", async () => {
     vi.mocked(integrations.getIntegrationMetadata).mockResolvedValue({
       status: "connected",

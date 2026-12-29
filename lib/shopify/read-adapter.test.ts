@@ -88,6 +88,23 @@ describe("getShopifyOverviewReadCandidate", () => {
     } as never);
   });
 
+  it("keeps unsupported returns visibly incomplete despite retained receipts and preserves live order metrics", async () => {
+    const ready = { latestSyncStatus: "succeeded", latestSuccessfulSyncAt: "2026-04-02T10:00:00.000Z", readyThroughDate: "2026-03-31" };
+    vi.mocked(status.getShopifyStatus).mockResolvedValue({
+      state: "action_required", connected: true, shopId: "shop", warehouse: null,
+      sync: { ordersRecent: ready, returnsRecent: { ...ready, lastError: "returns_contract_unsupported" },
+        ordersHistorical: ready, returnsHistorical: ready }, serving: null, reconciliation: null,
+      issues: ["Recent returns sync error: returns_contract_unsupported"],
+    } as never);
+    const live = { revenue: 1001, grossRevenue: 1020, refundedRevenue: 19, purchases: 10, averageOrderValue: 100.1, daily: [], returnEvents: null };
+    vi.mocked(overview.getShopifyOverviewAggregate).mockResolvedValue(live as never);
+    const candidate = await getShopifyOverviewReadCandidate({ businessId: "biz", startDate: "2026-03-01", endDate: "2026-03-31" });
+    expect(candidate.preferredSource).toBe("live");
+    expect(candidate.live).toEqual(live);
+    expect(candidate.servingMetadata.coverageStatus).toBe("recent_only");
+    expect(candidate.canServeWarehouse).toBe(false);
+  });
+
   it("prefers ledger truth even when warehouse canary is disabled", async () => {
     vi.mocked(status.getShopifyStatus).mockResolvedValue({
       state: "ready",

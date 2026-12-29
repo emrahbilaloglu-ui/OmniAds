@@ -131,6 +131,12 @@ function resolveCoverageStatus(status: Awaited<ReturnType<typeof getShopifyStatu
     status.sync.returnsHistorical?.lastError === "returns_api_unavailable";
   const returnsRecentUnavailable =
     status.sync.returnsRecent?.lastError === "returns_api_unavailable";
+  // A retained receipt from the former invalid query cannot be evidence of
+  // independent return coverage after the source contract has been refused.
+  if (status.sync.returnsHistorical?.lastError === "returns_contract_unsupported" ||
+      status.sync.returnsRecent?.lastError === "returns_contract_unsupported") {
+    return ordersRecentReady || ordersHistoricalReady ? "recent_only" : "unknown";
+  }
   const returnsHistoricalReady =
     returnsHistoricalUnavailable || Boolean(status.sync.returnsHistorical?.readyThroughDate);
   const returnsRecentReady =

@@ -1,0 +1,33 @@
+# Shopify return-window contract refusal
+
+The 2026-04 Admin GraphQL [QueryRoot](https://shopify.dev/docs/api/admin-graphql/2026-04/objects/QueryRoot)
+has a singular `return(id: ID!)`, not a root `returns(first:, after:, sortKey:, query:)`
+connection. [Return](https://shopify.dev/docs/api/admin-graphql/2026-04/objects/Return)
+has `createdAt` and `closedAt`, not `updatedAt`. Both are schema mismatches
+in the previous `ShopifyCommerceReturns` operation. A missing operation is
+not a measured zero; no network request is needed to determine this.
+Provider log errors can be explained by the invalid request, not by a
+merchant's actual number of returns. This patch is not a compliance or
+reinstatement claim.
+
+The independent return-updated window now refuses locally. Numeric sync
+counters remain rows written, with `returnsSyncReason` and
+`returnsWindowMeasured` distinguishing incomplete data. We do not advance
+return coverage/cursors when refused; independently successful order
+history can continue. Existing return records are not erased. A previously
+retained false receipt cannot certify coverage after a contract refusal.
+The financial refund facts are independently obtained from the order
+payload and remain unchanged; nonfinancial return-event coverage must
+not be read as complete.
+
+Follow-up design: [Order.returns](https://shopify.dev/docs/api/admin-graphql/2026-04/objects/Order#field-Order.fields.returns)
+is supported and paginated. Before it can replace the return-updated
+window, prove that all relevant return transitions are captured by an
+order-update scan (including late changes to old orders), fully page
+nested returns, and establish explicit replay/coverage semantics. Another
+candidate is return webhooks plus a separately proven historical
+reconciliation. Do not substitute createdAt, closedAt or parent Order.updatedAt
+for Return.updatedAt without a contract and exact coverage proof. Audit
+formerly claimed coverage before issuing new readiness receipts. Deploy
+only with normal CI/review; no provider calls or production state changes
+were used in this repair.

@@ -398,10 +398,14 @@ export async function getShopifyStatus(
 
   const ordersHistoricalReady =
     !requiresHistoricalOrders || syncStateCoversTarget(ordersHistorical);
+  const returnsContractUnsupported =
+    returnsRecent?.lastError === "returns_contract_unsupported" ||
+    returnsHistorical?.lastError === "returns_contract_unsupported";
   const returnsHistoricalReady =
     !requiresHistoricalReturns ||
-    returnsHistorical?.lastError === "returns_api_unavailable" ||
-    syncStateCoversTarget(returnsHistorical);
+    (!returnsContractUnsupported &&
+      (returnsHistorical?.lastError === "returns_api_unavailable" ||
+        syncStateCoversTarget(returnsHistorical)));
   const historicalReady = ordersHistoricalReady && returnsHistoricalReady;
   const ignoreServingTrust =
     typeof input !== "string" && input.ignoreServingTrust === true;

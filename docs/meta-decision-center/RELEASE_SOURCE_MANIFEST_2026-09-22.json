@@ -1,5 +1,5 @@
 {
-  "manifestHash": "e514c5fc149db3418e256dee0457133c42d70e07a60db97932dd21d09b92bfec",
+  "manifestHash": "d7e4d1458de19f4de6a6a928835ad13ccbded8c2fd104668655d4b129ea44efc",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1135,6 +1135,10 @@
       "sha256": "8c772098986052c62e7001dc529d5b2e3e9029c49fefbc0a9068f01f379af15d"
     },
     {
+      "path": "docs/architecture/provider-api-version-qualification-2026-12.md",
+      "sha256": "ba9e655f9902a712ac5971749933d0a9803dae04018b3aa824787204eb790c2c"
+    },
+    {
       "path": "docs/architecture/raw-payload-reader-ledger.json",
       "sha256": "fbd29bf4be5b4c9f952f33e50457a14e061afd1d8e630991ac94566f94fa90fa"
     },
@@ -2195,8 +2199,12 @@
       "sha256": "522f2a3facee621debbc167cb399a98ff44da0bebc041bdb1258dc319c92cc6b"
     },
     {
+      "path": "lib/google-ads-accounts.ts",
+      "sha256": "44821ad35bba5a0d9b86b53b2aedb9b61c59df0439da224e5a8e3e3d2613dd5f"
+    },
+    {
       "path": "lib/google-ads-gaql-login-isolation.test.ts",
-      "sha256": "a842a7bd31ff2b278e65e51476f33efd69c96528deeb2893b767653676cb2aee"
+      "sha256": "85fb92aaea8aa260e4163dfcd0619d047f7a8dba6d8cac6237439c3f1ee0248a"
     },
     {
       "path": "lib/google-ads-gaql.ts",
@@ -2249,6 +2257,10 @@
     {
       "path": "lib/launchpad/meta.ts",
       "sha256": "ce2ad3e64dae785c25fc6e3d4768f16f892307c93a1868e0a41db3b5a6af5e00"
+    },
+    {
+      "path": "lib/meta-ad-accounts-error-boundary.test.ts",
+      "sha256": "f194164adfc7d4656f964283e769bc701c47cb6a46a808101596e1a6b4d03416"
     },
     {
       "path": "lib/meta-graph-error-observability.test.ts",
@@ -3119,8 +3131,24 @@
       "sha256": "1055995b590f5d4125cc8678dc04c578d8ea933e0926b17af19095b3fb10245c"
     },
     {
+      "path": "lib/oauth/google-config.ts",
+      "sha256": "7a9dce079fe3231b94faa59b496de0c1d353f189437a9dcd3db1a3605b1721cc"
+    },
+    {
+      "path": "lib/oauth/meta-config.ts",
+      "sha256": "256e540d9d2b851d61ab0ce010863ea7d9a440ed5bd3f0c45189a61ba9be410c"
+    },
+    {
+      "path": "lib/oauth/provider-api-versions.test.ts",
+      "sha256": "3c6479385a853eb1111202c51f44ecaa6c01ebb85ef0b5dc5d24bfe22daa2db7"
+    },
+    {
       "path": "lib/oauth/search-console-reconnect.ts",
       "sha256": "0d03c5b148ae931120b4903c27a7d1c52c3bbf1938c3170bfb79a2d7c89d871a"
+    },
+    {
+      "path": "lib/oauth/shopify-config.ts",
+      "sha256": "82885b8ec204a9297543c3012e144702e4aa21f08a4d2442c09c59a4997fdc38"
     },
     {
       "path": "lib/overview-summary-support.test.ts",
@@ -3141,6 +3169,26 @@
     {
       "path": "lib/server-cache.ts",
       "sha256": "4e459e663df35cf090aad70d0b0e6c96ff8b2561adbb372f1d88dff558fb1263"
+    },
+    {
+      "path": "lib/shopify/billing/api-version.test.ts",
+      "sha256": "8ecb4aa9bb9fd64b529e1c43b35846d9adf5ec47a4aa181667048eef4250921f"
+    },
+    {
+      "path": "lib/shopify/billing/checkSubscription.ts",
+      "sha256": "4dcd3870e33a2eecd1ee100e14d5a755e64bcf1b2f9711dfec1d87e7353066f2"
+    },
+    {
+      "path": "lib/shopify/billing/createSubscription.ts",
+      "sha256": "bf48bdc2f40bed837d88f4851ab95d7fc7144c7b648678de2d163c4d66be5e2e"
+    },
+    {
+      "path": "lib/shopify/overview.test.ts",
+      "sha256": "dcb72acb4b39e495879b460a6c7d9ff258111590e6f58af075519fe9276fd538"
+    },
+    {
+      "path": "lib/shopify/overview.ts",
+      "sha256": "5008f363b7e99dec87a6655523c125782f087c4fb2fc227d252b1229e15faf29"
     },
     {
       "path": "lib/shopify/warehouse-payload-archives.test.ts",

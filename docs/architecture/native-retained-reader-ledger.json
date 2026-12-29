@@ -89,8 +89,8 @@
     {
       "path": "lib/creative-decision-engine/jobs/ad-decisions-job.ts",
       "role": "immutable-writer",
-      "sha256": "3d57f556719baf8b928ec6399c6315774bfce787bbcd95158e470e85524864d0",
-      "retention": "Write original immutable generation identity; do not normalize clocks/epoch, mutate old rows, or grant provider authority."
+      "sha256": "7dbf3898f3d3b870afcc76a52e747337fbb50aa0a5f530bf25ccb7b44f7c4a97",
+      "retention": "Write original immutable generation identity; do not normalize clocks/epoch, mutate old rows, or grant provider authority. The default-off publication observation is terminal job metadata only. Exact evaluation lineage, selection, writes, reuse, pruning and eligibility preserve their contract."
     },
     {
       "path": "lib/creative-decision-engine/jobs/ad-operator-response-job.ts",
@@ -329,8 +329,8 @@
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
       "role": "owned-fixture",
-      "sha256": "9213d25d48511959fb86c2b0bee8a83b9340dda6bef6ccd1ec6987350076004b",
-      "retention": "D174 registers all nine actual migrated archive-erasure cases, including durable multi-page tenant cleanup and exact orphan/shared/foreign-byte preservation. Other suites, physical gates, expected counts and rollback proofs remain unchanged. D175 marker regression sets and clears COMMENT only on the owned ephemeral database and calls the shipped shared-object marker reader. No retained-table selection, row mutations, pins, expected test counts or retention policy changed. D178: exact erasure-suite count is68 including the new application-level raw owner/alias erasure test; every prior negative and historical test remains required. D182 requires all six real JIT-scope seam tests, including the separately compiled scope over the cached executor; no test omission or production behavior change. The migrated PostgreSQL suite now includes the backup receipt, restricted role, pending restoration and permanent cascade scenario."
+      "sha256": "56c723acafb562224318aecc9664267df7459874ef0438c34ccdb362e5390264",
+      "retention": "D174 registers all nine actual migrated archive-erasure cases, including durable multi-page tenant cleanup and exact orphan/shared/foreign-byte preservation. Other suites, physical gates, expected counts and rollback proofs remain unchanged. D175 marker regression sets and clears COMMENT only on the owned ephemeral database and calls the shipped shared-object marker reader. No retained-table selection, row mutations, pins, expected test counts or retention policy changed. D178: exact erasure-suite count is68 including the new application-level raw owner/alias erasure test; every prior negative and historical test remains required. D182 requires all six real JIT-scope seam tests, including the separately compiled scope over the cached executor; no test omission or production behavior change. The migrated PostgreSQL suite now includes the backup receipt, restricted role, pending restoration and permanent cascade scenario. The additional owned PostgreSQL publication seam runs against the normal deploy migrations and tests existing source history readback and calibration receipt matching."
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -507,5 +507,5 @@
       "retention": "Preserve declared original date/account/job/tenant selections; operator source hash is not proof of live or transitive closure."
     }
   ],
-  "sourceInventorySha256": "31b7106c5866a1c593d01234568455dcfb4c2e64fb8b007e923f3b6fe38139e2"
+  "sourceInventorySha256": "f1ef1bd040b708c03834b7ea0609649534e918c0d4beaf575b9b12d879cf755d"
 }

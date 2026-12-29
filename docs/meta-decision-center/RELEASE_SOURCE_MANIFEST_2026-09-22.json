@@ -1,5 +1,5 @@
 {
-  "manifestHash": "fd02ff64a2e995dfea0668e8990ea6fc29f74a8c383ec28c587a084ddb1a8e87",
+  "manifestHash": "e00c9e7f3a306decbb55e50874eb1558a8080cb6ab09379e7bf190f60be05e9e",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1147,6 +1147,10 @@
       "sha256": "6216ce96962c5b6d45abc60d1d91f373b1f9c44b084a21ce569a0b6ae7019f5c"
     },
     {
+      "path": "docs/architecture/native-decision-publication-observation.md",
+      "sha256": "0b9ce2b419d5ba6bb1a503b7149e4aeeb0f3d42cae5dc6e6ed231d8905a39e6f"
+    },
+    {
       "path": "docs/architecture/native-evidence-archive-contract.md",
       "sha256": "91b523397c4d6c029ed7a4a0f9551d46fc819192a600871e24d66262cc5b2f6f"
     },
@@ -1180,7 +1184,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "6322bef4e963fee1c546921b0a8f9bbac0d3bacf09c4f6cb2471e6d328806fe9"
+      "sha256": "1664958ac87a6755d6897fccdcaf760791dc790e419218f39324b65fee7b1d97"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -1660,7 +1664,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/ad-decisions-job.test.ts",
-      "sha256": "b14e7d6f397e2cbd5b4aef494d079c371096a9eb4aeced04ed106ab6d57aed8d"
+      "sha256": "d1b79ba7f1603c96424daad483820b9ad322346196ec10819ded5c4311ec9734"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/ad-operator-response-job.test.ts",
@@ -1729,6 +1733,10 @@
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/native-decision-reuse.test.ts",
       "sha256": "0845f17bdcffb86ba32f02ec9e24601522f7ce44a5714bfc1f2c52ba34c500cf"
+    },
+    {
+      "path": "lib/creative-decision-engine/__tests__/jobs/native-publication-authority.test.ts",
+      "sha256": "b0f058aa27b9e049762d0ae5abdd803cb6d6a521f198d49c5e45eec20e89195a"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/native-refresh-evidence-contract.test.ts",
@@ -2004,7 +2012,7 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/ad-calibration-job.ts",
-      "sha256": "5dd578700530eae59a7d047a426743e032cd35915822cedd411a28ae314539b7"
+      "sha256": "bb41185e9f3e5747a7ba88c70f7dbaa49b309f7ac6a6ffdc41ff80ffdcd19032"
     },
     {
       "path": "lib/creative-decision-engine/jobs/ad-decision-outcomes-job.ts",
@@ -2012,7 +2020,7 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/ad-decisions-job.ts",
-      "sha256": "3d57f556719baf8b928ec6399c6315774bfce787bbcd95158e470e85524864d0"
+      "sha256": "7dbf3898f3d3b870afcc76a52e747337fbb50aa0a5f530bf25ccb7b44f7c4a97"
     },
     {
       "path": "lib/creative-decision-engine/jobs/advisory-lock.ts",
@@ -2049,6 +2057,10 @@
     {
       "path": "lib/creative-decision-engine/jobs/native-decision-reuse.ts",
       "sha256": "1261dc1adcc888063cd31e13cca75ad040358f2a1f1ff3ae6c6816766dd106ef"
+    },
+    {
+      "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
+      "sha256": "4b4a8d71905629897a4c0ef8f8a8fa23bb31c4ce7e99932c73d4852b3d51db2c"
     },
     {
       "path": "lib/creative-decision-engine/jobs/operator-response-job.ts",
@@ -3972,7 +3984,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "9213d25d48511959fb86c2b0bee8a83b9340dda6bef6ccd1ec6987350076004b"
+      "sha256": "56c723acafb562224318aecc9664267df7459874ef0438c34ccdb362e5390264"
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -4224,7 +4236,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/inventory.ts",
-      "sha256": "c2f32f96c8607fc0a9edb1ad3726210f4bfa2efe8e0edbdd3b8b1cd7f42a178d"
+      "sha256": "d78dcf79994639dd53aacdcd9e68fb28e4c7fb24199e3255de765042dcedaa78"
     },
     {
       "path": "scripts/native-cold-lifecycle/mirror_protocol.py",
@@ -4280,7 +4292,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "7611f5c67f6499d5add4a56d1333242802e36420530ad6dda132d9da49adb01e"
+      "sha256": "c5cb70a90fd293969fda6641334e9e7d3c0651dd477fa0d650bb7bf6e8a83577"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4301,6 +4313,10 @@
     {
       "path": "scripts/native-proposal-lifecycle-fixtures.ts",
       "sha256": "e2ab6c375e45cf41b88212ecc446df8b7f0a47e45c216514a237182cee5437d2"
+    },
+    {
+      "path": "scripts/native-publication-authority-seam.ts",
+      "sha256": "2ce74ce20edbcb1996528ac0ceb19047cf1048dd57013f29db5f0dd8cc0ddaa6"
     },
     {
       "path": "scripts/native-reference-archive-seam.ts",

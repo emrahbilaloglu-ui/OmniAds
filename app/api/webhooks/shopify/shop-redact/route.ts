@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyShopifyWebhook } from "@/lib/shopify/webhook-verification";
 import { getDb } from "@/lib/db";
+import { normalizeShopifyShopDomain } from "@/lib/shopify/shop-domain";
+import { withShopifyCredentialTransaction } from "@/lib/shopify/credential-lifecycle";
 import { logRuntimeDebug } from "@/lib/runtime-logging";
 
 /**
@@ -18,7 +20,7 @@ export async function POST(request: NextRequest) {
   if (!result.valid) return result.response;
 
   const payload = JSON.parse(result.body);
-  const shopDomain: string | undefined = payload.shop_domain;
+  const shopDomain = normalizeShopifyShopDomain(typeof payload.shop_domain === "string" ? payload.shop_domain : null);
   const shopId: string | undefined = payload.shop_id?.toString();
 
   logRuntimeDebug("shopify-webhook", "shop_redact_received", {
@@ -33,21 +35,27 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const sql = getDb();
-
-  // Delete integration records for this Shopify shop across all businesses
-  const deleted = (await sql`
-    DELETE FROM provider_connections
-    WHERE provider = 'shopify'
-      AND provider_account_id = ${shopDomain}
-    RETURNING business_id
-  `) as Record<string, unknown>[];
-
-  // Delete related Shopify subscription records
-  await sql`
-    DELETE FROM shopify_subscriptions
-    WHERE shop_id = ${shopDomain}
-  `;
+  const deleted = await withShopifyCredentialTransaction(shopDomain, async () => {
+    const sql = getDb();
+    // Pending grants contain the same live credential pair as a connected
+    // installation. Erase only the authenticated redaction shop's exact key,
+    // atomically with the existing connection/subscription removal.
+    await sql`
+      DELETE FROM shopify_install_contexts
+      WHERE shop_domain = ${shopDomain}
+    `;
+    const connections = (await sql`
+      DELETE FROM provider_connections
+      WHERE provider = 'shopify'
+        AND provider_account_id = ${shopDomain}
+      RETURNING business_id
+    `) as Record<string, unknown>[];
+    await sql`
+      DELETE FROM shopify_subscriptions
+      WHERE shop_id = ${shopDomain}
+    `;
+    return connections;
+  });
 
   logRuntimeDebug("shopify-webhook", "shop_redact_completed", {
     shopDomain,

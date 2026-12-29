@@ -1,4 +1,4 @@
-import { getDb, runDbTransaction } from "@/lib/db";
+import { getDb, hasActiveDbTransaction, runDbTransaction } from "@/lib/db";
 import {
   decryptIntegrationSecret,
   encryptIntegrationSecret,
@@ -129,6 +129,7 @@ export interface IntegrationRow {
   access_token: string | null;
   refresh_token: string | null;
   token_expires_at: string | null;
+  refresh_token_expires_at?: string | null;
   scopes: string | null;
   error_message: string | null;
   metadata: Record<string, unknown>;
@@ -207,6 +208,7 @@ interface NormalizedIntegrationCredentialRow {
   access_token: string | null;
   refresh_token: string | null;
   token_expires_at: string | null;
+  refresh_token_expires_at?: string | null;
   scopes: string | null;
   error_message: string | null;
   metadata: Record<string, unknown> | null;
@@ -226,6 +228,7 @@ function hydrateIntegrationRowFromNormalized(input: {
     access_token: input.credentials?.access_token ?? null,
     refresh_token: input.credentials?.refresh_token ?? null,
     token_expires_at: input.credentials?.token_expires_at ?? null,
+    refresh_token_expires_at: input.credentials?.refresh_token_expires_at ?? null,
     scopes: input.credentials?.scopes ?? null,
     error_message: input.credentials?.error_message ?? null,
     metadata: input.credentials?.metadata ?? {},
@@ -259,6 +262,7 @@ async function readIntegrationRowsByBusiness(
           ic.access_token,
           ic.refresh_token,
           ic.token_expires_at,
+          ic.refresh_token_expires_at,
           ic.scopes,
           ic.error_message,
           COALESCE(ic.metadata, '{}'::jsonb) AS metadata
@@ -285,6 +289,7 @@ async function readIntegrationRowsByBusiness(
           ic.access_token,
           ic.refresh_token,
           ic.token_expires_at,
+          ic.refresh_token_expires_at,
           ic.scopes,
           ic.error_message,
           COALESCE(ic.metadata, '{}'::jsonb) AS metadata
@@ -303,6 +308,7 @@ async function readIntegrationRowsByBusiness(
         access_token: row.access_token,
         refresh_token: row.refresh_token,
         token_expires_at: row.token_expires_at,
+        refresh_token_expires_at: row.refresh_token_expires_at,
         scopes: row.scopes,
         error_message: row.error_message,
         metadata: row.metadata,
@@ -417,6 +423,10 @@ interface UpsertIntegrationCommonParams {
   accessToken?: string;
   refreshToken?: string;
   tokenExpiresAt?: Date;
+  refreshTokenExpiresAt?: Date;
+  /** The caller owns an enclosing transaction and will run optional derived
+   * timezone bookkeeping only after its credential commit. */
+  deferDerivedTimezoneRecompute?: boolean;
   scopes?: string;
   errorMessage?: string;
   metadata?: Record<string, unknown>;
@@ -556,6 +566,12 @@ export async function upsertIntegration(
   // reach a transaction, let alone a row lock.
   assertDerivedAuthorityPresent(params);
 
+  if (params.provider === "shopify" && params.accessToken &&
+      (Boolean(params.refreshToken) !== Boolean(params.tokenExpiresAt) ||
+       Boolean(params.refreshToken) !== Boolean(params.refreshTokenExpiresAt))) {
+    throw new Error("Refusing to persist an incomplete Shopify expiring offline credential.");
+  }
+
   const now = new Date().toISOString();
   const metadataJson = JSON.stringify(params.metadata ?? {});
   const accessToken = encryptIntegrationSecret(params.accessToken ?? null);
@@ -601,6 +617,10 @@ export async function upsertIntegration(
     scopes: string | null;
   }>;
   const current = currentRows[0] ?? null;
+  if (params.provider === "shopify" && params.accessToken && current?.refresh_token &&
+      !params.refreshToken) {
+    throw new Error("Refusing to downgrade an expiring Shopify connection to a legacy credential.");
+  }
 
   // Generation CAS. The caller read its inputs under a specific generation; if
   // the connection has moved since, this write is describing a credential that
@@ -824,7 +844,8 @@ export async function upsertIntegration(
       error_message,
       metadata,
       created_at,
-      updated_at
+      updated_at,
+      refresh_token_expires_at
     ) VALUES (
       ${connection.id},
       ${accessToken},
@@ -834,7 +855,8 @@ export async function upsertIntegration(
       ${params.errorMessage ?? null},
       ${metadataJson}::jsonb,
       ${now},
-      ${now}
+      ${now},
+      ${params.refreshTokenExpiresAt?.toISOString() ?? null}
     )
     ON CONFLICT (provider_connection_id) DO UPDATE SET
       access_token = COALESCE(EXCLUDED.access_token, integration_credentials.access_token),
@@ -842,6 +864,11 @@ export async function upsertIntegration(
       -- value was already decided above from the previous row and the principal
       -- identity, so a cleared foreign refresh token stays cleared.
       refresh_token = EXCLUDED.refresh_token,
+      refresh_token_expires_at = CASE
+        WHEN EXCLUDED.refresh_token IS NULL THEN NULL
+        WHEN ${params.refreshToken != null} THEN EXCLUDED.refresh_token_expires_at
+        ELSE integration_credentials.refresh_token_expires_at
+      END,
       -- A new access token brings its own expiry. COALESCE kept the OLD expiry
       -- when a provider returned a token without one, so a fresh token looked
       -- expired (or an expired one looked fresh) depending on which way the
@@ -873,7 +900,7 @@ export async function upsertIntegration(
 
   // Outside the transaction: a derived-timezone recompute is bookkeeping, and
   // failing it must not roll back a completed connection change.
-  if (params.provider === "shopify" || params.provider === "ga4") {
+  if (!params.deferDerivedTimezoneRecompute && (params.provider === "shopify" || params.provider === "ga4")) {
     await recomputeBusinessDerivedTimezone(params.businessId).catch((error: unknown) => {
       console.warn("[integrations] business_timezone_recompute_failed", {
         businessId: params.businessId,
@@ -948,6 +975,7 @@ export async function refreshIntegrationCredentialTokens(params: {
    */
   rotatedRefreshToken?: string | null;
   tokenExpiresAt: Date;
+  refreshTokenExpiresAt?: Date;
   /**
    * The `generation:status` token the caller read the refresh token under, from
    * `readProviderConnectionGenerationToken`. Mandatory: a refresh computed from
@@ -1025,7 +1053,8 @@ export async function refreshIntegrationCredentialTokens(params: {
         access_token     = ${accessToken},
         refresh_token    = COALESCE(${rotatedRefreshToken}, integration_credentials.refresh_token),
         token_expires_at = ${params.tokenExpiresAt.toISOString()},
-        updated_at       = ${now}
+        updated_at       = ${now},
+        refresh_token_expires_at = COALESCE(${params.refreshTokenExpiresAt?.toISOString() ?? null}::timestamptz, integration_credentials.refresh_token_expires_at)
       WHERE provider_connection_id = ${current.id}
       RETURNING token_expires_at, scopes
     `) as Array<{ token_expires_at: string | null; scopes: string | null }>;
@@ -1074,6 +1103,7 @@ export async function disconnectIntegration(
       UPDATE integration_credentials SET
         access_token     = NULL,
         refresh_token    = NULL,
+        refresh_token_expires_at = NULL,
         token_expires_at = NULL,
         scopes           = NULL,
         error_message    = NULL,
@@ -1154,6 +1184,7 @@ export async function disconnectAllIntegrationsForProvider(
       SET
         access_token     = NULL,
         refresh_token    = NULL,
+        refresh_token_expires_at = NULL,
         token_expires_at = NULL,
         scopes           = NULL,
         error_message    = NULL,
@@ -1199,6 +1230,40 @@ export async function disconnectAllIntegrationsForProvider(
       ),
     );
   }
+}
+
+/** A Shopify provider-issued replacement cannot be discarded on changed
+ * scopes, but the new grant must never silently authorize a read. This writer
+ * cannot reconnect, insert, alter the shop, or change any other provider.
+ * Call after saving the replacement pair inside the same credential transaction. */
+export async function quarantineShopifyCredentialScopeChange(input: {
+  businessId: string;
+  expectedConnectionGeneration: string;
+  scopes: string;
+}): Promise<IntegrationRow> {
+  if (!hasActiveDbTransaction()) throw new Error("Shopify scope quarantine requires the credential transaction.");
+  return runDbTransaction(async () => {
+    const sql = getDb();
+    const rows = await sql`
+      UPDATE provider_connections SET status = 'error',
+        connection_generation = connection_generation + 1, updated_at = now()
+      WHERE business_id = ${input.businessId} AND provider = 'shopify'
+        AND status = 'connected'
+        AND connection_generation::text || ':' || status = ${input.expectedConnectionGeneration}
+      RETURNING id
+    ` as Array<{id:string}>;
+    if (!rows[0]) throw new Error("Shopify scope quarantine authority moved.");
+    const updated = await sql`
+      UPDATE integration_credentials SET scopes = ${input.scopes},
+        error_message = 'shopify_scope_review_required', updated_at = now()
+      WHERE provider_connection_id = ${rows[0].id}
+      RETURNING id
+    `;
+    if (!updated[0]) throw new Error("Shopify scope quarantine credential missing.");
+    const result = await getIntegration(input.businessId, "shopify");
+    if (!result || result.status !== "error") throw new Error("Shopify scope quarantine verification failed.");
+    return result;
+  });
 }
 
 /** Mark an integration as error */

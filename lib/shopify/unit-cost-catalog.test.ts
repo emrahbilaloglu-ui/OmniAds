@@ -28,7 +28,10 @@ vi.mock("@/lib/db", () => ({
     }
   },
 }));
-vi.mock("@/lib/integrations", () => ({ getIntegration: mocks.getIntegration }));
+vi.mock("@/lib/integrations", () => ({
+  getIntegration: mocks.getIntegration,
+  providerConnectionGenerationTokenFromIntegration: (row: { connection_generation: number; status: string }) => `${row.connection_generation}:${row.status}`,
+}));
 vi.mock("@/lib/shopify/admin", () => ({
   hasShopifyScope: (scopes: string | null | undefined, scope: string) =>
     String(scopes ?? "").split(/[,\s]+/).includes(scope),

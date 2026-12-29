@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/integrations", () => ({
   getIntegration: vi.fn(),
+  providerConnectionGenerationTokenFromIntegration: (row: {connection_generation: number; status: string}) => `${row.connection_generation}:${row.status}`,
 }));
 
 vi.mock("@/lib/account-store", () => ({
@@ -29,6 +30,7 @@ describe("getShopifyOverviewAggregate", () => {
       business_id: "biz_1",
       provider: "shopify",
       status: "connected",
+      connection_generation: 1,
       provider_account_id: "test-shop.myshopify.com",
       provider_account_name: "Test Shop",
       access_token: "shpat_test",
@@ -142,6 +144,7 @@ describe("getShopifyOverviewAggregate", () => {
       business_id: "biz_1",
       provider: "shopify",
       status: "connected",
+      connection_generation: 1,
       provider_account_id: "test-shop.myshopify.com",
       provider_account_name: "Test Shop",
       access_token: "shpat_test",
@@ -252,6 +255,7 @@ describe("getShopifyOverviewAggregate", () => {
       business_id: "biz_1",
       provider: "shopify",
       status: "connected",
+      connection_generation: 1,
       provider_account_id: "test-shop.myshopify.com",
       provider_account_name: "Test Shop",
       access_token: "shpat_test",

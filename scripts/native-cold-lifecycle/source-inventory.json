@@ -273,8 +273,8 @@
     },
     {
       "path": "lib/db.ts",
-      "sha256": "315860d12c3fc92da2f22ae6b84cdf3d4a40945750f3a4a61f1155d74f3798ec",
-      "bytes": 40780
+      "sha256": "645924e3e26fbfd2756f9aafd878cc4510548d84ffb4092e13cfa8e1f94962a3",
+      "bytes": 41042
     },
     {
       "path": "lib/meta/ad-day-provider-zero-receipt.ts",
@@ -358,13 +358,13 @@
     },
     {
       "path": "lib/migration-verification.ts",
-      "sha256": "f4bf802a79cdb3e32d82e74b0e0928e613fcf92af4f85c8c150c07099214ffb3",
-      "bytes": 46690
+      "sha256": "c64388d048326cb0d4e5abb1cd16d6a9eb54335ffc4f0d7080ed547f55e6095d",
+      "bytes": 47379
     },
     {
       "path": "lib/migrations.ts",
-      "sha256": "f2f51c3c6f1ca3c4834c442463e9b10ae8c577f718f7a765d4a58148a392c2c7",
-      "bytes": 860707
+      "sha256": "6d1c43a4013f0e9344011359d88c1a2437f60b53c782e34b46349afd3911160e",
+      "bytes": 861306
     },
     {
       "path": "lib/native-cold-erasure.ts",
@@ -847,5 +847,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "fb6438e2098b9ae9825bcb39e99264ddca3df5481c73b80775e392e375f6aae6"
+  "sourceInventorySha256": "26ff47468b4e1e70cda99a8ea6f03b32e67dde218e01eeb3e5ddaf9d01084fae"
 }

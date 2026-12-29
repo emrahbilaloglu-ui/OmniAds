@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { getDb, runDbTransaction } from "@/lib/db";
 import { getDbSchemaReadiness, isMissingRelationError } from "@/lib/db-schema-readiness";
-import { getIntegration } from "@/lib/integrations";
+import { resolveBoundShopifyAccessToken, resolveShopifyIntegration } from "@/lib/shopify/credential-lifecycle";
 import { hasShopifyScope, shopifyAdminGraphql } from "@/lib/shopify/admin";
 import {
   assertShopifyGrantUnchanged,
@@ -409,7 +409,7 @@ async function persistSnapshot(input: {
 }
 
 export async function syncShopifyUnitCosts(businessId: string) {
-  const integration = await getIntegration(businessId, "shopify").catch(() => null);
+  const integration = await resolveShopifyIntegration(businessId);
   const authority = integration ? readShopifyGrantAuthority(integration) : null;
   if (!integration || integration.status !== "connected" || !authority) {
     throw new ShopifyUnitCostSyncError("not_connected", "Shopify is not connected.");
@@ -435,7 +435,12 @@ export async function syncShopifyUnitCosts(businessId: string) {
     pages += 1;
     const payload: ShopifyUnitCostPayload = await shopifyAdminGraphql<ShopifyUnitCostPayload>({
       shopId: authority.shopDomain,
-      accessToken: authority.accessToken,
+      accessToken: await resolveBoundShopifyAccessToken({
+        businessId,
+        shopDomain: authority.shopDomain,
+        connectionGeneration: integration.connection_generation != null ? authority.connectionGeneration : null,
+        accessToken: authority.accessToken,
+      }),
       query: SHOPIFY_UNIT_COSTS_QUERY,
       variables: { cursor, pageSize: SHOPIFY_UNIT_COST_PAGE_SIZE },
     });

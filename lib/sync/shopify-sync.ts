@@ -1,11 +1,11 @@
 import { assertSyncLaneEnabled } from "@/lib/sync/global-kill-switch";
 import { assertSyncGrowthBoundary } from "@/lib/sync/db-growth-fence";
-import { getIntegration, mergeIntegrationMetadata } from "@/lib/integrations";
+import { mergeIntegrationMetadata } from "@/lib/integrations";
 import {
-  readShopifyGrantAuthority,
   assertShopifyGrantUnchanged,
 } from "@/lib/shopify/install-context";
 import { hasShopifyScope, resolveShopifyAdminCredentials } from "@/lib/shopify/admin";
+import { shopifyCredentialFailureReason } from "@/lib/shopify/credential-lifecycle";
 import { getShopifyOverviewReadCandidate } from "@/lib/shopify/read-adapter";
 import {
   buildShopifyOverviewCanaryKey,
@@ -332,11 +332,15 @@ export async function syncShopifyCommerceReports(
       ? input.runtimeValidationRunId ??
         `shopify_rtval_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
       : null;
-  const credentials = await resolveShopifyAdminCredentials(businessId).catch(() => null);
+  let credentialFailure: "not_connected" | "credential_review_required" | "credential_unavailable" = "not_connected";
+  const credentials = await resolveShopifyAdminCredentials(businessId).catch(error => {
+    credentialFailure = shopifyCredentialFailureReason(error);
+    return null;
+  });
   if (!credentials) {
     return {
       success: false,
-      reason: "not_connected" as const,
+      reason: credentialFailure,
       orders: 0,
       orderLines: 0,
       refunds: 0,
@@ -1152,14 +1156,18 @@ export async function ensureShopifyProviderReady(input: {
     steps: [orchestrationStamp("start", "running")],
   });
 
-  const credentials = await resolveShopifyAdminCredentials(input.businessId).catch(() => null);
+  let credentialFailure: "not_connected" | "credential_review_required" | "credential_unavailable" = "not_connected";
+  const credentials = await resolveShopifyAdminCredentials(input.businessId).catch(error => {
+    credentialFailure = shopifyCredentialFailureReason(error);
+    return null;
+  });
   if (!credentials) {
     await writeProgress({
       status: "failed",
-      steps: [orchestrationStamp("auth", "failed", { reason: "not_connected" })],
-      lastError: "not_connected",
+      steps: [orchestrationStamp("auth", "failed", { reason: credentialFailure })],
+      lastError: credentialFailure,
     });
-    return { success: false as const, reason: "not_connected" };
+    return { success: false as const, reason: credentialFailure };
   }
 
   // The grant this pass is running under, captured at the SAME point the
@@ -1168,9 +1176,13 @@ export async function ensureShopifyProviderReady(input: {
   // itself by construction and proves nothing. The window that matters is this
   // one — from credential resolution, through every provider round trip and
   // warehouse write below, to the webhook mutation.
-  const grantAuthorityAtStart = await getIntegration(input.businessId, "shopify")
-    .then((row) => (row ? readShopifyGrantAuthority(row) : null))
-    .catch(() => null);
+  // Do not re-read a second row here: a reconnect between the credential read
+  // and that second query could pair the old shop with a new generation/token.
+  const grantAuthorityAtStart = credentials.connectionGeneration ? {
+    connectionGeneration: credentials.connectionGeneration,
+    shopDomain: credentials.shopId,
+    accessToken: credentials.accessToken,
+  } : null;
 
   const steps: Array<Record<string, unknown>> = [];
   steps.push(
@@ -1208,6 +1220,7 @@ export async function ensureShopifyProviderReady(input: {
     if (!still.ok) {
       throw new Error(`${still.code}: ${still.detail}`);
     }
+    return still.renewedAccessToken;
   };
 
   const webhookVerification = await verifyShopifySyncWebhooks({

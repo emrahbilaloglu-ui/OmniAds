@@ -232,6 +232,10 @@ async function runProbeAndRollback(
 
 /** Columns this change adds. */
 export const VERIFIED_COLUMNS: readonly ColumnSpec[] = [
+  { table: "integration_credentials", column: "refresh_token_expires_at", dataType: "timestamp with time zone", isNullable: true },
+  { table: "shopify_install_contexts", column: "refresh_token", dataType: "text", isNullable: true },
+  { table: "shopify_install_contexts", column: "token_expires_at", dataType: "timestamp with time zone", isNullable: true },
+  { table: "shopify_install_contexts", column: "refresh_token_expires_at", dataType: "timestamp with time zone", isNullable: true },
   { table: "engine_v3_ad_campaign_context_objects", column: "business_ref_id", dataType: "uuid", isNullable: false },
   { table: "engine_v3_ad_campaign_context_objects", column: "payload_sha256", dataType: "bytea", isNullable: false },
   { table: "engine_v3_ad_campaign_context_objects", column: "storage_encoding_version", dataType: "text", isNullable: false },
@@ -398,6 +402,11 @@ export const VERIFIED_ENCRYPTED_SECRET_COLUMNS: readonly EncryptedSecretColumnSp
       table: "shopify_install_contexts",
       column: "access_token",
       why: "a Shopify Admin API token, usable against the live store by anyone who can read this table, a backup or a replica",
+    },
+    {
+      table: "shopify_install_contexts",
+      column: "refresh_token",
+      why: "an expiring Shopify offline refresh credential must be encrypted even while onboarding is pending",
     },
     {
       table: "integration_credentials",

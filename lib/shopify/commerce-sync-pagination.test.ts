@@ -9,6 +9,9 @@ vi.mock("@/lib/shopify/admin", () => ({
   shopifyAdminGraphql: vi.fn(),
 }));
 
+vi.mock("@/lib/shopify/credential-lifecycle", () => ({
+  resolveBoundShopifyAccessToken: vi.fn(async (input) => input.accessToken),
+}));
 vi.mock("@/lib/shopify/warehouse", () => ({
   buildShopifyRawSnapshotHash: vi.fn(() => "snapshot_hash"),
   insertShopifyRawSnapshot: vi.fn(async () => "snapshot_1"),
@@ -30,6 +33,7 @@ describe("shopify commerce sync pagination limits", () => {
     delete process.env.SHOPIFY_RETURNS_MAX_PAGES_PER_WINDOW;
     vi.mocked(admin.resolveShopifyAdminCredentials).mockResolvedValue({
       shopId: "test-shop.myshopify.com",
+      connectionGeneration: "1:connected",
       accessToken: "token",
       scopes: "read_orders,read_all_orders,read_returns",
       metadata: {},

@@ -1,3 +1,4 @@
+import { resolveBoundShopifyAccessToken } from "@/lib/shopify/credential-lifecycle";
 import {
   hasShopifyScope,
   resolveShopifyAdminCredentials,
@@ -639,7 +640,12 @@ export async function syncShopifyOrdersWindow(input: {
     try {
       payload = await shopifyAdminGraphql<ShopifyOrdersPagePayload>({
         shopId: credentials.shopId,
-        accessToken: credentials.accessToken,
+        accessToken: await resolveBoundShopifyAccessToken({
+          businessId: input.businessId,
+          shopDomain: credentials.shopId,
+          connectionGeneration: credentials.connectionGeneration,
+          accessToken: credentials.accessToken,
+        }),
         query: ORDERS_QUERY,
         variables: {
           query,

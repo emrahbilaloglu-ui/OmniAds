@@ -292,7 +292,7 @@ const CREATE_WEBHOOK_MUTATION = `
 export interface ShopifyGrantGuardedInput {
   shopId: string;
   accessToken: string;
-  assertStillAuthorized: () => Promise<void>;
+  assertStillAuthorized: () => Promise<void | string>;
 }
 
 /** The state of the shop's subscriptions as one list call observed them. */
@@ -387,14 +387,14 @@ export function assertGrantGuardPresent(
  * genuine provider failure still fails as a failure.
  */
 async function refusalFromGuard(
-  assertStillAuthorized: () => Promise<void>,
-): Promise<string | null> {
+  assertStillAuthorized: () => Promise<void | string>,
+): Promise<{ refusal: string | null; renewedAccessToken?: string }> {
   try {
-    await assertStillAuthorized();
-    return null;
+    const token = await assertStillAuthorized();
+    return { refusal: null, renewedAccessToken: token || undefined };
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error);
-    return detail.trim().length > 0 ? detail : "The Shopify grant is no longer current.";
+    return { refusal: detail.trim().length > 0 ? detail : "The Shopify grant is no longer current." };
   }
 }
 
@@ -428,7 +428,7 @@ export async function registerShopifySyncWebhooks(
     const topic = plan.missingTopics[index] as ShopifySyncWebhookTopic;
     // Immediately before THIS request, not once before the loop. The grant can
     // move between any two iterations.
-    const refusal = await refusalFromGuard(input.assertStillAuthorized);
+    const { refusal, renewedAccessToken } = await refusalFromGuard(input.assertStillAuthorized);
     if (refusal) {
       return {
         status: "stopped",
@@ -447,7 +447,7 @@ export async function registerShopifySyncWebhooks(
       } | null;
     }>({
       shopId: input.shopId,
-      accessToken: input.accessToken,
+      accessToken: renewedAccessToken ?? input.accessToken,
       query: CREATE_WEBHOOK_MUTATION,
       variables: {
         topic,
@@ -479,7 +479,7 @@ export async function verifyShopifySyncWebhooks(
   // The list is a read, but it is a read performed with the shop's access token
   // against a shop the business may no longer hold. A revoked or superseded
   // grant must not leave the process at all, so the guard runs before it too.
-  const refusal = await refusalFromGuard(input.assertStillAuthorized);
+  const { refusal, renewedAccessToken } = await refusalFromGuard(input.assertStillAuthorized);
   if (refusal) {
     return {
       status: "stopped",
@@ -493,7 +493,7 @@ export async function verifyShopifySyncWebhooks(
 
   const existing = await shopifyAdminGraphql<ExistingWebhookPayload>({
     shopId: input.shopId,
-    accessToken: input.accessToken,
+    accessToken: renewedAccessToken ?? input.accessToken,
     query: LIST_WEBHOOKS_QUERY,
   }).catch(() => null);
 

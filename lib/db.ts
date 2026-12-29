@@ -974,6 +974,12 @@ export function getDbWithDeadline(deadlineAtMs: number): DbClient {
   );
 }
 
+/** A credential-changing remote exchange must not outlive a caller transaction
+ * holding the same authority row, or be rolled back with unrelated work. */
+export function hasActiveDbTransaction(): boolean {
+  return dbTransactionStorage.getStore() != null;
+}
+
 export async function runDbTransaction<T>(
   fn: () => Promise<T>,
   options?: { timeoutMs?: number; deadlineAtMs?: number },

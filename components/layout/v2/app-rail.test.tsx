@@ -176,38 +176,66 @@ describe("Dashboard v2 rail navigation", () => {
     expect(container.textContent).not.toContain("Klaviyo");
   });
 
-  it("keeps every canonical div rail row keyboard reachable and activates Enter or Space", () => {
+  it("exposes real scoped anchor destinations and only the active leaf as current", () => {
     state.pathname = "/app/google/overview";
-    state.search = "providerAccountId=google_99";
-    const { container } = render(<AppRail userName="Emrah Bilaloglu" />);
-
-    const rows = Array.from(
-      container.querySelectorAll(".adv-rail-item, .adv-rail-child"),
-    );
+    state.search = "providerAccountId=google_99&window=custom&startDate=2026-07-18&endDate=2026-07-24";
+    const onNavigate = vi.fn();
+    const { container } = render(<AppRail userName="Emrah Bilaloglu" onNavigate={onNavigate} />);
+    const rows = Array.from(container.querySelectorAll<HTMLAnchorElement>(".adv-rail-item, .adv-rail-child"));
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
-      expect(row.tagName).toBe("DIV");
-      expect(row).toHaveAttribute("role", "link");
-      expect(row).toHaveAttribute("tabindex", "0");
+      expect(row.tagName).toBe("A");
+      expect(row.getAttribute("href")).toBeTruthy();
+      expect(row.tabIndex).toBe(0);
     }
-
-    expect(
-      fireEvent.keyDown(container.querySelector('[data-nav="overview"]')!, {
-        key: "Enter",
-      }),
-    ).toBe(false);
-    expect(
-      fireEvent.keyDown(
-        container.querySelector('[data-nav="google-google-advisor"]')!,
-        { key: " " },
-      ),
-    ).toBe(false);
-
-    expect(state.push.mock.calls).toEqual([
-      ["/app/home"],
-      ["/app/google/advisor?providerAccountId=google_99"],
-    ]);
+    const current = container.querySelectorAll('[aria-current="page"]');
+    expect(current).toHaveLength(1);
+    expect(current[0]).toHaveAttribute("data-nav", "google-google-overview");
+    expect(container.querySelector('[data-platform="google"]')).not.toHaveAttribute("aria-current");
+    const advisor = container.querySelector<HTMLAnchorElement>('[data-nav="google-google-advisor"]')!;
+    expect(advisor.getAttribute("href")).toContain("/app/google/advisor?providerAccountId=google_99");
+    const advisorQuery = new URL(advisor.href).searchParams;
+    expect(advisorQuery.get("window")).toBe("custom");
+    expect(advisorQuery.get("startDate")).toBe("2026-07-18");
+    expect(advisorQuery.get("endDate")).toBe("2026-07-24");
+    const meta = container.querySelector<HTMLAnchorElement>('[data-platform="meta"]')!;
+    expect(new URL(meta.href).searchParams.has("providerAccountId")).toBe(false);
+    expect(new URL(meta.href).searchParams.get("startDate")).toBe("2026-07-18");
+    // Normal clicks (including browser-dispatched Enter clicks) navigate inside
+    // the app and close the drawer. Modifiers preserve the native anchor action.
+    for (const modifier of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+      // Intercept only after React has handled the bubble to keep jsdom from
+      // trying real document navigation. The app itself must not intercept.
+      const preventTestNavigation = (event: Event) => {
+        expect(event.defaultPrevented).toBe(false);
+        event.preventDefault();
+      };
+      document.addEventListener("click", preventTestNavigation, { once: true });
+      fireEvent.click(advisor, modifier);
+    }
+    expect(state.push).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(advisor, { key: " " })).toBe(true);
+    expect(state.push).not.toHaveBeenCalled();
+    expect(fireEvent.click(advisor)).toBe(false);
+    expect(state.push).toHaveBeenCalledWith(advisor.getAttribute("href"));
+    expect(onNavigate).toHaveBeenCalledTimes(1);
   });
+
+  it("names upgrade-only links and never exposes a locked destination as current", () => {
+    state.plan = "starter";
+    state.pathname = "/app/reports";
+    const { container, getByRole } = render(<AppRail userName="Emrah Bilaloglu" />);
+    const report = getByRole("link", { name: "Reports: Upgrade to Pro to unlock" });
+    expect(report).toHaveAttribute("href", "/app/manage/plan");
+    expect(report).not.toHaveAttribute("aria-current");
+    expect(report).toHaveAttribute("data-plan-entitlement-hint", "Upgrade to Pro to unlock");
+    expect(report).toHaveTextContent("Pro");
+    expect(container.querySelector('[data-nav="team"]')).toHaveAttribute("href", "/app/manage/plan");
+    fireEvent.click(report);
+    expect(state.push).toHaveBeenCalledWith("/app/manage/plan");
+  });
+
 
   /**
    * A rail link is never minted from a business the shell has not confirmed.

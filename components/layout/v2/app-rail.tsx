@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type KeyboardEvent } from "react";
+import { useEffect, useRef, type MouseEvent } from "react";
 import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { isDemoBusinessSelected } from "@/lib/business-mode";
@@ -120,11 +120,20 @@ export function buildRailScopedHref({
   return familyHref;
 }
 
-function activateRailNavigation(
-  event: KeyboardEvent<HTMLDivElement>,
-  navigate: () => void,
-) {
-  if (event.key !== "Enter" && event.key !== " ") return;
+/**
+ * Keep normal in-app navigation and drawer close, without stealing the native
+ * link actions (modifier-click, middle-click, context menu or copied URL).
+ * Enter is dispatched by the browser as an ordinary click; Space scrolls.
+ */
+function followRailLink(event: MouseEvent<HTMLAnchorElement>, navigate: () => void) {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  ) return;
   event.preventDefault();
   navigate();
 }
@@ -178,34 +187,30 @@ function RailRow({
   iconSize?: number;
 }) {
   const router = useRouter();
+  const requiredPlan = locked ? link.requiredPlan : undefined;
+  const destination = requiredPlan ? lockedDestination : href;
+  const upgradeLabel = requiredPlan ? `Upgrade to ${PLAN_LABELS[requiredPlan]} to unlock` : undefined;
   const navigate = () => {
     onNavigate?.();
-    router.push(locked && link.requiredPlan ? lockedDestination : href);
+    router.push(destination);
   };
 
   return (
-    <div
-      role="link"
-      tabIndex={0}
+    <a
+      href={destination}
       className={cn("adv-rail-item", className)}
       data-active={active}
       data-nav={link.id}
-      title={
-        locked && link.requiredPlan
-          ? `Upgrade to ${PLAN_LABELS[link.requiredPlan]} to unlock`
-          : undefined
-      }
-      data-plan-entitlement-hint={
-        locked && link.requiredPlan
-          ? `Upgrade to ${PLAN_LABELS[link.requiredPlan]} to unlock`
-          : undefined
-      }
-      onClick={navigate}
-      onKeyDown={(event) => activateRailNavigation(event, navigate)}
+      aria-current={active && !requiredPlan ? "page" : undefined}
+      title={upgradeLabel}
+      aria-label={upgradeLabel ? `${link.label}: ${upgradeLabel}` : undefined}
+      data-plan-entitlement-hint={upgradeLabel}
+      onClick={(event) => followRailLink(event, navigate)}
     >
       <RailIcon link={link} size={iconSize} />
       <span>{link.label}</span>
-    </div>
+      {requiredPlan ? <span className="adv-rail-entitlement" aria-hidden="true">{PLAN_LABELS[requiredPlan]}</span> : null}
+    </a>
   );
 }
 
@@ -238,7 +243,7 @@ function PlatformBlock({
       <span className="adv-rail-logo">
         <Image
           src={platform.logoSrc}
-          alt={platform.label}
+          alt=""
           width={13}
           height={13}
           unoptimized
@@ -258,9 +263,8 @@ function PlatformBlock({
 
   return (
     <>
-      <div
-        role="link"
-        tabIndex={0}
+      <a
+        href={scopedHref(platform.href)}
         className={cn(
           "adv-rail-item adv-rail-item--platform",
           hasChildren && "adv-rail-item--parent",
@@ -268,13 +272,11 @@ function PlatformBlock({
         data-active={parentActive}
         data-family={hasChildren ? familyActive : undefined}
         data-platform={platform.id}
-        onClick={() => navigateTo(platform.href)}
-        onKeyDown={(event) =>
-          activateRailNavigation(event, () => navigateTo(platform.href))
-        }
+        aria-current={parentActive ? "page" : undefined}
+        onClick={(event) => followRailLink(event, () => navigateTo(platform.href))}
       >
         {row}
-      </div>
+      </a>
       {hasChildren ? (
         <div className="adv-rail-children">
           {platform.children.map((child) => {
@@ -282,24 +284,21 @@ function PlatformBlock({
             const count = counts[child.id] ?? null;
             const showCount = count !== null && count > 0;
             return (
-              <div
+              <a
                 key={child.id}
-                role="link"
-                tabIndex={0}
+                href={scopedHref(child.href)}
                 className="adv-rail-child"
                 data-active={active}
                 data-nav={`${platform.id}-${child.id}`}
-                onClick={() => navigateTo(child.href)}
-                onKeyDown={(event) =>
-                  activateRailNavigation(event, () => navigateTo(child.href))
-                }
+                aria-current={active ? "page" : undefined}
+                onClick={(event) => followRailLink(event, () => navigateTo(child.href))}
               >
                 <RailIcon link={child} size={15} />
                 <span>{child.label}</span>
                 {showCount ? (
                   <span className="adv-rail-count">{count}</span>
                 ) : null}
-              </div>
+              </a>
             );
           })}
         </div>

@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   pickerProps: [] as Array<Record<string, unknown>>,
   hookReferenceDates: [] as Array<string | null>,
   syncOptions: [] as Array<{ providerStatusEnabled?: boolean }>,
+  sync: { tone: "fresh", label: "Synced 12m ago", freshnessState: "ready" } as { tone: string; label: string; freshnessState: string; onRetry?: () => void },
   businesses: [
     {
       id: "business_A",
@@ -124,11 +125,7 @@ vi.mock("@/components/date-range/DateRangePicker", async (importOriginal) => {
 vi.mock("@/components/layout/v2/use-shell-signals", () => ({
   useWorkspaceSyncState: (options?: { providerStatusEnabled?: boolean }) => {
     state.syncOptions.push(options ?? {});
-    return {
-      tone: "fresh",
-      label: "Synced 12m ago",
-      freshnessState: "ready",
-    };
+    return state.sync;
   },
   // The shell's one answer to "which workspace". It is also the ITEM 10 gate:
   // null means the clock is not known yet, and nothing may be stated from it.
@@ -226,6 +223,7 @@ describe("business-scoped Dashboard v2 topbar", () => {
     state.pickerProps.length = 0;
     state.hookReferenceDates.length = 0;
     state.syncOptions.length = 0;
+    state.sync = { tone: "fresh", label: "Synced 12m ago", freshnessState: "ready" };
     state.setDateRange.mockReset();
     state.dateRange = {
       rangePreset: "28d",
@@ -247,6 +245,33 @@ describe("business-scoped Dashboard v2 topbar", () => {
     cleanup();
     vi.unstubAllGlobals();
   });
+
+  it.each([
+    { tone: "fresh", label: "Synced 12m ago", freshnessState: "ready" },
+    { tone: "attention", label: "Sync needs attention", freshnessState: "partial" },
+    { tone: "syncing", label: "Syncing now", freshnessState: "refreshing" },
+    { tone: "unknown", label: "Sync age unknown", freshnessState: "unknown" },
+  ])("retains the $freshnessState freshness words as primary narrow-screen evidence", (sync) => {
+    state.sync = sync;
+    renderTopbar();
+    const pill = screen.getByTestId("tier-zero-freshness");
+    const label = pill.querySelector("[data-topbar-freshness-label]");
+    expect(label).toHaveTextContent(sync.label);
+    expect(label).not.toHaveAttribute("data-topbar-secondary");
+    expect(label).toHaveAttribute("role", "status");
+    expect(pill).toHaveAttribute("title", sync.label);
+    expect(pill).toHaveAttribute("data-freshness-state", sync.freshnessState);
+    expect(pill.querySelector(".adv-pill-dot")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("preserves the existing refresh retry interaction", () => {
+    const onRetry = vi.fn();
+    state.sync = { tone: "attention", label: "Sync needs attention", freshnessState: "error", onRetry };
+    renderTopbar();
+    fireEvent.click(screen.getByRole("button", { name: "Retry data refresh" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
 
   it.each([
     "/platforms/meta",

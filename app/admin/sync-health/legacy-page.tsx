@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { RefreshCw } from "lucide-react";
 import { InlineHelp } from "@/components/admin/inline-help";
+import { SyncAdmissionEvidence } from "@/components/admin/sync-admission-evidence";
 import { formatMetaDateTime } from "@/lib/meta/ui";
 import { getSyncRunbook } from "@/lib/sync/runbooks";
 import type { GlobalRebuildTruthReview } from "@/lib/rebuild-truth-review";
@@ -1445,12 +1446,14 @@ export default function AdminSyncHealthPage() {
         </div>
       ) : null}
 
+      <SyncAdmissionEvidence workers={payload?.workerHealth?.workers} />
+
       <div className="rounded-xl border border-gray-200 bg-white p-5">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <p className="text-sm font-semibold text-gray-900">Worker runtime</p>
             <p className="mt-1 text-sm text-gray-500">
-              Durable worker heartbeat and queue ownership visibility for Meta and Google Ads.
+              Durable worker heartbeat and queue ownership visibility. Online indicates liveness only; see sync admission evidence above.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">

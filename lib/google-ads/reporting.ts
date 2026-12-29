@@ -652,6 +652,14 @@ function normalizeMatchType(raw: string | null): string {
   return raw;
 }
 
+// A missing or unspecified provider quality bucket is not a measured rating.
+function normalizeQualityBucket(value: unknown): string | null {
+  const bucket = asString(value);
+  return bucket === "ABOVE_AVERAGE" || bucket === "AVERAGE" || bucket === "BELOW_AVERAGE"
+    ? bucket
+    : null;
+}
+
 export async function getGoogleAdsKeywordsReport(
   params: BaseReportParams
 ): Promise<ReportResult<KeywordPerformanceRow & Record<string, unknown>>> {
@@ -708,9 +716,9 @@ export async function getGoogleAdsKeywordsReport(
         ),
         status: normalizeStatus(asString(getCompatValue(criterion, "status")) ?? undefined),
         qualityScore: asNumber(getCompatValue(qualityInfo, "quality_score")),
-        expectedCtr: asString(getCompatValue(qualityInfo, "expected_click_through_rate")),
-        adRelevance: asString(getCompatValue(qualityInfo, "ad_relevance")),
-        landingPageExperience: asString(getCompatValue(qualityInfo, "landing_page_experience")),
+        expectedCtr: normalizeQualityBucket(getCompatValue(qualityInfo, "search_predicted_ctr")),
+        adRelevance: normalizeQualityBucket(getCompatValue(qualityInfo, "creative_quality_score")),
+        landingPageExperience: normalizeQualityBucket(getCompatValue(qualityInfo, "post_click_quality_score")),
         adGroupId: asString(getCompatValue(adGroup, "id")),
         adGroup: asString(getCompatValue(adGroup, "name")) ?? "",
         adGroupName: asString(getCompatValue(adGroup, "name")) ?? "",

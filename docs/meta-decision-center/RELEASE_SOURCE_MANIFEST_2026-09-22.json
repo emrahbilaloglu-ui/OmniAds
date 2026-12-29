@@ -1,5 +1,5 @@
 {
-  "manifestHash": "1f971d54c7160b600c3a48f87356c7fbfb7da3fd2c5aecf29bc7761664e18192",
+  "manifestHash": "d1c3679349f6754dbb30e9f8b64a7b05db8f8ed466e5b70fcf5d8aaa7da34f7c",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1200,7 +1200,7 @@
     },
     {
       "path": "docs/architecture/raw-payload-reader-ledger.json",
-      "sha256": "fbd29bf4be5b4c9f952f33e50457a14e061afd1d8e630991ac94566f94fa90fa"
+      "sha256": "b51d69ebef60a7ed19bdb8c736f3afbe41f2b1502d7a870672000ea481525d96"
     },
     {
       "path": "docs/architecture/sync-cron-call-lifecycle.md",
@@ -3364,11 +3364,11 @@
     },
     {
       "path": "lib/shopify/warehouse-payload-archives.test.ts",
-      "sha256": "2201fce5d64e5cf06820c54cf28692b2d7514965f28418e4e43d19d8c3f6530c"
+      "sha256": "806fa3e31a28b9c9e8209b238f10fca2a4bc6ae2271b65c63d9b836bf8dab617"
     },
     {
       "path": "lib/shopify/warehouse.ts",
-      "sha256": "066a4fd1ac65d0febf1ae54cafcc3334dc52b1a5ce2a4c7bda4ea620ec691282"
+      "sha256": "ce42c483044a77ada9b247d83d51b7f84b3b3f9ae667501a8a8a0045999b8cda"
     },
     {
       "path": "lib/shopify/webhook-owner.ts",
@@ -4268,7 +4268,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "fbbdcd5f260a3e4927ef9763735d6fb84815f3945438b6433e56bd9cb990893e"
+      "sha256": "521831ac3bcafc2c9384c4f721e4785fd495313a342875804fb8295367a4edfc"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4476,7 +4476,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "4267326a61026bd2f99234d380d2ce4f69df840c4401340c0ffca117e033402e"
+      "sha256": "a74baf1a9e1f8e85fce8941b0414292e0a98d020e39ae065f38083d822ab5252"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",
@@ -4496,7 +4496,7 @@
     },
     {
       "path": "scripts/raw-payload-storage-pg.ts",
-      "sha256": "066262c71122544d7d7dd5e72a0f2aa374724b9a5ba3aade7c8930cae2208a50"
+      "sha256": "98bb736dde7dc2d25843d6b580fec3cba5ada10df8308fd63c25599a6e64a7f3"
     },
     {
       "path": "scripts/read-path-write-reachability.ts",

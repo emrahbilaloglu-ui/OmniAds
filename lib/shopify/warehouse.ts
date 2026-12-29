@@ -1206,7 +1206,17 @@ async function upsertShopifyPayloadArchives(
         provider_account_ref_id = COALESCE(EXCLUDED.provider_account_ref_id, archive.provider_account_ref_id),
         parent_entity_id = COALESCE(EXCLUDED.parent_entity_id, archive.parent_entity_id),
         payload_hash = EXCLUDED.payload_hash,
-        payload_json = EXCLUDED.payload_json,
+        -- A new provenance pointer or clock can require a row update without
+        -- changing payload bytes. Preserve the existing external TOAST datum
+        -- in that case; assigning EXCLUDED would allocate the same bytes anew.
+        -- JSONB equality alone also equates 1 and 1.0, so require exact stored
+        -- text in the deterministic C collation and the original lineage hash.
+        payload_json = CASE
+          WHEN archive.payload_hash = EXCLUDED.payload_hash
+            AND archive.payload_json::text COLLATE "C" = EXCLUDED.payload_json::text COLLATE "C"
+          THEN archive.payload_json
+          ELSE EXCLUDED.payload_json
+        END,
         source_snapshot_id = COALESCE(EXCLUDED.source_snapshot_id, archive.source_snapshot_id),
         source_updated_at = GREATEST(archive.source_updated_at, EXCLUDED.source_updated_at),
         updated_at = now()

@@ -1,8 +1,116 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { Client } from "pg";
 import { assertRawPayloadStorageReady, RAW_PAYLOAD_STORAGE_TABLES } from "../lib/sync/raw-payload-storage";
 import { internRawPayloadPage } from "../lib/sync/raw-payload-compaction";
 import { verifyRawPayloadReusableSpacePg } from "./raw-payload-reusable-space-pg";
+
+/** Exercise actual archive UPSERT and its TOAST owner on a disposable migrated
+ * DB only. No change to archive row authority, raw identity or lineage clocks. */
+export async function verifyShopifyArchiveToastReusePg(db: Client) {
+  const { rows: [identity] } = await db.query("SELECT current_database() db,host(inet_server_addr()) host,inet_server_port() port");
+  const url = new URL(process.env.DATABASE_URL ?? "");
+  assert(["sync_retention_seam", "raw_payload_owned_qa"].includes(identity.db));
+  assert(identity.host === "127.0.0.1" && ![5432,15432].includes(identity.port));
+  assert.equal(url.hostname, identity.host);
+  assert.equal(Number(url.port), identity.port);
+  assert.equal(url.pathname, "/" + identity.db);
+
+  const { rows: [owner] } = await db.query(
+    "INSERT INTO users (name,email,password_hash) VALUES ('Archive fixture','archive-toast-fixture@example.invalid','fixture') RETURNING id::text");
+  const { rows: [business] } = await db.query(
+    "INSERT INTO businesses (name,owner_id) VALUES ('Archive fixture',$1::uuid) RETURNING id::text",[owner.id]);
+  const businessId=business.id as string, providerAccountId="archive-toast-fixture.myshopify.com";
+  const { insertShopifyRawSnapshot, buildShopifyRawSnapshotHash, upsertShopifyOrders } =
+    await import("../lib/shopify/warehouse");
+
+  const rawPayload={ orders: [{ id: "fixture-order" }] };
+  const makeSnapshot=async (date:string, fetchedAt:string) => {
+    const hashInput={businessId,providerAccountId,endpointName:"orders",startDate:date,endDate:date,payload:rawPayload};
+    const id=await insertShopifyRawSnapshot({
+      ...hashInput, entityScope:"order", payloadJson:rawPayload,
+      payloadHash:buildShopifyRawSnapshotHash(hashInput), status:"fetched", fetchedAt,
+    });
+    assert(id); return id;
+  };
+  const first=await makeSnapshot("2026-08-01","2026-08-01T01:00:00Z");
+  const repeated=await makeSnapshot("2026-08-01","2026-08-01T02:00:00Z");
+  const nextWindow=await makeSnapshot("2026-08-02","2026-08-02T01:00:00Z");
+  assert.equal(first,repeated,"same scoped content is deduplicated");
+  assert.notEqual(first,nextWindow,"window-specific raw provenance remains a separate snapshot");
+  const raw=(await db.query("SELECT id::text,payload_hash,observation_count::int FROM shopify_raw_snapshots WHERE id=ANY($1::uuid[])",[[first,nextWindow]])).rows;
+  const repeatRow=raw.find(r=>r.id===first), nextRow=raw.find(r=>r.id===nextWindow);
+  assert.equal(repeatRow?.observation_count,2);
+  assert.notEqual(repeatRow?.payload_hash,nextRow?.payload_hash);
+  assert.equal((await db.query("SELECT count(*)::int n FROM shopify_raw_snapshot_observations WHERE snapshot_id=$1::uuid",[first])).rows[0].n,2);
+
+  const {rows:[ownerRelation]}=await db.query("SELECT reltoastrelid::regclass::text AS rel FROM pg_class WHERE oid='public.shopify_entity_payload_archives'::regclass");
+  assert(/^pg_toast\.pg_toast_[0-9]+$/.test(ownerRelation.rel));
+  const chunks=async ()=>(await db.query(
+    `SELECT chunk_id::text, count(*)::int AS chunks FROM ${ownerRelation.rel} GROUP BY chunk_id ORDER BY chunk_id`)).rows as {chunk_id:string;chunks:number}[];
+  const payload={
+    id:"fixture-order", numeric:1,
+    data:Array.from({length:1000},(_,n)=>createHash("sha256").update("archive-fixture-"+n).digest("hex")),
+  };
+  const order={ businessId, providerAccountId, shopId:providerAccountId, orderId:"fixture-order",
+    orderCreatedAt:"2026-08-01T00:00:00Z", orderUpdatedAt:"2026-08-01T01:00:00Z",
+    payloadJson:payload, sourceSnapshotId:first,
+  };
+  const readArchive=async ()=>(await db.query(
+    `SELECT ctid::text, payload_hash,payload_json,payload_json::text AS payload_text,source_snapshot_id::text,source_updated_at::text,updated_at::text
+     FROM shopify_entity_payload_archives WHERE business_id=$1 AND provider_account_id=$2 AND shop_id=$2
+       AND entity_type='order' AND entity_id='fixture-order'`,[businessId,providerAccountId])).rows[0];
+  const baseline=await chunks();
+  await upsertShopifyOrders([order]);
+  const firstChunks=await chunks();
+  const fixtureChunks=firstChunks.filter(x=>!baseline.some(y=>x.chunk_id===y.chunk_id));
+  assert.equal(fixtureChunks.length,1);
+  assert(fixtureChunks[0].chunks>1,"fixture must actually exercise external TOAST");
+  const initial=await readArchive();
+  await upsertShopifyOrders([order]);
+  assert.deepEqual(await readArchive(),initial,"existing no-op guard still refuses identical observation");
+  assert.deepEqual(await chunks(),firstChunks);
+
+  await upsertShopifyOrders([{...order,sourceSnapshotId:nextWindow,orderUpdatedAt:"2026-08-02T01:00:00Z"}]);
+  const metadataOnly=await readArchive();
+  assert.notEqual(metadataOnly.ctid,initial.ctid,"valid metadata-only update must still occur");
+  assert.equal(metadataOnly.source_snapshot_id,nextWindow);
+  assert.equal(new Date(metadataOnly.source_updated_at).toISOString(),"2026-08-02T01:00:00.000Z");
+  assert.equal(metadataOnly.payload_hash,initial.payload_hash);
+  assert.deepEqual(metadataOnly.payload_json,initial.payload_json);
+  assert.deepEqual(await chunks(),firstChunks,"metadata-only write must retain the actual TOAST identity");
+  const typed=(await db.query("SELECT source_snapshot_id::text FROM shopify_orders WHERE business_id=$1 AND provider_account_id=$2 AND order_id='fixture-order'",[businessId,providerAccountId])).rows[0];
+  assert.equal(typed.source_snapshot_id,nextWindow,"typed and archive provenance both advance");
+
+  // Deliberately force the old hash onto numeric 1.0 in this synthetic row.
+  // Ordinary JS JSON.stringify normalizes 1.0 to 1; the negative control
+  // ensures even equal-hash JSONB-semantic equality cannot reuse wrong bytes.
+  await db.query(
+    `UPDATE shopify_entity_payload_archives SET payload_json=jsonb_set(payload_json,'{numeric}','1.0'::jsonb)
+      WHERE business_id=$1 AND provider_account_id=$2 AND shop_id=$2 AND entity_type='order' AND entity_id='fixture-order'`,
+    [businessId,providerAccountId]);
+  const forced=await readArchive();
+  assert.equal(forced.payload_hash,initial.payload_hash);
+  assert(forced.payload_text.includes('"numeric": 1.0'));
+  await upsertShopifyOrders([{...order,sourceSnapshotId:first,orderUpdatedAt:"2026-08-02T01:00:00Z"}]);
+  const exact=await readArchive();
+  assert.equal(exact.payload_hash,forced.payload_hash);
+  assert(exact.payload_text.includes('"numeric": 1'));
+  assert(!exact.payload_text.includes('"numeric": 1.0'),"must not share merely JSONB-equivalent bytes");
+  assert.equal(exact.source_snapshot_id,first);
+  assert.equal(exact.source_updated_at,metadataOnly.source_updated_at);
+  const exactChunks=(await chunks()).filter(x=>!baseline.some(y=>x.chunk_id===y.chunk_id));
+  assert.equal(exactChunks.length,1);
+
+  const changedPayload={...payload,data:[...payload.data.slice(0,-1),"changed"]};
+  await upsertShopifyOrders([{...order,sourceSnapshotId:nextWindow,orderUpdatedAt:"2026-08-02T01:00:00Z",payloadJson:changedPayload}]);
+  const changed=await readArchive();
+  assert.notEqual(changed.payload_hash,metadataOnly.payload_hash);
+  assert.deepEqual(changed.payload_json,changedPayload);
+  assert.equal(changed.source_snapshot_id,nextWindow);
+  assert(! (await chunks()).some(x=>x.chunk_id===exactChunks[0].chunk_id),"changed payload must replace old TOAST bytes");
+  console.log("[shopify-archive-toast] PASS actual writer: no-op guard, scoped raw content + two receipts, metadata provenance advances with TOAST identity reused, forced hash-equal numeric text change preserved, changed payload archived");
+}
 
 /** Real source functions and caller, restricted to the two owned seam DBs.
  * No production connection or customer fixture is accepted. */
@@ -108,4 +216,5 @@ export async function verifyRawPayloadStoragePg(db: Client) {
   }
   console.log("[raw-payload-storage] PASS real caller: A-B-A original bytes/IDs/clocks, scope/hash/nesting refusal, pinned owner and deferred whole-business erasure");
   await verifyRawPayloadReusableSpacePg(db);
+  if (identity.db === "sync_retention_seam") await verifyShopifyArchiveToastReusePg(db);
 }

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "d7e4d1458de19f4de6a6a928835ad13ccbded8c2fd104668655d4b129ea44efc",
+  "manifestHash": "4c81b63ace2bdde0e38eff481d6dca59e5cc2f7850c12f712706e52a90671ceb",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -2245,6 +2245,14 @@
     {
       "path": "lib/google-ads/warehouse.ts",
       "sha256": "95fa090021902b8a2ea8e682942f22b2a194347893f360f5eb39e64f768c7a61"
+    },
+    {
+      "path": "lib/google-api-routes.test.ts",
+      "sha256": "395bef0a4fc4d776f674370924d0c17203e86b1c276c9803aeb9fb1a7a66736d"
+    },
+    {
+      "path": "lib/google-api-routes.ts",
+      "sha256": "9460e00dfdea50081ab9fc2eef38e809a3f87a85b32d149a1c40c038b2a5b7be"
     },
     {
       "path": "lib/launchpad/meta-store.ts",

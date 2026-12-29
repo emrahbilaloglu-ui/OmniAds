@@ -241,6 +241,14 @@
   box-shadow: 0 0 0 1px rgba(14, 21, 38, 0.06);
 }
 
+.chartMarkerCurrent {
+  background: #2a5fe2;
+}
+
+.chartMarkerPrevious {
+  background: #68707f;
+}
+
 .chartMarkerMaximum {
   background: #0b7954;
 }
@@ -282,8 +290,22 @@
 }
 
 .chartEmpty {
-  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin-top: 10px;
+  color: #68707f;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.chartCoverage {
+  margin: 4px 0 0;
+  color: #68707f;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .secondaryStrip {

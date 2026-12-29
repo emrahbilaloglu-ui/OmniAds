@@ -7,7 +7,7 @@ vi.mock("@/lib/provider-account-snapshots", () => ({ readProviderAccountSnapshot
 vi.mock("@/lib/provider-request-governance", () => ({ runProviderRequestWithGovernance: vi.fn(async (p: { execute: () => Promise<unknown> }) => p.execute()) }));
 vi.mock("@/lib/google-request-audit", () => ({ classifyGoogleRequestAuditSource: vi.fn(() => "sync") }));
 vi.mock("@/lib/runtime-logging", () => ({ logRuntimeDebug: vi.fn() }));
-vi.mock("@/lib/oauth/google-config", () => ({ GOOGLE_CONFIG: { adsApiBase: "https://googleads.googleapis.com/v23", developerToken: "test" } }));
+vi.mock("@/lib/oauth/google-config", () => ({ GOOGLE_CONFIG: { adsApiBase: "https://googleads.googleapis.com/v26", developerToken: "test" } }));
 
 import { executeGaqlQuery } from "@/lib/google-ads-gaql";
 import { readProviderAccountSnapshot } from "@/lib/provider-account-snapshots";
@@ -31,7 +31,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 describe("GAQL failure scope", () => {
   it("preserves the REST query enum and permits another surface after INVALID_ARGUMENT", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(response(400, { error: { status: "INVALID_ARGUMENT", message: "Request contains an invalid argument.", details: [{ "@type": "type.googleapis.com/google.ads.googleads.v23.errors.GoogleAdsFailure", errors: [{ errorCode: { queryError: "UNRECOGNIZED_FIELD" }, message: "Unrecognized field in the query.", location: { fieldPathElements: [{ fieldName: "query" }] } }] }] } }))
+      .mockResolvedValueOnce(response(400, { error: { status: "INVALID_ARGUMENT", message: "Request contains an invalid argument.", details: [{ "@type": "type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure", errors: [{ errorCode: { queryError: "UNRECOGNIZED_FIELD" }, message: "Unrecognized field in the query.", location: { fieldPathElements: [{ fieldName: "query" }] } }] }] } }))
       .mockResolvedValueOnce(response(200, { results: [{ campaign: { id: "1" } }] }));
     vi.stubGlobal("fetch", fetchMock);
     await expect(executeGaqlQuery({ ...base, query: "SELECT bad FROM asset_group_asset", queryName: "asset_performance_core" }))
@@ -39,6 +39,10 @@ describe("GAQL failure scope", () => {
     await expect(executeGaqlQuery({ ...base, query: "SELECT campaign.id FROM campaign", queryName: "campaign_performance" }))
       .resolves.toMatchObject({ results: [{ campaign: { id: "1" } }] });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      "https://googleads.googleapis.com/v26/customers/1234567890/googleAds:search",
+      expect.objectContaining({ method: "POST" }),
+    );
   });
 
   it("does not repeat a query rejection through every manager login", async () => {

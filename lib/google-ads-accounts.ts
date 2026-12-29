@@ -120,7 +120,7 @@ export async function refreshGoogleAccessToken(refreshToken: string): Promise<{
 
 /**
  * Google Ads discovery flow:
- * 1) POST customers:listAccessibleCustomers
+ * 1) GET customers:listAccessibleCustomers
  * 2) POST customers/{id}/googleAds:search (FROM customer)
  */
 export async function fetchGoogleAdsAccounts(
@@ -150,41 +150,17 @@ export async function fetchGoogleAdsAccounts(
   };
   logRuntimeDebug("google-ads-accounts", "discovery_start", diagnostics);
 
-  const baseCandidates = buildAdsApiBaseCandidates();
-  let listResult: GoogleAdsHttpResult | null = null;
-  let selectedBase: string | null = null;
-  const attemptLogs: Array<{ base: string; status: number; isJson: boolean }> =
-    [];
-
-  for (const base of baseCandidates) {
-    const attempt = await googleAdsRequest({
-      url: `${base}/customers:listAccessibleCustomers`,
-      method: "GET",
-      accessToken,
-      developerToken,
-      logLabel: `customers:listAccessibleCustomers base=${base}`,
-    });
-
-    attemptLogs.push({ base, status: attempt.status, isJson: attempt.isJson });
-    listResult = attempt;
-    selectedBase = base;
-    const shouldTryNextBase =
-      !attempt.ok &&
-      attempt.status === 404 &&
-      !attempt.isJson &&
-      (attempt.bodyText.includes("<!DOCTYPE html") ||
-        attempt.bodyText.includes("<html"));
-
-    if (!shouldTryNextBase) break;
-  }
-
-  if (!listResult || !selectedBase) {
-    return {
-      ok: false,
-      error: `${GOOGLE_ADS_FETCH_FAILED_MESSAGE} (request did not execute)`,
-      customers: [],
-    };
-  }
+  // Discovery and reporting must use the same configured version. A version
+  // fallback can mask a retired endpoint and split onboarding from sync.
+  const selectedBase = GOOGLE_CONFIG.adsApiBase;
+  const listResult = await googleAdsRequest({
+    url: `${selectedBase}/customers:listAccessibleCustomers`,
+    method: "GET",
+    accessToken,
+    developerToken,
+    logLabel: `customers:listAccessibleCustomers base=${selectedBase}`,
+  });
+  const attemptLogs = [{ base: selectedBase, status: listResult.status, isJson: listResult.isJson }];
 
   if (!listResult.ok || hasGoogleAdsError(listResult.payload)) {
     const apiMessage = getGoogleAdsErrorMessage(listResult.payload);
@@ -379,25 +355,6 @@ async function fetchCustomerDetails({
   }
 
   return null;
-}
-
-function buildAdsApiBaseCandidates(): string[] {
-  const configured = normalizeApiBase(GOOGLE_CONFIG.adsApiBase);
-  const defaults = [
-    "https://googleads.googleapis.com/v23",
-    "https://googleads.googleapis.com/v22",
-    "https://googleads.googleapis.com/v21",
-  ];
-  return Array.from(
-    new Set([configured, ...defaults].filter(Boolean)),
-  ) as string[];
-}
-
-function normalizeApiBase(input: string): string {
-  const raw = input.trim();
-  const match = raw.match(/https:\/\/googleads\.googleapis\.com\/v\d+/i);
-  if (match) return match[0].replace(/\/+$/, "");
-  return raw.replace(/\/+$/, "");
 }
 
 async function googleAdsRequest({

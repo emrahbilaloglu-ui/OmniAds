@@ -54,9 +54,9 @@ export const GOOGLE_CONFIG = {
     "https://www.googleapis.com/auth/userinfo.email",
     "https://www.googleapis.com/auth/userinfo.profile",
   ],
-  /** Google Ads REST API base (env override, defaults to v22) */
+  /** Google Ads REST API base (env override, defaults to v26) */
   get adsApiBase() {
-    const raw = (process.env.GOOGLE_ADS_API_VERSION ?? "v23").trim();
+    const raw = (process.env.GOOGLE_ADS_API_VERSION ?? "v26").trim();
 
     // Allow full URL override (for legacy env values like
     // "https://googleads.googleapis.com/v22").

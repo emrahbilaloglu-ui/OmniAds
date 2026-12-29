@@ -13,8 +13,8 @@
     },
     {
       "path": "app/admin/system-capacity/legacy-page.tsx",
-      "sha256": "3e63aa58e451014fbb78a9040f9ae807244e7e35a270b9cab6b23211a34aeace",
-      "bytes": 18686
+      "sha256": "1130f9c0d8fb9025d79697ac13eddcdd04a83cee69265321c0843e184b1d1c88",
+      "bytes": 19038
     },
     {
       "path": "app/api/admin/engine-v3/readiness/route.ts",
@@ -847,5 +847,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "cd82882edca218f0d102f970134777d8e1d4a6821414ceba239c5caf7f37347e"
+  "sourceInventorySha256": "fb6438e2098b9ae9825bcb39e99264ddca3df5481c73b80775e392e375f6aae6"
 }

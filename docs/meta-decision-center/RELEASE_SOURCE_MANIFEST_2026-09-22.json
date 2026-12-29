@@ -1,5 +1,5 @@
 {
-  "manifestHash": "1f971d54c7160b600c3a48f87356c7fbfb7da3fd2c5aecf29bc7761664e18192",
+  "manifestHash": "feabf8783438bee0296cf1d0013c3f17c31c5b4f69f766b8ac458626ddfb7f34",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1109,6 +1109,18 @@
     {
       "path": "docs/architecture/business-deletion-repair.md",
       "sha256": "972ca445e3c3d1d368cd78a5ec0320d578e862b0e33bace69bb45c4c8430167b"
+    },
+    {
+      "path": "docs/architecture/experiments/native-publication-authority/fixture.cjs",
+      "sha256": "d089eb527f30232159b8c07c92de658828dbd0f90ca18b6d7ebb00022490cc03"
+    },
+    {
+      "path": "docs/architecture/experiments/native-publication-authority/publication-fingerprint.sql",
+      "sha256": "1032e914728b3b5e11ae6884a613c8d78c50733cabcfe368fe1816845b2324b2"
+    },
+    {
+      "path": "docs/architecture/experiments/native-publication-authority/README.md",
+      "sha256": "f445269480c0efd4eb6e8ec621b414f1dce47bd22924a6ebdb344ffc9857f517"
     },
     {
       "path": "docs/architecture/meta-marketing-write-qualification-2026-12.md",

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "1f971d54c7160b600c3a48f87356c7fbfb7da3fd2c5aecf29bc7761664e18192",
+  "manifestHash": "da722780d4a23296142d19ddd425bd7e698ccb5ec6387166e083ae6d139c6024",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -4021,6 +4021,14 @@
     {
       "path": "scripts/ephemeral-postgres-sync-retention-seam.ts",
       "sha256": "376441151d6a282b501b74487ffab6dcac41a5bf5fba990684f16c4fd114714d"
+    },
+    {
+      "path": "scripts/experiments/shopify-healthy-periodic-cadence-prototype.test.ts",
+      "sha256": "c61f36d4d3541e36c0627c70309c307c6681a3cf33f810366e0a9df802ea4dc7"
+    },
+    {
+      "path": "scripts/experiments/shopify-healthy-periodic-cadence-prototype.ts",
+      "sha256": "f7d519e305bed43d497cc73f5767193ee3d4969bb5e529876c11465e107c85f7"
     },
     {
       "path": "scripts/fixtures/business-archive-erasure.ts",

@@ -388,8 +388,8 @@
     },
     {
       "path": "lib/shopify/warehouse.ts",
-      "sha256": "066a4fd1ac65d0febf1ae54cafcc3334dc52b1a5ce2a4c7bda4ea620ec691282",
-      "bytes": 130274
+      "sha256": "ce42c483044a77ada9b247d83d51b7f84b3b3f9ae667501a8a8a0045999b8cda",
+      "bytes": 130895
     },
     {
       "path": "lib/sync/db-growth-fence.ts",
@@ -852,5 +852,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "a7b3a63a1fbc4d1a501b838cd3dd92bcee197ae985aea3fcf4f95208e2c75ac1"
+  "sourceInventorySha256": "a6fdc1f776db28540797f62c8eda37be55d4b0003bd6830a9e46161609ec7476"
 }

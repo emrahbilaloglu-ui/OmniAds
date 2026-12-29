@@ -94,6 +94,10 @@ describe("shopify warehouse payload archives", () => {
     expect(archiveSql).toContain(") IS DISTINCT FROM ROW(");
     expect(archiveSql).toContain("COALESCE(EXCLUDED.source_snapshot_id, archive.source_snapshot_id)");
     expect(archiveSql).toContain("GREATEST(archive.source_updated_at, EXCLUDED.source_updated_at)");
+    expect(archiveSql).toContain("WHEN archive.payload_hash = EXCLUDED.payload_hash");
+    expect(archiveSql).toContain('archive.payload_json::text COLLATE "C" = EXCLUDED.payload_json::text COLLATE "C"');
+    expect(archiveSql).toContain("THEN archive.payload_json");
+    expect(archiveSql).toContain("ELSE EXCLUDED.payload_json");
   });
 
   it("writes transaction and sales-event payloads to shopify_entity_payload_archives", async () => {

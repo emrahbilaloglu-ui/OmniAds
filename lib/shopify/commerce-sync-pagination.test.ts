@@ -70,37 +70,24 @@ describe("shopify commerce sync pagination limits", () => {
     );
   });
 
-  it("fails the returns window instead of marking a truncated page-limited fetch successful", async () => {
-    process.env.SHOPIFY_RETURNS_MAX_PAGES_PER_WINDOW = "1";
-    vi.mocked(admin.shopifyAdminGraphql).mockResolvedValueOnce({
-      returns: {
-        edges: [],
-        pageInfo: {
-          hasNextPage: true,
-          endCursor: "cursor_1",
-        },
-      },
-    } as never);
-
-    const result = await syncShopifyReturnsWindow({
-      businessId: "biz_1",
-      startDate: "2026-03-01",
-      endDate: "2026-03-31",
-    });
-
-    expect(result).toEqual(
-      expect.objectContaining({
+  it("refuses unsupported return-updated windows before any API or warehouse call", async () => {
+    for (const businessId of ["biz_1", "biz_2", "biz_1"]) {
+      expect(await syncShopifyReturnsWindow({
+        businessId,
+        startDate: "2026-03-01",
+        endDate: "2026-03-31",
+      })).toEqual({
         success: false,
-        reason: "returns_page_limit_exceeded",
-        pages: 1,
-      })
-    );
-    expect(admin.shopifyAdminGraphql).toHaveBeenCalledWith(
-      expect.objectContaining({
-        variables: expect.objectContaining({
-          pageSize: 250,
-        }),
-      })
-    );
+        reason: "returns_contract_unsupported",
+        returns: 0,
+        pages: 0,
+        maxUpdatedAt: null,
+      });
+    }
+    expect(admin.resolveShopifyAdminCredentials).not.toHaveBeenCalled();
+    expect(admin.shopifyAdminGraphql).not.toHaveBeenCalled();
+    const warehouse = await import("@/lib/shopify/warehouse");
+    expect(warehouse.insertShopifyRawSnapshot).not.toHaveBeenCalled();
+    expect(warehouse.upsertShopifyReturns).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildServingFreshnessStatusEntrySpecs,
+  buildShopifyOrderOwnerObservation,
   classifyServingFreshnessStatus,
 } from "@/lib/serving-freshness-status";
 
@@ -40,6 +41,24 @@ describe("serving freshness status", () => {
         exactManualSelection: true,
       }),
     ).toBe("unknown");
+  });
+
+  it("does not substitute a returns receipt for a missing order refresh", () => {
+    expect(buildShopifyOrderOwnerObservation(null)).toEqual({
+      lastObserved: {
+        ownerLatestSuccessfulSyncAt: null,
+        ownerLatestSyncStartedAt: null,
+        ownerLatestSyncWindowStart: null,
+        ownerLatestSyncWindowEnd: null,
+      },
+      notes: ["Shopify return-event coverage is unavailable: returns_contract_unsupported."],
+    });
+    const orderReceipt = buildShopifyOrderOwnerObservation({
+      latestSuccessfulSyncAt: "2026-04-01T00:00:00.000Z",
+      latestSyncStatus: "failed",
+    } as never);
+    expect(orderReceipt.lastObserved.ownerLatestSuccessfulSyncAt).toBe("2026-04-01T00:00:00.000Z");
+    expect(orderReceipt.notes).toContain("Latest Shopify orders recent sync status=failed.");
   });
 
   it("builds automated and manual status specs for all in-scope surfaces", () => {

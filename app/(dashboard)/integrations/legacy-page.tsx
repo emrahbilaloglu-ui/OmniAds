@@ -256,7 +256,7 @@ function getMetaStatusRefetchInterval(status: MetaStatusResponse | undefined) {
 
 function getShopifyStatusRefetchInterval(status: ShopifyStatusResponse | undefined) {
   if (!status?.connected) return false;
-  if (status.state === "ready") return 60_000;
+  if (status.state === "ready" || status.orderFinancialReady === true) return 60_000;
   if (status.state === "partial" || status.state === "syncing" || status.state === "stale") {
     return 15_000;
   }

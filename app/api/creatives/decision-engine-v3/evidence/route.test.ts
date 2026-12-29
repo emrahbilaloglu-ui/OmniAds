@@ -608,6 +608,16 @@ describe("GET /api/creatives/decision-engine-v3/evidence", () => {
     });
   });
 
+  it.each([
+    { prior_hysteresis_json:null, decision_output_json:null },
+    { prior_hysteresis_json:PRIOR_HYSTERESIS_JSON, decision_output_json:{...DECISION_OUTPUT_JSON,reason:"another ad's decision"} },
+  ])("rejects a missing or swapped component pair with 409",async patch=>{
+    query.mockResolvedValue([evidenceRow(patch)]);
+    const response=await GET(new NextRequest(`http://localhost/api/creatives/decision-engine-v3/evidence?businessId=${BUSINESS_ID}&providerAccountId=act_1&adId=ad-1`));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({reason:"native_persisted_evidence_lineage_invalid"});
+  });
+
   it("rejects mismatched nullable creative grouping lineage", async () => {
     query.mockResolvedValue([
       evidenceRow({ evaluation_creative_id: "creative-other" }),

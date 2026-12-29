@@ -16,6 +16,8 @@ import { verifyShopifyQueryHmac } from "@/lib/shopify/oauth-hmac";
 import { normalizeShopifyShopDomain } from "@/lib/shopify/shop-domain";
 import { validateShopifyOAuthCallbackState } from "@/lib/shopify/oauth-state";
 import { logRuntimeDebug } from "@/lib/runtime-logging";
+import { assertShopifyShopAvailableForIssue, withShopifyCredentialTransaction } from "@/lib/shopify/credential-lifecycle";
+import { parseShopifyExpiringOfflineGrant } from "@/lib/shopify/offline-token";
 
 /**
  * GET /api/oauth/shopify/callback?code=...&shop=...&state=...&hmac=...&timestamp=...
@@ -83,33 +85,46 @@ export async function GET(request: NextRequest) {
   const hasVerifiedState = stateValidation.reason === "state_verified";
   const session = await getSessionFromRequest(request);
 
+  // New credential issuance remains opt-in until staging and duplicate-shop
+  // ownership checks pass. An existing legacy grant is never exchanged here.
+  const requestExpiring = process.env.SHOPIFY_EXPIRING_OFFLINE_TOKENS_ENABLED === "true";
   try {
-    // ── Exchange code for permanent access token ───────────────
+    const exchangeAndPersist = async () => {
+    if (requestExpiring) {
+      if (hasVerifiedState && stateBusinessId) {
+        const access = await requireBusinessAccess({ request, businessId: stateBusinessId, minRole: "collaborator" });
+        if ("error" in access) throw new Error("Shopify workspace access could not be verified.");
+      }
+      await assertShopifyShopAvailableForIssue(shop, hasVerifiedState ? stateBusinessId : null);
+    }
+    // ── Exchange code for access token ───────────────
     const tokenRes = await fetch(SHOPIFY_CONFIG.tokenUrl(shop), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
       },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({
         client_id: SHOPIFY_CONFIG.clientId,
         client_secret: SHOPIFY_CONFIG.clientSecret,
         code,
+        ...(requestExpiring ? { expiring: 1 } : {}),
       }),
     });
 
     const tokenData = await tokenRes.json();
 
     if (!tokenRes.ok || tokenData.error) {
-      throw new Error(
-        tokenData.error_description ||
-          tokenData.error ||
-          `Shopify token exchange failed (HTTP ${tokenRes.status}).`,
-      );
+      throw new Error(`Shopify token exchange failed (HTTP ${tokenRes.status}).`);
     }
 
-    const accessToken: string = tokenData.access_token;
-    const grantedScopes: string = tokenData.scope ?? "";
+    const expiringGrant = requestExpiring || tokenData.refresh_token != null || tokenData.expires_in != null
+      ? parseShopifyExpiringOfflineGrant(tokenData)
+      : null;
+    const accessToken: string = expiringGrant?.accessToken ?? tokenData.access_token;
+    const grantedScopes: string = expiringGrant?.scopes ?? tokenData.scope ?? "";
 
     // ── Fetch shop metadata ─────────────────────────────────────
     let shopName: string = shop;
@@ -118,6 +133,8 @@ export async function GET(request: NextRequest) {
     let shopTimeZoneLabel: string | null = null;
     try {
       const shopRes = await fetch(SHOPIFY_CONFIG.shopInfoUrl(shop), {
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
         headers: {
           "X-Shopify-Access-Token": accessToken,
           Accept: "application/json",
@@ -162,6 +179,7 @@ export async function GET(request: NextRequest) {
           providerAccountId: shop,
           providerAccountName: shopName,
           accessToken,
+          ...(expiringGrant ? { refreshToken: expiringGrant.refreshToken, tokenExpiresAt: expiringGrant.tokenExpiresAt, refreshTokenExpiresAt: expiringGrant.refreshTokenExpiresAt } : {}),
           scopes: grantedScopes,
           metadata,
         });
@@ -205,6 +223,11 @@ export async function GET(request: NextRequest) {
       shopDomain: shop,
       shopName,
       accessToken,
+      ...(expiringGrant ? {
+        refreshToken: expiringGrant.refreshToken,
+        tokenExpiresAt: expiringGrant.tokenExpiresAt,
+        refreshTokenExpiresAt: expiringGrant.refreshTokenExpiresAt,
+      } : {}),
       scopes: grantedScopes,
       metadata,
       returnTo: stateReturnTo,
@@ -254,6 +277,10 @@ export async function GET(request: NextRequest) {
       });
     }
     return response;
+    };
+    return requestExpiring
+      ? await withShopifyCredentialTransaction(shop, exchangeAndPersist)
+      : await exchangeAndPersist();
   } catch (err: unknown) {
     const message =
       err instanceof Error

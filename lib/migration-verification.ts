@@ -400,6 +400,11 @@ export const VERIFIED_ENCRYPTED_SECRET_COLUMNS: readonly EncryptedSecretColumnSp
       why: "a Shopify Admin API token, usable against the live store by anyone who can read this table, a backup or a replica",
     },
     {
+      table: "shopify_install_contexts",
+      column: "refresh_token",
+      why: "an expiring Shopify offline refresh credential must be encrypted even while onboarding is pending",
+    },
+    {
       table: "integration_credentials",
       column: "access_token",
       why: "a live provider access token for the connection this row belongs to",

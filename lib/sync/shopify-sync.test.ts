@@ -222,7 +222,7 @@ describe("syncShopifyCommerceReports", () => {
     // handed over no guard at all.
     const CALLBACK_URL = "https://app.example.com/api/webhooks/shopify/sync";
     vi.mocked(webhooks.verifyShopifySyncWebhooks).mockImplementation(
-      async (input: { assertStillAuthorized: () => Promise<void> }) => {
+      async (input: { assertStillAuthorized: () => Promise<void | string> }) => {
         try {
           await input.assertStillAuthorized();
         } catch (error: unknown) {
@@ -246,7 +246,7 @@ describe("syncShopifyCommerceReports", () => {
       },
     );
     vi.mocked(webhooks.registerShopifySyncWebhooks).mockImplementation(
-      async (input: { assertStillAuthorized: () => Promise<void> }) => {
+      async (input: { assertStillAuthorized: () => Promise<void | string> }) => {
         try {
           await input.assertStillAuthorized();
         } catch (error: unknown) {

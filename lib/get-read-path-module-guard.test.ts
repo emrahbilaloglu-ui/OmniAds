@@ -144,6 +144,12 @@ const guardMatrix: Array<{
     tableWrites: "registered",
   },
   {
+    relativePath: "lib/shopify/credential-lifecycle.ts",
+    forbiddenPatterns: [/\bupsertIntegration\s*\(/],
+    forbiddenReachableSymbols: ["upsertIntegration"],
+    tableWrites: "registered",
+  },
+  {
     // Same defect, background edition: this loader's own caller passes the
     // generation captured BEFORE the refresh as the snapshot claim's
     // `expectedConnectionGeneration`, so a refresh that bumped the generation

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 vi.mock("@/lib/request-language", () => ({
@@ -18,6 +18,11 @@ vi.mock("@/lib/oauth/shopify-config", () => ({
     tokenUrl: () => "https://shopify.test/admin/oauth/access_token",
     shopInfoUrl: () => "https://shopify.test/admin/api/2024-10/shop.json",
   },
+}));
+
+vi.mock("@/lib/shopify/credential-lifecycle", () => ({
+  assertShopifyShopAvailableForIssue: vi.fn().mockResolvedValue(undefined),
+  withShopifyCredentialTransaction: vi.fn(async (_shop, fn) => fn()),
 }));
 
 const SHOPIFY_GRANTED_SCOPES =
@@ -54,7 +59,9 @@ describe("GET /api/oauth/shopify/callback", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.stubGlobal("fetch", vi.fn());
+    vi.stubEnv("SHOPIFY_EXPIRING_OFFLINE_TOKENS_ENABLED", "false");
   });
+  afterEach(() => vi.unstubAllEnvs());
 
   it("rejects invalid HMAC callback requests", async () => {
     vi.mocked(hmac.verifyShopifyQueryHmac).mockReturnValue(false);
@@ -206,6 +213,44 @@ describe("GET /api/oauth/shopify/callback", () => {
         },
       }),
     );
+  });
+
+  it("requests expiring credentials only under the opt-in and preserves a complete pending grant", async () => {
+    vi.stubEnv("SHOPIFY_EXPIRING_OFFLINE_TOKENS_ENABLED", "true");
+    vi.mocked(hmac.verifyShopifyQueryHmac).mockReturnValue(true);
+    vi.mocked(installContext.createShopifyInstallContext).mockResolvedValue({
+      id: "ctx_expiring", token: "ctx_expiring", shop_domain: "test-shop.myshopify.com",
+    } as never);
+    const fetchMock = vi.mocked(global.fetch);
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({
+      access_token: "synthetic-access", refresh_token: "synthetic-refresh",
+      expires_in: 3600, refresh_token_expires_in: 7776000, scope: SHOPIFY_GRANTED_SCOPES,
+    }) } as Response).mockResolvedValueOnce({ ok: false } as Response);
+    const state = oauthState.createShopifyOAuthState({ returnTo: "/integrations" });
+    const response = await GET(new NextRequest(
+      `https://adsecute.com/api/oauth/shopify/callback?code=abc&shop=test-shop.myshopify.com&state=${state}&hmac=ok&timestamp=1711939200`,
+    ));
+    expect(response.headers.get("location")).toContain("/shopify/connect?context=ctx_expiring");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({ expiring: 1 });
+    expect(installContext.createShopifyInstallContext).toHaveBeenCalledWith(expect.objectContaining({
+      accessToken: "synthetic-access", refreshToken: "synthetic-refresh",
+      tokenExpiresAt: expect.any(Date), refreshTokenExpiresAt: expect.any(Date),
+    }));
+  });
+
+  it("does not persist a partial pair when the opt-in is on", async () => {
+    vi.stubEnv("SHOPIFY_EXPIRING_OFFLINE_TOKENS_ENABLED", "true");
+    vi.mocked(hmac.verifyShopifyQueryHmac).mockReturnValue(true);
+    vi.mocked(global.fetch).mockResolvedValueOnce({ ok: true, json: async () => ({
+      access_token: "synthetic-access", scope: SHOPIFY_GRANTED_SCOPES,
+    }) } as Response);
+    const state = oauthState.createShopifyOAuthState({ returnTo: "/integrations" });
+    const response = await GET(new NextRequest(
+      `https://adsecute.com/api/oauth/shopify/callback?code=abc&shop=test-shop.myshopify.com&state=${state}&hmac=ok&timestamp=1711939200`,
+    ));
+    expect(response.headers.get("location")).toContain("status=error");
+    expect(installContext.createShopifyInstallContext).not.toHaveBeenCalled();
+    expect(integrations.upsertIntegration).not.toHaveBeenCalled();
   });
 
   it("fails closed on malformed callback state", async () => {

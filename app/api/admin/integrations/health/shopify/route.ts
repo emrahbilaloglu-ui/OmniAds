@@ -1,3 +1,4 @@
+import { resolveShopifyIntegration } from "@/lib/shopify/credential-lifecycle";
 import { NextRequest, NextResponse } from "next/server";
 import {
   readShopifyGrantAuthority,
@@ -15,7 +16,7 @@ import {
 function buildShopifyGrantGuard(
   businessId: string,
   authority: ShopifyGrantAuthority | null,
-): () => Promise<void> {
+): () => Promise<void | string> {
   return async () => {
     if (!authority) {
       throw new Error(
@@ -24,11 +25,12 @@ function buildShopifyGrantGuard(
     }
     const still = await assertShopifyGrantUnchanged({ businessId, authority });
     if (!still.ok) throw new Error(`${still.code}: ${still.detail}`);
+    return still.renewedAccessToken;
   };
 }
 
 import { requireAdmin } from "@/lib/admin-auth";
-import { getIntegration, mergeIntegrationMetadata } from "@/lib/integrations";
+import { mergeIntegrationMetadata } from "@/lib/integrations";
 import {
   SHOPIFY_ADMIN_API_VERSION,
   hasShopifyScope,
@@ -174,7 +176,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const integration = await getIntegration(businessId, "shopify").catch(() => null);
+    const integration = await resolveShopifyIntegration(businessId).catch(() => null);
     const authHealth =
       integration &&
       integration.status === "connected" &&
@@ -408,7 +410,7 @@ export async function PATCH(request: NextRequest) {
     // then registers webhooks under a credential nobody looked at — pointing a
     // different shop's order events at this business.
     const grantAuthorityAtStart = action
-      ? await getIntegration(businessId, "shopify")
+      ? await resolveShopifyIntegration(businessId)
           .then((row) => (row ? readShopifyGrantAuthority(row) : null))
           .catch(() => null)
       : null;
@@ -463,7 +465,7 @@ export async function PATCH(request: NextRequest) {
 
     let actionResult: unknown = null;
     if (action) {
-      const integration = await getIntegration(businessId, "shopify").catch(() => null);
+      const integration = await resolveShopifyIntegration(businessId).catch(() => null);
       if (
         !integration ||
         integration.status !== "connected" ||

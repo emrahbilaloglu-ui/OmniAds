@@ -1200,6 +1200,7 @@ export async function ensureShopifyProviderReady(input: {
     if (!still.ok) {
       throw new Error(`${still.code}: ${still.detail}`);
     }
+    return still.renewedAccessToken;
   };
 
   const webhookVerification = await verifyShopifySyncWebhooks({

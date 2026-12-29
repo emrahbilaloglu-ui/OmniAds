@@ -81,8 +81,9 @@ export async function registerShopifyCustomerEventsPixel(
   // error — and an authority read that failed arrives here as a throw from the
   // guard, which stops the call rather than passing as "unchanged".
   let refusal: string | null = null;
+  let renewedAccessToken: string | void = undefined;
   try {
-    await input.assertStillAuthorized();
+    renewedAccessToken = await input.assertStillAuthorized();
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error);
     refusal = detail.trim().length > 0 ? detail : "The Shopify grant is no longer current.";
@@ -130,7 +131,7 @@ export async function registerShopifyCustomerEventsPixel(
     } | null;
   }>({
     shopId: input.shopId,
-    accessToken: input.accessToken,
+    accessToken: renewedAccessToken || input.accessToken,
     query: WEB_PIXEL_CREATE_MUTATION,
     variables: {
       settings,

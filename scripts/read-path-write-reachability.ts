@@ -202,6 +202,13 @@ export const REQUEST_PATH_WRITE_EXCEPTIONS: ReadonlyArray<RequestPathWriteExcept
   },
   {
     writeSite: "lib/integrations.ts#refreshIntegrationCredentialTokens",
+    via: "lib/shopify/credential-lifecycle.ts#rotateUnderLock",
+    tables: ["integration_credentials"],
+    reason:
+      "An expiring Shopify access token must be renewed before a live read. The rotating pair and both expiry timestamps are committed only under the locked current connection generation, independently of the report transaction. This edge owns integration_credentials ONLY; it cannot rewrite provider_connections, reconnect, select another shop, or migrate a permanent token during a read.",
+  },
+  {
+    writeSite: "lib/integrations.ts#refreshIntegrationCredentialTokens",
     via: "lib/klaviyo/token.ts#resolveKlaviyoAccessToken",
     tables: ["integration_credentials"],
     reason:

@@ -32,6 +32,13 @@ vi.mock("@/lib/db-schema-readiness", () => ({
   assertDbSchemaReady: vi.fn(async () => null),
 }));
 vi.mock("@/lib/integrations", () => ({ getIntegration, upsertIntegration }));
+const pendingTransaction = vi.fn(async (_shop: string, fn: () => Promise<unknown>) => fn());
+const shopAvailable = vi.fn(async () => undefined);
+vi.mock("@/lib/shopify/credential-lifecycle", () => ({
+  resolveShopifyIntegration: (businessId: string) => getIntegration(businessId, "shopify"),
+  withShopifyCredentialTransaction: pendingTransaction,
+  assertShopifyShopAvailableForIssue: shopAvailable,
+}));
 vi.mock("@/lib/shopify/pixels", () => ({
   registerShopifyCustomerEventsPixel: vi.fn(async () => ({ pixelId: "px" })),
 }));
@@ -103,6 +110,10 @@ function installStore(rows: StoredContext[]) {
       }
       return [];
     }
+    if (text.includes("SELECT shop_domain") && text.includes("refresh_token IS NOT NULL")) {
+      return rows.filter(row => row.token === values[0] && row.refresh_token &&
+        Date.parse(row.expires_at) > Date.now()).map(row => ({ shop_domain: row.shop_domain }));
+    }
     if (text.includes("SELECT *") && text.includes("FROM shopify_install_contexts")) {
       const [token] = values as Array<string>;
       return rows
@@ -145,7 +156,7 @@ function installStore(rows: StoredContext[]) {
         sessionId,
         userId,
         preferredBusinessId,
-        expiresAt,
+        expiresAt, refreshToken, tokenExpiresAt, refreshTokenExpiresAt,
       ] = values as Array<string | null>;
       const created = installContext({
         id: `ctx-${rows.length + 1}`,
@@ -160,6 +171,7 @@ function installStore(rows: StoredContext[]) {
         preferred_business_id: preferredBusinessId,
         created_at: new Date().toISOString(),
         expires_at: expiresAt as string,
+        refresh_token: refreshToken, token_expires_at: tokenExpiresAt, refresh_token_expires_at: refreshTokenExpiresAt,
       });
       rows.push(created);
       return [created];
@@ -181,6 +193,9 @@ function installStore(rows: StoredContext[]) {
           preferred_business_id: values[9] as string | null,
           created_at: values[10] as string,
           expires_at: clamped,
+          refresh_token: values[12] as string | null,
+          token_expires_at: values[13] as string | null,
+          refresh_token_expires_at: values[14] as string | null,
         }),
       );
       return [{ expires_at: clamped }];
@@ -230,6 +245,28 @@ describe("install context tokens at rest", () => {
     // ...and the caller still gets a usable credential, not a base64 blob it
     // would go on to send to Shopify as a bearer token.
     expect(created.access_token).toBe("shpat_at_rest");
+  });
+
+  it("encrypts both pending credentials and retains the two distinct expiry timestamps", async () => {
+    const rows: StoredContext[] = [];
+    installStore(rows);
+    const tokenExpiresAt = new Date(Date.now() + 3_600_000);
+    const refreshTokenExpiresAt = new Date(Date.now() + 7_776_000_000);
+    const created = await createShopifyInstallContext({
+      shopDomain: "enc.myshopify.com", accessToken: "synthetic-access",
+      refreshToken: "synthetic-refresh", tokenExpiresAt, refreshTokenExpiresAt,
+      sessionId: SESSION,
+    });
+    expect(isEncryptedIntegrationSecret(rows[0]!.access_token)).toBe(true);
+    expect(isEncryptedIntegrationSecret(rows[0]!.refresh_token)).toBe(true);
+    expect(created.access_token).toBe("synthetic-access");
+    expect(created.refresh_token).toBe("synthetic-refresh");
+    expect(created.token_expires_at).toBe(tokenExpiresAt.toISOString());
+    expect(created.refresh_token_expires_at).toBe(refreshTokenExpiresAt.toISOString());
+    expect(await getShopifyInstallContext(created.token)).toMatchObject({
+      refresh_token: "synthetic-refresh", token_expires_at: tokenExpiresAt.toISOString(),
+      refresh_token_expires_at: refreshTokenExpiresAt.toISOString(),
+    });
   });
 
   it("refuses to create the context at all when there is no encryption key", async () => {
@@ -498,6 +535,26 @@ describe("finalizeShopifyInstall", () => {
       registerPixel: vi.fn(async () => ({ pixelId: "px-1" })),
     };
   }
+
+  it("claims the expiring pair under the shop lock and persists both expiries before side effects", async () => {
+    const tokenExpiresAt = new Date(Date.now() + 3_600_000).toISOString();
+    const refreshTokenExpiresAt = new Date(Date.now() + 7_776_000_000).toISOString();
+    const rows = [installContext({ refresh_token: encryptIntegrationSecret("synthetic-refresh"),
+      token_expires_at: tokenExpiresAt, refresh_token_expires_at: refreshTokenExpiresAt })];
+    installStore(rows);
+    upsertIntegration.mockResolvedValueOnce({ ...connected, refresh_token: "synthetic-refresh",
+      token_expires_at: tokenExpiresAt, refresh_token_expires_at: refreshTokenExpiresAt });
+    getIntegration.mockResolvedValue({ ...connected, refresh_token: "rotated-refresh",
+      access_token: "rotated-access", token_expires_at: tokenExpiresAt, refresh_token_expires_at: refreshTokenExpiresAt });
+    const sideEffects = sideEffectSpies();
+    expect(await finalizeShopifyInstall({ token: "tok", businessId: BUSINESS, sessionId: SESSION, sideEffects })).toMatchObject({ ok: true });
+    expect(pendingTransaction).toHaveBeenCalledWith("s.myshopify.com", expect.any(Function));
+    expect(shopAvailable).toHaveBeenCalledWith("s.myshopify.com", BUSINESS);
+    expect(upsertIntegration).toHaveBeenCalledWith(expect.objectContaining({ refreshToken: "synthetic-refresh",
+      tokenExpiresAt: new Date(tokenExpiresAt), refreshTokenExpiresAt: new Date(refreshTokenExpiresAt) }));
+    expect(rows).toHaveLength(0);
+    expect(sideEffects.registerWebhooks).toHaveBeenCalledTimes(1);
+  });
 
   it("does NOT put the credential back when the failure is terminal", async () => {
     const rows = [installContext()];

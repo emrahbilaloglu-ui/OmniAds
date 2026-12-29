@@ -1,4 +1,4 @@
-import { getIntegration } from "@/lib/integrations";
+import { resolveBoundShopifyAccessToken, resolveShopifyIntegration } from "@/lib/shopify/credential-lifecycle";
 import { enumerateDays, round2 } from "@/lib/overview-service-support";
 import { getCachedReport, getReportingDateRangeKey } from "@/lib/reporting-cache";
 import { logRuntimeInfo } from "@/lib/runtime-logging";
@@ -233,6 +233,8 @@ async function shopifyAdminGraphql<T>(input: {
 }
 
 async function getShopifyOrderCommerceMetrics(input: {
+  businessId: string;
+  connectionGeneration: string | null;
   shopId: string;
   accessToken: string;
   startDate: string;
@@ -309,7 +311,12 @@ async function getShopifyOrderCommerceMetrics(input: {
     pageCount += 1;
     const payload: ShopifyOrdersPagePayload = await shopifyAdminGraphql<ShopifyOrdersPagePayload>({
       shopId: input.shopId,
-      accessToken: input.accessToken,
+      accessToken: await resolveBoundShopifyAccessToken({
+        businessId: input.businessId,
+        shopDomain: input.shopId,
+        connectionGeneration: input.connectionGeneration,
+        accessToken: input.accessToken,
+      }),
       query,
       variables: {
         query: ordersQuery,
@@ -465,7 +472,7 @@ export async function getShopifyOverviewAggregate(params: {
   endDate: string;
   forceRefresh?: boolean;
 }): Promise<ShopifyOverviewAggregate | null> {
-  const integration = await getIntegration(params.businessId, "shopify");
+  const integration = await resolveShopifyIntegration(params.businessId);
   if (
     !integration ||
     integration.status !== "connected" ||
@@ -527,6 +534,8 @@ export async function getShopifyOverviewAggregate(params: {
   let hasCommerceMetrics = false;
   try {
     const commerceMetrics = await getShopifyOrderCommerceMetrics({
+      businessId: params.businessId,
+      connectionGeneration: integration.connection_generation != null ? `${integration.connection_generation}:${integration.status}` : null,
       shopId: integration.provider_account_id,
       accessToken: integration.access_token,
       startDate: params.startDate,

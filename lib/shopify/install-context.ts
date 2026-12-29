@@ -16,6 +16,7 @@ import {
   upsertIntegration,
   type IntegrationRow,
 } from "@/lib/integrations";
+import { resolveShopifyIntegration, withShopifyCredentialTransaction, assertShopifyShopAvailableForIssue } from "@/lib/shopify/credential-lifecycle";
 import { registerShopifyCustomerEventsPixel } from "@/lib/shopify/pixels";
 import type { ShopifyGrantGuardedInput } from "@/lib/shopify/webhooks";
 import { registerShopifySyncWebhooks } from "@/lib/shopify/webhooks";
@@ -31,6 +32,9 @@ export interface ShopifyInstallContextRow {
    * two places that cross that boundary.
    */
   access_token: string;
+  refresh_token?: string | null;
+  token_expires_at?: string | null;
+  refresh_token_expires_at?: string | null;
   scopes: string | null;
   metadata: Record<string, unknown>;
   return_to: string | null;
@@ -94,7 +98,11 @@ function readInstallContextRow(
       "A Shopify install context holds no readable access token.",
     );
   }
-  return { ...row, access_token: accessToken };
+  const refreshToken = row.refresh_token == null ? null : decryptIntegrationSecret(row.refresh_token);
+  if (row.refresh_token != null && !refreshToken) {
+    throw new IntegrationSecretUnreadableError("A Shopify install context holds no readable refresh token.");
+  }
+  return { ...row, access_token: accessToken, refresh_token: refreshToken };
 }
 
 function buildExpiryDate() {
@@ -112,6 +120,9 @@ export async function createShopifyInstallContext(input: {
   shopDomain: string;
   shopName?: string | null;
   accessToken: string;
+  refreshToken?: string;
+  tokenExpiresAt?: Date;
+  refreshTokenExpiresAt?: Date;
   scopes?: string | null;
   metadata?: Record<string, unknown>;
   returnTo?: string | null;
@@ -130,6 +141,11 @@ export async function createShopifyInstallContext(input: {
   // Before the INSERT, deliberately: a throw here means no row exists at all,
   // which is the only outcome that cannot leave a plaintext credential behind.
   const accessToken = encryptInstallContextToken(input.accessToken);
+  const refreshToken = input.refreshToken == null ? null : encryptInstallContextToken(input.refreshToken);
+  if (Boolean(refreshToken) !== Boolean(input.tokenExpiresAt) ||
+      Boolean(refreshToken) !== Boolean(input.refreshTokenExpiresAt)) {
+    throw new Error("Shopify install context expiring credential is incomplete.");
+  }
 
   const rows = (await sql`
     INSERT INTO shopify_install_contexts (
@@ -143,7 +159,7 @@ export async function createShopifyInstallContext(input: {
       session_id,
       user_id,
       preferred_business_id,
-      expires_at
+      expires_at, refresh_token, token_expires_at, refresh_token_expires_at
     )
     VALUES (
       ${token},
@@ -156,7 +172,8 @@ export async function createShopifyInstallContext(input: {
       ${input.sessionId ?? null},
       ${input.userId ?? null},
       ${sanitizeUuid(input.preferredBusinessId) ?? null},
-      ${expiresAt}
+      ${expiresAt}, ${refreshToken}, ${input.tokenExpiresAt?.toISOString() ?? null},
+      ${input.refreshTokenExpiresAt?.toISOString() ?? null}
     )
     RETURNING *
   `) as ShopifyInstallContextRow[];
@@ -346,7 +363,7 @@ export async function restoreShopifyInstallContext(
     INSERT INTO shopify_install_contexts (
       token, shop_domain, shop_name, access_token, scopes, metadata,
       return_to, session_id, user_id, preferred_business_id,
-      created_at, expires_at
+      created_at, expires_at, refresh_token, token_expires_at, refresh_token_expires_at
     )
     SELECT
       ${context.token}::text, ${context.shop_domain}::text,
@@ -361,7 +378,10 @@ export async function restoreShopifyInstallContext(
       LEAST(
         ${context.expires_at}::timestamptz,
         now() + interval '5 minutes'
-      )
+      ),
+      ${context.refresh_token ? encryptInstallContextToken(context.refresh_token) : null}::text,
+      ${context.token_expires_at ?? null}::timestamptz,
+      ${context.refresh_token_expires_at ?? null}::timestamptz
     WHERE ${context.expires_at}::timestamptz > now()
     ON CONFLICT (token) DO NOTHING
     RETURNING expires_at::text AS expires_at
@@ -437,7 +457,7 @@ export function readShopifyGrantAuthority(
 }
 
 export type ShopifyGrantAuthorityCheck =
-  | { ok: true }
+  | { ok: true; renewedAccessToken?: string }
   | {
       ok: false;
       code: "shopify_connection_changed" | "shopify_authority_unknown";
@@ -465,7 +485,7 @@ export async function assertShopifyGrantUnchanged(input: {
 }): Promise<ShopifyGrantAuthorityCheck> {
   let current: IntegrationRow | null;
   try {
-    current = await getIntegration(input.businessId, "shopify");
+    current = await resolveShopifyIntegration(input.businessId);
   } catch (error: unknown) {
     return {
       ok: false,
@@ -490,7 +510,8 @@ export async function assertShopifyGrantUnchanged(input: {
   }
   if (
     observed.shopDomain.toLowerCase() !== input.authority.shopDomain.toLowerCase() ||
-    observed.accessToken !== input.authority.accessToken
+    (observed.accessToken !== input.authority.accessToken &&
+      !(current.refresh_token && current.token_expires_at && current.refresh_token_expires_at))
   ) {
     return {
       ok: false,
@@ -498,7 +519,9 @@ export async function assertShopifyGrantUnchanged(input: {
       detail: "The stored Shopify credential is not the one this install wrote.",
     };
   }
-  return { ok: true };
+  return observed.accessToken === input.authority.accessToken
+    ? { ok: true }
+    : { ok: true, renewedAccessToken: observed.accessToken };
 }
 
 /**
@@ -705,7 +728,7 @@ async function runGuardedSideEffect(input: {
   businessId: string;
   authority: ShopifyGrantAuthority;
   run: (
-    assertStillAuthorized: () => Promise<void>,
+    assertStillAuthorized: () => Promise<void | string>,
   ) => Promise<{ pixelId?: string | null; status?: string } | void>;
 }): Promise<ShopifySideEffectOutcome> {
   /**
@@ -726,6 +749,7 @@ async function runGuardedSideEffect(input: {
     if (!still.ok) {
       throw new ShopifyGrantMovedError(still.code, still.detail);
     }
+    return still.renewedAccessToken;
   };
 
   const authorised = await assertShopifyGrantUnchanged({
@@ -790,15 +814,81 @@ class ShopifyGrantMovedError extends Error {
  * is how the original grew a restore that could resurrect a live credential and
  * provider calls that ran under a connection that had already moved.
  */
-export async function finalizeShopifyInstall(input: {
+type ShopifyInstallFinalizeInput = {
   token: string;
   businessId: string;
   sessionId?: string | null;
   userId?: string | null;
   sideEffects?: ShopifyInstallSideEffects;
-}): Promise<ShopifyInstallFinalizeResult> {
-  const sideEffects = input.sideEffects ?? LIVE_SIDE_EFFECTS;
+};
 
+type PersistedShopifyInstall = {
+  ok: true;
+  context: ShopifyInstallContextRow;
+  integration: IntegrationRow;
+  credentialAlreadyPersisted: boolean;
+};
+
+export async function finalizeShopifyInstall(input: ShopifyInstallFinalizeInput): Promise<ShopifyInstallFinalizeResult> {
+  // Read only the pending shop identity. Claim still checks actor and intended
+  // workspace under the lock and never exposes a token to the browser.
+  const pending = await getDb()`
+    SELECT shop_domain FROM shopify_install_contexts
+    WHERE token = ${input.token} AND expires_at > now() AND refresh_token IS NOT NULL
+    LIMIT 1
+  ` as Array<{ shop_domain: string }>;
+  let prepared: PersistedShopifyInstall | Extract<ShopifyInstallFinalizeResult, { ok: false }>;
+  if (pending[0]) {
+    // Claim and persist the expiring pair atomically, then release the shop
+    // lock before any webhook/pixel provider mutation. A failed transaction
+    // restores the claim automatically; it does not mint another token.
+    prepared = await withShopifyCredentialTransaction(pending[0].shop_domain, async () => {
+      const claim = await consumeShopifyInstallContext({
+        token: input.token, sessionId: input.sessionId, userId: input.userId,
+        targetBusinessId: input.businessId,
+      });
+      if (!claim.ok) return {
+        ok: false as const,
+        failure: {
+          code: claim.reason === "wrong_business" ? "context_wrong_business" as const :
+            claim.reason === "not_your_context" ? "context_not_yours" as const : "context_not_found" as const,
+          httpStatus: claim.reason === "not_found" ? 404 : 403,
+          message: "Shopify install context could not be claimed.",
+          retryable: false, grant: "not_claimed" as const, detail: null,
+        },
+      };
+      const context = claim.context;
+      if (context.shop_domain !== pending[0]?.shop_domain || !context.refresh_token ||
+          !context.token_expires_at || !context.refresh_token_expires_at ||
+          !Number.isFinite(Date.parse(context.token_expires_at)) ||
+          Date.parse(context.token_expires_at) <= Date.now() ||
+          !Number.isFinite(Date.parse(context.refresh_token_expires_at))) {
+        throw new Error("Pending Shopify expiring credential is incomplete or expired.");
+      }
+      await assertShopifyShopAvailableForIssue(context.shop_domain, input.businessId);
+      const metadata = { ...(context.metadata ?? {}) };
+      delete metadata[SHOPIFY_CUSTOMER_EVENTS_PIXEL_METADATA_KEY];
+      const integration = await upsertIntegration({
+        businessId: input.businessId, provider: "shopify", status: "connected",
+        providerAccountId: context.shop_domain, providerAccountName: context.shop_name ?? context.shop_domain,
+        accessToken: context.access_token, refreshToken: context.refresh_token,
+        tokenExpiresAt: new Date(context.token_expires_at),
+        refreshTokenExpiresAt: new Date(context.refresh_token_expires_at),
+        scopes: context.scopes ?? undefined,
+        metadata: { ...metadata, shopifyProductionServingMode: "auto" },
+      });
+      return { ok: true as const, context, integration, credentialAlreadyPersisted: false };
+    });
+  } else {
+    prepared = await persistLegacyShopifyInstall(input);
+  }
+  if (!prepared.ok) return prepared;
+  return finishShopifyInstall(input, prepared);
+}
+
+async function persistLegacyShopifyInstall(input: ShopifyInstallFinalizeInput): Promise<
+  PersistedShopifyInstall | Extract<ShopifyInstallFinalizeResult, { ok: false }>
+> {
   let claim: ShopifyInstallContextClaim;
   try {
     claim = await consumeShopifyInstallContext({
@@ -876,6 +966,14 @@ export async function finalizeShopifyInstall(input: {
   }
 
   const context = claim.context;
+  if (context.refresh_token) {
+    await restoreShopifyInstallContext(context);
+    return { ok: false, failure: {
+      code: "integration_save_failed", httpStatus: 503, retryable: true, grant: "restored",
+      message: "Shopify expiring install was not claimed under its shop lock. Retry shortly.",
+      detail: null,
+    } };
+  }
   // The pixel marker is ours to write and only after a registration we actually
   // performed. Carrying one in from the install context — which is assembled
   // from a provider response — would let an unregistered shop claim to be
@@ -893,6 +991,11 @@ export async function finalizeShopifyInstall(input: {
       providerAccountId: context.shop_domain,
       providerAccountName: context.shop_name ?? context.shop_domain,
       accessToken: context.access_token,
+      ...(context.refresh_token && context.token_expires_at ? {
+        refreshToken: context.refresh_token,
+        tokenExpiresAt: new Date(context.token_expires_at),
+        ...(context.refresh_token_expires_at ? { refreshTokenExpiresAt: new Date(context.refresh_token_expires_at) } : {}),
+      } : {}),
       scopes: context.scopes ?? undefined,
       metadata: {
         ...contextMetadata,
@@ -968,6 +1071,16 @@ export async function finalizeShopifyInstall(input: {
     }
   }
 
+  return { ok: true, context, integration, credentialAlreadyPersisted };
+}
+
+async function finishShopifyInstall(
+  input: ShopifyInstallFinalizeInput,
+  prepared: PersistedShopifyInstall,
+): Promise<ShopifyInstallFinalizeResult> {
+  const sideEffects = input.sideEffects ?? LIVE_SIDE_EFFECTS;
+  const { context, credentialAlreadyPersisted } = prepared;
+  let { integration } = prepared;
   const authority = readShopifyGrantAuthority(integration);
   if (!authority) {
     // The row exists but carries no credential or no shop, so there is nothing a

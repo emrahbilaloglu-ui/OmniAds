@@ -3994,6 +3994,7 @@ export async function runMigrations(options?: {
           updated_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
           UNIQUE (provider_connection_id)
         )`,
+          sql`ALTER TABLE integration_credentials ADD COLUMN IF NOT EXISTS refresh_token_expires_at TIMESTAMPTZ`,
           sql`CREATE TABLE IF NOT EXISTS business_provider_accounts (
           id                     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           business_id            TEXT NOT NULL,
@@ -6845,6 +6846,11 @@ export async function runMigrations(options?: {
           created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
           expires_at            TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '30 minutes')
         )`,
+          // Additive: older install contexts have no refresh credential and
+          // remain valid for legacy installs. New expiring grants use all three fields.
+          sql`ALTER TABLE shopify_install_contexts ADD COLUMN IF NOT EXISTS refresh_token TEXT`,
+          sql`ALTER TABLE shopify_install_contexts ADD COLUMN IF NOT EXISTS token_expires_at TIMESTAMPTZ`,
+          sql`ALTER TABLE shopify_install_contexts ADD COLUMN IF NOT EXISTS refresh_token_expires_at TIMESTAMPTZ`,
           sql`ALTER TABLE invites ADD COLUMN IF NOT EXISTS invited_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL`,
           sql`ALTER TABLE invites ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '7 days')`,
           sql`ALTER TABLE invites ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMPTZ`,

@@ -38,6 +38,7 @@ export interface FakeCredentialRow {
   access_token: string | null;
   refresh_token: string | null;
   token_expires_at: string | null;
+  refresh_token_expires_at?: string | null;
   scopes: string | null;
   error_message: string | null;
   metadata: Record<string, unknown>;
@@ -205,13 +206,14 @@ export function createProviderConnectionDbHarness(
         pendingCredentialUpdateFailure = null;
         throw new Error(message);
       }
-      const [accessToken, rotatedRefreshToken, tokenExpiresAt, updatedAt, connectionId] =
-        values as [string | null, string | null, string | null, string, string];
+      const [accessToken, rotatedRefreshToken, tokenExpiresAt, updatedAt, refreshTokenExpiresAt, connectionId] =
+        values as [string | null, string | null, string | null, string, string | null, string];
       const credential = findCredential(connectionId);
       if (!credential) return [];
       credential.access_token = accessToken;
       credential.refresh_token = rotatedRefreshToken ?? credential.refresh_token;
       credential.token_expires_at = tokenExpiresAt;
+      if (refreshTokenExpiresAt != null) credential.refresh_token_expires_at = refreshTokenExpiresAt;
       credential.updated_at = updatedAt;
       return [
         { token_expires_at: credential.token_expires_at, scopes: credential.scopes },
@@ -295,9 +297,11 @@ export function createProviderConnectionDbHarness(
       const errorMessage = values[5] as string | null;
       const metadata = JSON.parse(values[6] as string) as Record<string, unknown>;
       const now = values[7] as string;
-      const accessTokenSupplied = values[9] as boolean;
-      const isReconnect = values[10] as boolean;
-      const mergeMetadata = !(values[11] as boolean);
+      const refreshTokenExpiresAt = values[9] as string | null;
+      const refreshTokenSupplied = values[10] as boolean;
+      const accessTokenSupplied = values[11] as boolean;
+      const isReconnect = values[12] as boolean;
+      const mergeMetadata = !(values[13] as boolean);
 
       let row = findCredential(connectionId);
       if (!row) {
@@ -306,6 +310,7 @@ export function createProviderConnectionDbHarness(
           access_token: accessToken,
           refresh_token: refreshToken,
           token_expires_at: tokenExpiresAt,
+          refresh_token_expires_at: refreshTokenExpiresAt,
           scopes,
           error_message: errorMessage,
           metadata,
@@ -317,6 +322,7 @@ export function createProviderConnectionDbHarness(
       }
       row.access_token = accessToken ?? row.access_token;
       row.refresh_token = refreshToken;
+      if (refreshToken == null || refreshTokenSupplied) row.refresh_token_expires_at = refreshTokenExpiresAt;
       row.token_expires_at = accessTokenSupplied
         ? tokenExpiresAt
         : (tokenExpiresAt ?? row.token_expires_at);

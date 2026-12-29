@@ -1,5 +1,5 @@
 {
-  "manifestHash": "fd02ff64a2e995dfea0668e8990ea6fc29f74a8c383ec28c587a084ddb1a8e87",
+  "manifestHash": "ba04d858a7207ddf64e209bf0388698343d3b741ff3e5a115a68ba4758503f8d",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1193,6 +1193,10 @@
     {
       "path": "docs/architecture/native-tenant-archive-lifecycle.md",
       "sha256": "8c772098986052c62e7001dc529d5b2e3e9029c49fefbc0a9068f01f379af15d"
+    },
+    {
+      "path": "docs/architecture/native-v2-independent-hold-proof.md",
+      "sha256": "bc299e1ea462c0270105c387db3947e22eda672f22a7f4ee439db1c2b395f211"
     },
     {
       "path": "docs/architecture/provider-api-version-qualification-2026-12.md",
@@ -4025,6 +4029,14 @@
     {
       "path": "scripts/ephemeral-postgres-sync-retention-seam.ts",
       "sha256": "376441151d6a282b501b74487ffab6dcac41a5bf5fba990684f16c4fd114714d"
+    },
+    {
+      "path": "scripts/experiments/native-v2-hold-pg-seam.ts",
+      "sha256": "5ee77c42525a9f1bc92226ba7bb0c4816981928b45a0bbee6852d53b6d713ea5"
+    },
+    {
+      "path": "scripts/experiments/native-v2-independent-proof.ts",
+      "sha256": "2cf73264cb1a0a0196a506732c9c73df4ff43dbb7c1418d014e941d25b7c21db"
     },
     {
       "path": "scripts/fixtures/business-archive-erasure.ts",

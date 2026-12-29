@@ -1,5 +1,5 @@
 {
-  "manifestHash": "fd02ff64a2e995dfea0668e8990ea6fc29f74a8c383ec28c587a084ddb1a8e87",
+  "manifestHash": "d2b5ecc6b89485c638071e25afa031d2583a293292e1500873b5906ab5319549",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1177,6 +1177,10 @@
     {
       "path": "docs/architecture/native-historical-resource-and-unit-guards.md",
       "sha256": "b15942a60ee0a29ff8384c4aeb009d71ae4c082f63c56c3f460d53c308be8dd7"
+    },
+    {
+      "path": "docs/architecture/native-legacy-stored-evidence-proof.md",
+      "sha256": "3df297240630aa6ea0383a7a9b64c4a58187587ab95d302971fb72a93a0c2cb6"
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
@@ -4025,6 +4029,30 @@
     {
       "path": "scripts/ephemeral-postgres-sync-retention-seam.ts",
       "sha256": "376441151d6a282b501b74487ffab6dcac41a5bf5fba990684f16c4fd114714d"
+    },
+    {
+      "path": "scripts/experiments/fixtures/native-legacy-v11.json",
+      "sha256": "2df8ea4a721410d097eba6fa6510b035a657c3faeb3e9ad64bcb29ee2fd2aebc"
+    },
+    {
+      "path": "scripts/experiments/fixtures/native-legacy-v7-base.json",
+      "sha256": "e18f52cd22513813a8210da20f7bba1acd2832846b9f8da1b5724dd62af68ff1"
+    },
+    {
+      "path": "scripts/experiments/fixtures/native-legacy-v7-shopify.json",
+      "sha256": "9c6efbd0ed99dc0d860e757422139e76a6bd92b27c36fe566a5972c68a2ca52f"
+    },
+    {
+      "path": "scripts/experiments/native-legacy-shape-proof.test.ts",
+      "sha256": "6e77fad0459f279f0c8dae4040a847cc1a8208d9f68c383667da7c7810307acc"
+    },
+    {
+      "path": "scripts/experiments/native-legacy-shape-proof.ts",
+      "sha256": "17937b90d08272de0c80de8e2c4dab623e3ef69eaf33ed317bf4ee4211e84e67"
+    },
+    {
+      "path": "scripts/experiments/native-legacy-stored-row-pg-seam.ts",
+      "sha256": "e75ce374a418277895d47837d98976453cd21f5a260d36ce56e512f7b7cacb14"
     },
     {
       "path": "scripts/fixtures/business-archive-erasure.ts",

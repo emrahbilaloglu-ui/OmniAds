@@ -117,3 +117,38 @@ historical/current proofs, natural sync and native success/reuse observations,
 fresh fence/physical samples and measured storage horizon. A previously existing
 409, provider quota failure, unobserved new generation or unbounded future growth
 must remain explicitly limited rather than inferred from healthy workers.
+
+### Source-intact owner membership refusal
+
+Discovery checks the recorded business owner has exactly one active admin
+membership and the business is not hidden before creating a private-copy
+intent. Another administrator is not a substitute. An actual owner is checked
+again at the authenticated HTTP proof boundary. Missing owner authority is a
+typed veto (or, if the membership vanished in flight, the original published
+unit's failure), never an invitation to provision a membership or service
+session.
+
+A published unit with `ACTUAL_OWNER_MEMBERSHIP_REQUIRED` can be considered for
+a reviewed source-intact hold only after its original deadline has expired.
+The existing NO_STORE hold remains compatible. For a v2 hold the independent
+operator must exclude the publisher with the native writer disabled, reread
+the exact active controller and original unit, verify zero actual matching
+owner memberships, recollect the full frozen original read-only, and verify
+both independently restored private package proofs against that same original.
+The published root and original failure, deadline, provenance, restore proof
+and replica acknowledgement must remain unchanged. No prepared file, temporary
+session or retirement dispatch may exist. Any missing or changed evidence
+refuses disposition.
+
+The planning boundary returns a hold, an exact predecessor-unit and controller digest and a
+controller with only the active pointer cleared. It performs no writes. Before
+a separately approved operator persists anything, recheck the controller and
+unit under the same exclusion, save the byte-exact original as
+`owner-hold-before.json` in the owned job directory, preserve the original leaf
+and both copies, and use the existing exact outbox disposition procedure.
+Discovery validates the predecessor bytes and prepared-file absence before
+honoring this hold. No source row has retired; do not increment success counts,
+advance the cursor, grant capacity credit, or adopt the expired unit. A
+subsequent genuinely owned eligible unit must pass all existing admission and
+retirement checks. This source contract is not authorization to run the
+procedure or enable the cold lane.

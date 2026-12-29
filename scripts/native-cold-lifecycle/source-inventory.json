@@ -608,8 +608,8 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/controller.ts",
-      "sha256": "fb1cf5def662ae2c3496bd92024e3f6040813e963b989ef575d29ba987cffcd3",
-      "bytes": 17411
+      "sha256": "2709936dab90dfd0295fb9a0bebffad531da8d2bb33043760e32b8f5ff105a65",
+      "bytes": 17592
     },
     {
       "path": "scripts/native-cold-lifecycle/files.ts",
@@ -623,13 +623,13 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/hold.ts",
-      "sha256": "ba0135c1bbcc632d7ffaeab13b2fb5ecdf51c0806fbe6318ede5aef7ba0b1a07",
-      "bytes": 2343
+      "sha256": "b1a48e906ce5c7f6866fb7e7fdb1696cd16552e4fff6d11286a9c2001a65e35e",
+      "bytes": 8065
     },
     {
       "path": "scripts/native-cold-lifecycle/http.ts",
-      "sha256": "1418951cc017838c78ecb754019ef9daefb8da5f09e31b102f41ddfff566e7fc",
-      "bytes": 11266
+      "sha256": "4b9f610d28cf2f8fe6b5ddf87bb7cb2f6793f351d1207bf3b777a86bb4611bd3",
+      "bytes": 11191
     },
     {
       "path": "scripts/native-cold-lifecycle/install-app.py",
@@ -667,6 +667,11 @@
       "bytes": 9079
     },
     {
+      "path": "scripts/native-cold-lifecycle/owner-membership.ts",
+      "sha256": "c0c0ba3c4817d16a04f32ad95e12ef7fc74a2e650ec21c3e46d2dfc44a9c5221",
+      "bytes": 1055
+    },
+    {
       "path": "scripts/native-cold-lifecycle/private-original.ts",
       "sha256": "199b65b1cb46f4de865860ec427c368004f43d04b2434be82521d6116fb8a51d",
       "bytes": 7912
@@ -693,8 +698,8 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
-      "sha256": "03dbd46afdce1aff9a3a1ef40b3d33970e521988e8e6cec687a610cd5a28df77",
-      "bytes": 3026
+      "sha256": "4e2fb82fcc750bd6626303d11ca75fb9b5f1739ba5f85001d133df2c1cad07bf",
+      "bytes": 3434
     },
     {
       "path": "scripts/native-cold-lifecycle/unit-child.ts",
@@ -847,5 +852,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "13bc6d24d1a765586d5321e096c0037cea3bb716a0aa9241055cb6584da4a2e1"
+  "sourceInventorySha256": "a6fdc1f776db28540797f62c8eda37be55d4b0003bd6830a9e46161609ec7476"
 }

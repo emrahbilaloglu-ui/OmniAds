@@ -481,7 +481,7 @@ export async function getShopifyStatus(
       ? "syncing"
       : recentHealthy
         ? "partial"
-        : issues.some((issue) => issue.toLowerCase().includes("error"))
+        : ordersRecent?.lastError
           ? "action_required"
           : "stale";
 

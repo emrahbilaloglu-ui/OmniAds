@@ -1,5 +1,5 @@
 {
-  "manifestHash": "145488db75c9affb39a715df1973b10291f433485a552efa7b6ece84e0bf7e25",
+  "manifestHash": "3984726448c0b0977f98fb5aaa7dd9b45a0f38aa541ef296ad2827dd154067e3",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -760,11 +760,11 @@
     },
     {
       "path": "components/integrations/integrations-exact-adapter.test.ts",
-      "sha256": "e954ca700c84961649146ba107d053b511b3e94c5db1307a8bf8d245f3322ba6"
+      "sha256": "8983fec8113a1659ff3b6f2af6ce869820b3519704bf33e699e52e24a43cd9f2"
     },
     {
       "path": "components/integrations/integrations-exact-adapter.ts",
-      "sha256": "88f83bf58bcfebf60c8b973ecca787abf569bb6455967bf4913e6465faa0d4c7"
+      "sha256": "056125b8299ee9f5e69cc84c965726fee2cb19f228b5a2adad1f26310880749e"
     },
     {
       "path": "components/integrations/oauth.ts",
@@ -1236,7 +1236,7 @@
     },
     {
       "path": "docs/shopify-return-window-contract.md",
-      "sha256": "45879d383a67a0b0ea04306f35afa196d744c212266666885a7d3798f1ebf97f"
+      "sha256": "bb8d1ba6ed2035b8566e0fd5ea70c46006d9528e70583244a0dcee25420e6263"
     },
     {
       "path": "hooks/currency-support.ts",
@@ -3132,7 +3132,7 @@
     },
     {
       "path": "lib/overview-service.test.ts",
-      "sha256": "08f6345c3aca6a7e6b63e9e220ee4ce2f1b77307aa950933f73469e8b9f10f92"
+      "sha256": "372187a5775106a381d7a8f16966bd01fbc915636564a47756d04041c6cf193e"
     },
     {
       "path": "lib/overview-service.ts",
@@ -3159,6 +3159,14 @@
       "sha256": "4e459e663df35cf090aad70d0b0e6c96ff8b2561adbb372f1d88dff558fb1263"
     },
     {
+      "path": "lib/serving-freshness-status.test.ts",
+      "sha256": "bf009ba7a25bdcaa306be817e2fc1fe8743a4c58cbcd03b609e143bb20f80b1f"
+    },
+    {
+      "path": "lib/serving-freshness-status.ts",
+      "sha256": "79cc277cdd9d53c2bc718d86aca6e63e7c988788507586de2ab53b4ae3b8c4ff"
+    },
+    {
       "path": "lib/shopify/commerce-sync-pagination.test.ts",
       "sha256": "6e77f06d3bce4571a3f1e0a77aa9984be442a642ec6829def8587c846f56560b"
     },
@@ -3176,11 +3184,11 @@
     },
     {
       "path": "lib/shopify/status.test.ts",
-      "sha256": "7a8a14cbc782f536619ed30f31cebcd126e8d0e0077ee549dd2b788a9084e971"
+      "sha256": "d6096eb5523c415ce514ad55b8f508c957a427238ffdbfeb1d582e8a4b45c018"
     },
     {
       "path": "lib/shopify/status.ts",
-      "sha256": "24cb52c5055531e06e159796c805c501fce9f0b6609d5a7779971ce37eba140c"
+      "sha256": "36413168dc526c08d8434c70140241d8e607ad3a66027bbcdd966abca703667e"
     },
     {
       "path": "lib/shopify/warehouse-payload-archives.test.ts",
@@ -3817,6 +3825,10 @@
     {
       "path": "scripts/ephemeral-postgres-selection-race-seam.ts",
       "sha256": "4dbdf08cb39edc80adefb35055d1b4bde35daded178738d0079b4e5642f27579"
+    },
+    {
+      "path": "scripts/ephemeral-postgres-shopify-aov-coverage-seam-child.ts",
+      "sha256": "d4e067e84e800f23c099fd7b8b83c0d728cdb6b474190d576cac944d37f1fb6b"
     },
     {
       "path": "scripts/ephemeral-postgres-slot-retry-scope-seam-child.ts",

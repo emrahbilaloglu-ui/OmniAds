@@ -344,6 +344,24 @@ describe("provider first-sync signals", () => {
     expect(shopifyFirstSyncSignals(done)?.backfillFraction).toBe(1);
   });
 
+  it("ends the Shopify first-import bar for an independently ready financial snapshot", () => {
+    const completedOrders = {
+      state: "partial",
+      connected: true,
+      shopId: "shop_1",
+      orderFinancialReady: true,
+      returnsWindowCoverage: "unsupported",
+      sync: { ordersHistorical: {
+        readyThroughDate: "2026-08-17",
+        historicalTargetEnd: "2026-08-17",
+      } },
+    } as unknown as ShopifyStatusResponse;
+    const signals = shopifyFirstSyncSignals(completedOrders);
+    expect(signals?.snapshotReady).toBe(true);
+    expect(buildFirstSyncModel(signals, Date.parse("2026-08-17T12:00:00Z"))).toBeNull();
+    expect(shopifyFirstSyncSignals({ ...completedOrders, orderFinancialReady: false })?.snapshotReady).toBe(false);
+  });
+
   it("returns no signals at all for a provider that serves no status", () => {
     expect(metaFirstSyncSignals(null)).toBeNull();
     expect(googleFirstSyncSignals(undefined)).toBeNull();

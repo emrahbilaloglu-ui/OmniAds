@@ -72,6 +72,30 @@ describe("getShopifyStatus", () => {
     expect(status.issues).toContain("Historical Shopify returns backfill is not complete yet.");
   });
 
+  it.each([
+    { orderError: null, expectedState: "stale" },
+    { orderError: "orders_auth_error", expectedState: "action_required" },
+  ])("classifies stale orders independently of return capability refusal ($expectedState)", async ({ orderError, expectedState }) => {
+    vi.mocked(integrations.getIntegrationMetadata).mockResolvedValue({
+      status: "connected", provider_account_id: "shop", scopes: "read_orders,read_all_orders,read_returns",
+    } as never);
+    const ready = { latestSyncStatus: "ready", readyThroughDate: "2026-03-31", historicalTargetEnd: "2026-03-31" };
+    vi.mocked(syncState.getShopifySyncState)
+      .mockResolvedValueOnce({ latestSyncStatus: orderError ? "failed" : "succeeded",
+        latestSuccessfulSyncAt: "2026-01-01T00:00:00Z", lastError: orderError } as never)
+      .mockResolvedValueOnce({ latestSyncStatus: "failed", lastError: "returns_contract_unsupported" } as never)
+      .mockResolvedValueOnce(ready as never).mockResolvedValueOnce(ready as never);
+    vi.mocked(warehouse.getShopifyServingState).mockResolvedValue(null as never);
+    vi.mocked(warehouse.listShopifyReconciliationRuns).mockResolvedValue([] as never);
+    vi.mocked(db.getDb).mockReturnValue(vi.fn()
+      .mockResolvedValueOnce([{ row_count: "10" }]).mockResolvedValueOnce([{ row_count: "2" }])
+      .mockResolvedValueOnce([{ row_count: "0" }]) as never);
+    const status = await getShopifyStatus("biz_1");
+    expect(status.state).toBe(expectedState);
+    expect(status.orderFinancialReady).toBe(false);
+    expect(status.returnsWindowCoverage).toBe("unsupported");
+  });
+
   it("reports partial when recent sync is healthy but historical backfill is incomplete", async () => {
     vi.mocked(integrations.getIntegrationMetadata).mockResolvedValue({
       status: "connected",

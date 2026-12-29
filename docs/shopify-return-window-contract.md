@@ -33,4 +33,14 @@ reconciliation. Do not substitute createdAt, closedAt or parent Order.updatedAt
 for Return.updatedAt without a contract and exact coverage proof. Audit
 formerly claimed coverage before issuing new readiness receipts. Deploy
 only with normal CI/review; no provider calls or production state changes
-were used in this repair.
+were used in this repair. Run the real PostgreSQL migration/coverage seam
+(`npm run test:migrations-from-zero`) before release: its return-refusal fixture
+checks that the refusal marker is written while the retained bounds/cursors
+remain unchanged and cannot alter order coverage.
+
+Return-topic webhook delivery acknowledgement and order refresh are not proof
+of a measured return transition. The legacy repair-intent status vocabulary
+(pending/processed/failed) does not distinguish partial or unsupported
+entity reconciliation; do not use its processed receipt as return coverage.
+A dedicated terminal capability status should be designed with the webhook
+repair lifecycle before changing that vocabulary or retry behavior.

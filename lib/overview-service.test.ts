@@ -931,6 +931,51 @@ describe("overview-service canonical orchestration", () => {
     expect(bundle.shopifyConnectionState).toBe("connected");
   });
 
+  it("keeps verified Shopify ledger revenue in Overview KPIs and trends despite unsupported returns", async () => {
+    vi.mocked(integrations.getIntegration).mockResolvedValue({ status: "connected" } as never);
+    const base = buildReadCandidate();
+    vi.mocked(shopifyReadAdapter.getShopifyOverviewSummaryReadCandidate).mockResolvedValue(
+      buildReadCandidate({
+        status: buildShopifyStatus({
+          state: "partial", connected: true, shopId: "shop",
+          orderFinancialReady: true, returnsWindowCoverage: "unsupported",
+        }),
+        preferredSource: "ledger", canServeWarehouse: true,
+        ledger: {
+          revenue: 100, grossRevenue: 125, refundedRevenue: 25, purchases: 4, returnEvents: 1,
+          averageOrderValue: 25, ledgerRows: 3, orderEventCount: 4, adjustmentEventCount: 0,
+          refundEventCount: 1, adjustmentRevenue: 0, refundPressure: 25, dailySemanticDrift: 0,
+          currentOrderRevenue: 100, grossMinusRefundsOrderRevenue: 100,
+          transactionCapturedRevenue: 125, transactionRefundedRevenue: 25, transactionNetRevenue: 100,
+          transactionCoveredOrders: 4, transactionCoveredRevenue: 100,
+          transactionCoverageRate: 100, transactionCoverageAmountRate: 100,
+          daily: [{
+            date: "2026-03-01", orderRevenue: 125, refundedRevenue: 25,
+            netRevenue: 100, orders: 4, returnEvents: 1, orderEventCount: 4,
+            adjustmentEventCount: 0, refundEventCount: 1, adjustmentRevenue: 0,
+            refundPressure: 25, dailySemanticDrift: 0,
+          }],
+        },
+        servingMetadata: { ...base.servingMetadata, source: "ledger", trustState: "trusted",
+          coverageStatus: "recent_only", returnsWindowCoverage: "unsupported" },
+      }),
+    );
+    const overview = await getOverviewData({
+      businessId: "biz", startDate: "2026-03-01", endDate: "2026-03-01", includeTrends: true,
+    });
+    expect(overview.kpis.revenue).toBe(100);
+    expect(overview.kpis.purchases).toBe(4);
+    expect(overview.kpiSources.revenue?.source).toBe("shopify_ledger");
+    expect(overview.trends.custom[0]).toEqual(expect.objectContaining({
+      date: "2026-03-01", revenue: 100, purchases: 4,
+    }));
+    expect(overview.shopifyServing).toEqual(expect.objectContaining({
+      source: "ledger", trustState: "trusted", returnsWindowCoverage: "unsupported",
+    }));
+    expect(shopifyReadAdapter.getShopifyOverviewReadCandidate).not.toHaveBeenCalled();
+    expect(ga4Fallback.getGa4EcommerceFallbackData).not.toHaveBeenCalled();
+  });
+
   it("keeps a connected but unsynced Shopify trend bundle distinct from a disconnect", async () => {
     vi.mocked(integrations.getIntegration).mockResolvedValue({ status: "connected" } as never);
 

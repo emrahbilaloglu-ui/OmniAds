@@ -30,7 +30,7 @@ import {
 import { resolveSpendUnit } from "@/lib/creative-decision-engine/spend-unit-resolver";
 import { SHOPIFY_SYNC_STATE_RETAINED_WINDOW_BACKFILL_SQL } from "@/lib/migrations";
 import { ensureProviderAccountReferenceIds } from "@/lib/provider-account-reference-store";
-import { upsertShopifySyncState } from "@/lib/shopify/sync-state";
+import { getShopifySyncState, upsertShopifySyncState } from "@/lib/shopify/sync-state";
 import { resolveShopifySyncWebhookRepairPolicy } from "@/lib/shopify/webhooks";
 
 const LABEL = "shopify-aov-coverage-seam";
@@ -401,6 +401,38 @@ async function main() {
   if (JSON.stringify(masked).includes("commerce_returns")) {
     fail("returns_leaked_into_coverage", JSON.stringify(masked));
   }
+
+  /*
+    A2 — the unsupported return-window refusal must overwrite a legacy
+    success marker without advancing or erasing its retained facts. This is
+    the real SQL upsert path, not a mock of COALESCE semantics.
+  */
+  for (const syncTarget of ["commerce_returns_recent", "commerce_returns_historical"]) {
+    const key = { businessId: BUSINESS_ID, providerAccountId: SHOP_RETURNS_MASK, syncTarget };
+    const before = await getShopifySyncState(key);
+    if (!before) fail("retained_returns_missing", syncTarget);
+    await upsertShopifySyncState({
+      ...key,
+      latestSyncStatus: "failed",
+      latestSyncWindowStart: "2026-09-06",
+      latestSyncWindowEnd: "2026-09-07",
+      readyThroughDate: null,
+      latestSuccessfulSyncWindowStart: null,
+      latestSuccessfulSyncWindowEnd: null,
+      lastError: "returns_contract_unsupported",
+    });
+    const after = await getShopifySyncState(key);
+    if (!after) fail("refused_returns_missing", syncTarget);
+    expectEqual(after.latestSyncStatus, "failed", syncTarget + "_refusal_status");
+    expectEqual(after.lastError, "returns_contract_unsupported", syncTarget + "_refusal_error");
+    expectEqual(after.latestSyncWindowEnd, "2026-09-07", syncTarget + "_attempt_end");
+    for (const field of ["readyThroughDate", "cursorTimestamp", "cursorValue", "latestSuccessfulSyncAt",
+      "latestSuccessfulSyncWindowStart", "latestSuccessfulSyncWindowEnd"] as const) {
+      expectEqual(after[field], before[field], syncTarget + "_retained_" + field);
+    }
+  }
+  expectEqual(await readOrderSyncCoverage({ businessId: BUSINESS_ID, providerAccountId: SHOP_RETURNS_MASK }),
+    masked, "return_refusals_do_not_alter_order_coverage");
 
   /*
     Case B — a backfill that reaches the window's start but stops two hundred

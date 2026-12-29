@@ -34,7 +34,9 @@ vi.mock("@/lib/db-schema-readiness", () => ({
 vi.mock("@/lib/integrations", () => ({ getIntegration, upsertIntegration }));
 const pendingTransaction = vi.fn(async (_shop: string, fn: () => Promise<unknown>) => fn());
 const shopAvailable = vi.fn(async () => undefined);
+vi.mock("@/lib/shopify/connection-bookkeeping", () => ({ completeShopifyConnectionBookkeeping: vi.fn(async () => undefined) }));
 vi.mock("@/lib/shopify/credential-lifecycle", () => ({
+  ShopifyCredentialAuthorityChangedError: class extends Error {},
   resolveShopifyIntegration: (businessId: string) => getIntegration(businessId, "shopify"),
   withShopifyCredentialTransaction: pendingTransaction,
   assertShopifyShopAvailableForIssue: shopAvailable,

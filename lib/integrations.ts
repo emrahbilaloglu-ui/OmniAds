@@ -1,4 +1,4 @@
-import { getDb, runDbTransaction } from "@/lib/db";
+import { getDb, hasActiveDbTransaction, runDbTransaction } from "@/lib/db";
 import {
   decryptIntegrationSecret,
   encryptIntegrationSecret,
@@ -424,6 +424,9 @@ interface UpsertIntegrationCommonParams {
   refreshToken?: string;
   tokenExpiresAt?: Date;
   refreshTokenExpiresAt?: Date;
+  /** The caller owns an enclosing transaction and will run optional derived
+   * timezone bookkeeping only after its credential commit. */
+  deferDerivedTimezoneRecompute?: boolean;
   scopes?: string;
   errorMessage?: string;
   metadata?: Record<string, unknown>;
@@ -897,7 +900,7 @@ export async function upsertIntegration(
 
   // Outside the transaction: a derived-timezone recompute is bookkeeping, and
   // failing it must not roll back a completed connection change.
-  if (params.provider === "shopify" || params.provider === "ga4") {
+  if (!params.deferDerivedTimezoneRecompute && (params.provider === "shopify" || params.provider === "ga4")) {
     await recomputeBusinessDerivedTimezone(params.businessId).catch((error: unknown) => {
       console.warn("[integrations] business_timezone_recompute_failed", {
         businessId: params.businessId,
@@ -1227,6 +1230,40 @@ export async function disconnectAllIntegrationsForProvider(
       ),
     );
   }
+}
+
+/** A Shopify provider-issued replacement cannot be discarded on changed
+ * scopes, but the new grant must never silently authorize a read. This writer
+ * cannot reconnect, insert, alter the shop, or change any other provider.
+ * Call after saving the replacement pair inside the same credential transaction. */
+export async function quarantineShopifyCredentialScopeChange(input: {
+  businessId: string;
+  expectedConnectionGeneration: string;
+  scopes: string;
+}): Promise<IntegrationRow> {
+  if (!hasActiveDbTransaction()) throw new Error("Shopify scope quarantine requires the credential transaction.");
+  return runDbTransaction(async () => {
+    const sql = getDb();
+    const rows = await sql`
+      UPDATE provider_connections SET status = 'error',
+        connection_generation = connection_generation + 1, updated_at = now()
+      WHERE business_id = ${input.businessId} AND provider = 'shopify'
+        AND status = 'connected'
+        AND connection_generation::text || ':' || status = ${input.expectedConnectionGeneration}
+      RETURNING id
+    ` as Array<{id:string}>;
+    if (!rows[0]) throw new Error("Shopify scope quarantine authority moved.");
+    const updated = await sql`
+      UPDATE integration_credentials SET scopes = ${input.scopes},
+        error_message = 'shopify_scope_review_required', updated_at = now()
+      WHERE provider_connection_id = ${rows[0].id}
+      RETURNING id
+    `;
+    if (!updated[0]) throw new Error("Shopify scope quarantine credential missing.");
+    const result = await getIntegration(input.businessId, "shopify");
+    if (!result || result.status !== "error") throw new Error("Shopify scope quarantine verification failed.");
+    return result;
+  });
 }
 
 /** Mark an integration as error */

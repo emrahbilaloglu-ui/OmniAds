@@ -124,6 +124,7 @@ export const IDENTITY_WRITE_HELPERS = [
   // lib/integrations.ts
   "upsertIntegration",
   "refreshIntegrationCredentialTokens",
+  "quarantineShopifyCredentialScopeChange",
   "disconnectIntegration",
   "disconnectAllIntegrationsForProvider",
   "setIntegrationError",
@@ -206,6 +207,13 @@ export const REQUEST_PATH_WRITE_EXCEPTIONS: ReadonlyArray<RequestPathWriteExcept
     tables: ["integration_credentials"],
     reason:
       "An expiring Shopify access token must be renewed before a live read. The rotating pair and both expiry timestamps are committed only under the locked current connection generation, independently of the report transaction. This edge owns integration_credentials ONLY; it cannot rewrite provider_connections, reconnect, select another shop, or migrate a permanent token during a read.",
+  },
+  {
+    writeSite: "lib/integrations.ts#quarantineShopifyCredentialScopeChange",
+    via: "lib/shopify/credential-lifecycle.ts#rotateUnderLock",
+    tables: ["provider_connections", "integration_credentials"],
+    reason:
+      "Exceptional Shopify authority contraction ONLY: a provider exchange may revoke the old pair before a scope mismatch becomes observable. Commit the replacement pair and mark the exact generation error within the same transaction, incrementing the generation to fence stale reads. This narrowly scoped UPDATE writer cannot insert, reconnect, select a shop, or authorize a broader scope. Ordinary matching-scope refresh still writes integration_credentials only.",
   },
   {
     writeSite: "lib/integrations.ts#refreshIntegrationCredentialTokens",
@@ -311,6 +319,20 @@ export const REQUEST_PATH_WRITE_EXCEPTIONS: ReadonlyArray<RequestPathWriteExcept
     tables: ["provider_connections", "integration_credentials", "business_provider_accounts"],
     reason:
       "Finalising a Shopify install (POST /api/oauth/shopify/finalize) binds the shop's offline token to a business. This is a connect, on an explicit POST.",
+  },
+  {
+    writeSite: "lib/integrations.ts#upsertIntegration",
+    via: "lib/shopify/install-context.ts#persistLegacyShopifyInstall",
+    tables: ["provider_connections", "integration_credentials"],
+    reason:
+      "Exact POST-only legacy finalization helper extracted from the existing install writer; actor- and intended-workspace-bound destructive claim precedes one credential connection write. Not callable from a read route.",
+  },
+  {
+    writeSite: "lib/integrations.ts#upsertIntegration",
+    via: "lib/shopify/install-context.ts#finishShopifyInstall",
+    tables: ["provider_connections", "integration_credentials"],
+    reason:
+      "Exact POST finalization side-effect receipt writer; records only a completed customer-events pixel marker for the original connection generation, never supplies credential material or changes the selected shop.",
   },
   {
     writeSite: "lib/integrations.ts#upsertIntegration",

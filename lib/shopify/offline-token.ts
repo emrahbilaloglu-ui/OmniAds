@@ -37,12 +37,13 @@ export function parseShopifyExpiringOfflineGrant(
   }
   const response = body as Record<string, unknown>;
   if (response.error != null) throw new Error("Shopify offline credential request failed.");
+  if (typeof response.scope !== "string") throw new Error("Shopify returned incomplete offline scope evidence.");
   return {
     accessToken: requiredString(response.access_token),
     refreshToken: requiredString(response.refresh_token),
     tokenExpiresAt: expiry(response.expires_in, receivedAt),
     refreshTokenExpiresAt: expiry(response.refresh_token_expires_in, receivedAt),
-    scopes: requiredString(response.scope),
+    scopes: response.scope,
   };
 }
 
@@ -67,7 +68,7 @@ export async function refreshShopifyOfflineGrant(input: {
       refresh_token: requiredString(input.refreshToken),
     }),
     cache: "no-store",
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
     throw new Error(`Shopify offline credential refresh failed (HTTP ${response.status}).`);
@@ -101,7 +102,7 @@ export async function exchangeLegacyShopifyOfflineGrant(input: {
       expiring: "1",
     }),
     cache: "no-store",
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
     throw new Error(`Shopify offline migration failed (HTTP ${response.status}).`);

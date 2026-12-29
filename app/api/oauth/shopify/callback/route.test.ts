@@ -20,6 +20,7 @@ vi.mock("@/lib/oauth/shopify-config", () => ({
   },
 }));
 
+vi.mock("@/lib/shopify/connection-bookkeeping", () => ({ completeShopifyConnectionBookkeeping: vi.fn(async () => undefined) }));
 vi.mock("@/lib/shopify/credential-lifecycle", () => ({
   assertShopifyShopAvailableForIssue: vi.fn().mockResolvedValue(undefined),
   assertShopifyLegacyIssueSafe: vi.fn().mockResolvedValue(undefined),
@@ -47,6 +48,7 @@ vi.mock("@/lib/account-store", () => ({
 
 vi.mock("@/lib/shopify/install-context", () => ({
   createShopifyInstallContext: vi.fn(),
+  findResumableShopifyInstallContext: vi.fn().mockResolvedValue(null),
 }));
 
 const hmac = await import("@/lib/shopify/oauth-hmac");
@@ -215,6 +217,16 @@ describe("GET /api/oauth/shopify/callback", () => {
         },
       }),
     );
+  });
+
+  it("resumes an authorized pending expiring context without exchanging a new token", async () => {
+    vi.mocked(hmac.verifyShopifyQueryHmac).mockReturnValue(true);
+    vi.mocked(installContext.findResumableShopifyInstallContext).mockResolvedValueOnce({token:"existing-context",return_to:"/integrations"});
+    const state = oauthState.createShopifyOAuthState({ returnTo:"/integrations" });
+    const response = await GET(new NextRequest(`https://adsecute.com/api/oauth/shopify/callback?code=abc&shop=test-shop.myshopify.com&state=${state}&hmac=ok&timestamp=1711939200`));
+    expect(response.headers.get("location")).toContain("/shopify/connect?context=existing-context");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(installContext.createShopifyInstallContext).not.toHaveBeenCalled();
   });
 
   it("requests expiring credentials only under the opt-in and preserves a complete pending grant", async () => {

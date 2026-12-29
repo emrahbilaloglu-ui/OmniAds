@@ -16,7 +16,9 @@ import {
   upsertIntegration,
   type IntegrationRow,
 } from "@/lib/integrations";
-import { resolveShopifyIntegration, withShopifyCredentialTransaction, assertShopifyShopAvailableForIssue } from "@/lib/shopify/credential-lifecycle";
+import { resolveShopifyIntegration, withShopifyCredentialTransaction, assertShopifyShopAvailableForIssue, ShopifyCredentialAuthorityChangedError } from "@/lib/shopify/credential-lifecycle";
+import { buildShopifyInstallProof, constantTimeSecretsMatch } from "@/lib/shopify/install-context-access";
+import { completeShopifyConnectionBookkeeping } from "@/lib/shopify/connection-bookkeeping";
 import { registerShopifyCustomerEventsPixel } from "@/lib/shopify/pixels";
 import type { ShopifyGrantGuardedInput } from "@/lib/shopify/webhooks";
 import { registerShopifySyncWebhooks } from "@/lib/shopify/webhooks";
@@ -114,6 +116,42 @@ function sanitizeUuid(value: string | null | undefined) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
     ? value
     : null;
+}
+
+/** Resume an already issued expiring grant without exchanging another code
+ * (which could invalidate it). Only the exact recorded actor or the original
+ * actorless-browser proof may receive the existing context token. Call inside
+ * the shop credential lock; this deliberately selects no Admin credentials. */
+export async function findResumableShopifyInstallContext(input: {
+  shopDomain: string;
+  sessionId?: string | null;
+  userId?: string | null;
+  allowedBusinessId?: string | null;
+  installProof?: string | null;
+}): Promise<{token:string;return_to:string|null} | null> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT token, session_id::text AS session_id, user_id::text AS user_id,
+      preferred_business_id::text AS preferred_business_id, return_to
+    FROM shopify_install_contexts
+    WHERE shop_domain = ${input.shopDomain} AND expires_at > now()
+      AND refresh_token IS NOT NULL AND token_expires_at > now() AND refresh_token_expires_at > now()
+    LIMIT 2
+  ` as Array<{token:string;session_id:string|null;user_id:string|null;preferred_business_id:string|null;return_to:string|null}>;
+  if (rows.length !== 1) return null;
+  const row=rows[0]!;
+  if (row.preferred_business_id != null && row.preferred_business_id !== sanitizeUuid(input.allowedBusinessId)) return null;
+  const sessionId=sanitizeUuid(input.sessionId), userId=sanitizeUuid(input.userId);
+  const actorBound=row.session_id!=null || row.user_id!=null;
+  if (actorBound) {
+    if (!sessionId || !userId ||
+        (row.session_id!=null && row.session_id!==sessionId) ||
+        (row.user_id!=null && row.user_id!==userId)) return null;
+  } else {
+    const expected=buildShopifyInstallProof(row.token);
+    if (!input.installProof || !expected || !constantTimeSecretsMatch(input.installProof,expected)) return null;
+  }
+  return {token:row.token,return_to:row.return_to};
 }
 
 export async function createShopifyInstallContext(input: {
@@ -485,11 +523,14 @@ export async function assertShopifyGrantUnchanged(input: {
 }): Promise<ShopifyGrantAuthorityCheck> {
   let current: IntegrationRow | null;
   try {
-    current = await resolveShopifyIntegration(input.businessId);
+    current = await resolveShopifyIntegration(input.businessId, {
+      shopDomain: input.authority.shopDomain,
+      connectionGeneration: input.authority.connectionGeneration,
+    });
   } catch (error: unknown) {
     return {
       ok: false,
-      code: "shopify_authority_unknown",
+      code: error instanceof ShopifyCredentialAuthorityChangedError ? "shopify_connection_changed" : "shopify_authority_unknown",
       detail: error instanceof Error ? error.message : String(error),
     };
   }
@@ -615,7 +656,7 @@ export interface ShopifyInstallFinalizeFailure {
    */
   retryable: boolean;
   /** What became of the single copy of the shop's access token. */
-  grant: "not_claimed" | "restored" | "discarded" | "persisted";
+  grant: "not_claimed" | "restored" | "discarded" | "persisted" | "unverified";
   detail: string | null;
 }
 
@@ -842,7 +883,8 @@ export async function finalizeShopifyInstall(input: ShopifyInstallFinalizeInput)
     // Claim and persist the expiring pair atomically, then release the shop
     // lock before any webhook/pixel provider mutation. A failed transaction
     // restores the claim automatically; it does not mint another token.
-    prepared = await withShopifyCredentialTransaction(pending[0].shop_domain, async () => {
+    try {
+      prepared = await withShopifyCredentialTransaction(pending[0].shop_domain, async () => {
       const claim = await consumeShopifyInstallContext({
         token: input.token, sessionId: input.sessionId, userId: input.userId,
         targetBusinessId: input.businessId,
@@ -876,13 +918,43 @@ export async function finalizeShopifyInstall(input: ShopifyInstallFinalizeInput)
         refreshTokenExpiresAt: new Date(context.refresh_token_expires_at),
         scopes: context.scopes ?? undefined,
         metadata: { ...metadata, shopifyProductionServingMode: "auto" },
+        deferDerivedTimezoneRecompute: true,
       });
       return { ok: true as const, context, integration, credentialAlreadyPersisted: false };
-    });
+      });
+    } catch {
+      // Claim and save share a transaction. Confirm rollback (and the original
+      // actor) without reading a secret; never promise retry after an uncertain
+      // commit and never recreate a live pending grant.
+      const existing = await getDb()`
+        SELECT id FROM shopify_install_contexts
+        WHERE token = ${input.token} AND expires_at > now() AND refresh_token IS NOT NULL
+          AND (session_id IS NULL OR session_id = ${sanitizeUuid(input.sessionId)}::uuid)
+          AND (user_id IS NULL OR user_id = ${sanitizeUuid(input.userId)}::uuid)
+          AND (preferred_business_id IS NULL OR preferred_business_id = ${sanitizeUuid(input.businessId)}::uuid)
+        LIMIT 1
+      `.catch(() => []);
+      return {
+        ok: false,
+        failure: existing[0] ? {
+          code: "integration_save_failed", httpStatus: 503, retryable: true, grant: "restored",
+          message: "The Shopify connection could not be saved. Your install is still valid; retry shortly.", detail: null,
+        } : {
+          code: "integration_save_unverified", httpStatus: 503, retryable: false, grant: "unverified",
+          message: "The Shopify install could not be verified. Check Integrations before restarting Shopify authorization.", detail: null,
+        },
+      };
+    }
   } else {
     prepared = await persistLegacyShopifyInstall(input);
   }
   if (!prepared.ok) return prepared;
+  const authority = readShopifyGrantAuthority(prepared.integration);
+  const currency = typeof prepared.context.metadata?.currency === "string" ? prepared.context.metadata.currency : null;
+  if (authority && (pending[0] || currency)) await completeShopifyConnectionBookkeeping({
+    businessId: input.businessId, shopDomain: authority.shopDomain,
+    generation: authority.connectionGeneration, currency,
+  });
   return finishShopifyInstall(input, prepared);
 }
 

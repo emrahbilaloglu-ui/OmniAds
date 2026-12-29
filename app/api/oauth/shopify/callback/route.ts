@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SHOPIFY_CONFIG } from "@/lib/oauth/shopify-config";
 import { upsertIntegration } from "@/lib/integrations";
-import { updateBusinessCurrency } from "@/lib/account-store";
+import { completeShopifyConnectionBookkeeping } from "@/lib/shopify/connection-bookkeeping";
 import { requireBusinessAccess } from "@/lib/access";
 import { resolveRequestLanguage } from "@/lib/request-language";
-import { createShopifyInstallContext } from "@/lib/shopify/install-context";
+import { createShopifyInstallContext, findResumableShopifyInstallContext } from "@/lib/shopify/install-context";
 import {
   SHOPIFY_INSTALL_PROOF_COOKIE,
   SHOPIFY_INSTALL_PROOF_COOKIE_MAX_AGE_SECONDS,
@@ -88,14 +88,55 @@ export async function GET(request: NextRequest) {
   // New credential issuance remains opt-in until staging and duplicate-shop
   // ownership checks pass. An existing legacy grant is never exchanged here.
   const requestExpiring = process.env.SHOPIFY_EXPIRING_OFFLINE_TOKENS_ENABLED === "true";
-  let currencyToUpdate: { businessId: string; currency: string } | null = null;
+  function pendingResponse(contextToken: string, returnTo: string | null) {
+    const onboardingUrl = new URL("/shopify/connect", baseUrl);
+    onboardingUrl.searchParams.set("context", contextToken);
+    if (returnTo) {
+      onboardingUrl.searchParams.set("returnTo", returnTo);
+    }
+    const response = NextResponse.redirect(onboardingUrl.toString());
+    response.cookies.set("shopify_oauth_state", "", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: 0,
+      path: "/",
+    });
+
+    // A Shopify-initiated install records no session and no user — the merchant
+    // has not signed in yet — so the context row has no identity to check a
+    // later reader against. This is the identity: an HMAC of the context token
+    // that only this response carries, so the first authenticated view can bind
+    // the context to a browser that provably completed the Shopify redirect
+    // rather than to whoever presents the token first. See
+    // `lib/shopify/install-context-access.ts`. The context token travels in the
+    // URL; this does not, and cannot be derived from it.
+    const installProof = buildShopifyInstallProof(contextToken);
+    if (installProof) {
+      response.cookies.set(SHOPIFY_INSTALL_PROOF_COOKIE, installProof, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        maxAge: SHOPIFY_INSTALL_PROOF_COOKIE_MAX_AGE_SECONDS,
+        path: "/",
+      });
+    }
+    return response;
+  }
+  let postCommit: Parameters<typeof completeShopifyConnectionBookkeeping>[0] | null = null;
   try {
     const exchangeAndPersist = async () => {
+    if (hasVerifiedState && stateBusinessId) {
+      const access = await requireBusinessAccess({ request, businessId: stateBusinessId, minRole: "collaborator" });
+      if ("error" in access) throw new Error("Shopify workspace access could not be verified.");
+    }
+    const resumable = await findResumableShopifyInstallContext({
+      shopDomain: shop, sessionId: session?.sessionId, userId: session?.user.id,
+      allowedBusinessId: hasVerifiedState ? stateBusinessId : null,
+      installProof: request.cookies.get(SHOPIFY_INSTALL_PROOF_COOKIE)?.value ?? null,
+    });
+    if (resumable) return pendingResponse(resumable.token, resumable.return_to);
     if (requestExpiring) {
-      if (hasVerifiedState && stateBusinessId) {
-        const access = await requireBusinessAccess({ request, businessId: stateBusinessId, minRole: "collaborator" });
-        if ("error" in access) throw new Error("Shopify workspace access could not be verified.");
-      }
       await assertShopifyShopAvailableForIssue(shop, hasVerifiedState ? stateBusinessId : null);
     } else {
       await assertShopifyLegacyIssueSafe(shop);
@@ -109,7 +150,7 @@ export async function GET(request: NextRequest) {
         Accept: "application/json",
       },
       redirect: "error",
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(8_000),
       body: JSON.stringify({
         client_id: SHOPIFY_CONFIG.clientId,
         client_secret: SHOPIFY_CONFIG.clientSecret,
@@ -130,6 +171,8 @@ export async function GET(request: NextRequest) {
     const accessToken: string = expiringGrant?.accessToken ?? tokenData.access_token;
     const grantedScopes: string = expiringGrant?.scopes ?? tokenData.scope ?? "";
 
+    // Optional metadata has a short independent budget; together with the
+    // bounded exchange above the idle transaction never waits 15s on Shopify.
     // ── Fetch shop metadata ─────────────────────────────────────
     let shopName: string = shop;
     let shopCurrency: string | null = null;
@@ -138,7 +181,7 @@ export async function GET(request: NextRequest) {
     try {
       const shopRes = await fetch(SHOPIFY_CONFIG.shopInfoUrl(shop), {
         redirect: "error",
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(3_000),
         headers: {
           "X-Shopify-Access-Token": accessToken,
           Accept: "application/json",
@@ -186,9 +229,14 @@ export async function GET(request: NextRequest) {
           ...(expiringGrant ? { refreshToken: expiringGrant.refreshToken, tokenExpiresAt: expiringGrant.tokenExpiresAt, refreshTokenExpiresAt: expiringGrant.refreshTokenExpiresAt } : {}),
           scopes: grantedScopes,
           metadata,
+          deferDerivedTimezoneRecompute: true,
         });
 
-        if (shopCurrency) currencyToUpdate = { businessId: stateBusinessId, currency: shopCurrency };
+        postCommit = {
+          businessId: stateBusinessId, shopDomain: shop,
+          generation: `${integration.connection_generation ?? 1}:${integration.status ?? "connected"}`,
+          currency: shopCurrency,
+        };
 
         logRuntimeDebug("shopify-oauth-callback", "integration_upserted", {
           businessId: stateBusinessId,
@@ -242,51 +290,13 @@ export async function GET(request: NextRequest) {
       preferredBusinessId: stateBusinessId,
     });
 
-    const onboardingUrl = new URL("/shopify/connect", baseUrl);
-    onboardingUrl.searchParams.set("context", context.token);
-    if (stateReturnTo) {
-      onboardingUrl.searchParams.set("returnTo", stateReturnTo);
-    }
-    const response = NextResponse.redirect(onboardingUrl.toString());
-    response.cookies.set("shopify_oauth_state", "", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 0,
-      path: "/",
-    });
-
-    // A Shopify-initiated install records no session and no user — the merchant
-    // has not signed in yet — so the context row has no identity to check a
-    // later reader against. This is the identity: an HMAC of the context token
-    // that only this response carries, so the first authenticated view can bind
-    // the context to a browser that provably completed the Shopify redirect
-    // rather than to whoever presents the token first. See
-    // `lib/shopify/install-context-access.ts`. The context token travels in the
-    // URL; this does not, and cannot be derived from it.
-    const installProof = buildShopifyInstallProof(context.token);
-    if (installProof) {
-      response.cookies.set(SHOPIFY_INSTALL_PROOF_COOKIE, installProof, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        maxAge: SHOPIFY_INSTALL_PROOF_COOKIE_MAX_AGE_SECONDS,
-        path: "/",
-      });
-    }
-    return response;
+    return pendingResponse(context.token, stateReturnTo);
     };
     const response = await withShopifyCredentialTransaction(shop, exchangeAndPersist);
     // Best-effort metadata must never abort an already minted credential's
     // transaction. The grant is durable before this optional write starts.
-    const committedCurrency = currencyToUpdate as { businessId: string; currency: string } | null;
-    if (committedCurrency) {
-      try {
-        await updateBusinessCurrency(committedCurrency.businessId, committedCurrency.currency);
-      } catch {
-        console.warn("[shopify-oauth-callback] Failed to sync shop currency (non-fatal)");
-      }
-    }
+    const bookkeeping = postCommit as Parameters<typeof completeShopifyConnectionBookkeeping>[0] | null;
+    if (bookkeeping) await completeShopifyConnectionBookkeeping(bookkeeping);
     return response;
   } catch (err: unknown) {
     const message =

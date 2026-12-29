@@ -16,6 +16,10 @@ requires expiring offline Admin API tokens for the public app deadline. This is 
 - Only after reviewed staging evidence should the issuance flag become true. This changes new OAuth authorization-code exchanges only; separate authorization is required for each existing installation exchange.
 - After any expiring credential has been issued, rolling back to the older legacy-only binary is **not** a safe recovery strategy; retain a compatible build. Never turn off Admin API token expiry enforcement or reset merchant credentials solely as a rollback shortcut.
 
+Before switching issuance on, demonstrate a real authorized uninstall/reinstall sequence.
+This branch does not introduce or register an `app/uninstalled` handler. A Shopify-initiated actorless callback for an existing connected workspace is intentionally refused until ownership is verified. A replay-safe uninstall design must verify the signed event, exact shop, installation/generation/event-time identity and idempotently revoke only that installation; a delayed event must not disconnect a newly reinstalled grant. Keep the flag off until the subscription and development-store lifecycle are proven.
+An active expiring onboarding context can resume only for its original actor or original browser proof; a different browser or expired proof must not mint a competing grant before the pending context expires. A structured 503 distinguishes verified rollback/retry from uncertain commit.
+
 ## Gate 2: one exact existing installation
 
 A read-only preflight using the deployed runtime, never this cloud checkout:
@@ -37,7 +41,8 @@ token/client credentials within seven days, until the issued pair is refreshed o
 If recovery is not eligible, arrange an approved merchant reauthorization instead.
 For uncertain **refresh** (not legacy migration), Shopify's [resilient refresh behavior](https://shopify.dev/changelog/posts/more-resilient-refreshes-for-expiring-offline-access-tokens)
 allows the previous refresh credential until the replacement is first used, at most 30 days from its original first use and within its 90-day lifetime. Persist both returned tokens atomically before another request uses the new pair; if response or persistence fails, the next ordinary renewal uses the original stored token. Never aggressively retry or print either token.
-Credential exchange refuses to enter an outer database transaction, avoiding a second connection waiting on its caller's lock or rollback of unrelated work. Review the provider's response
+Credential exchange refuses to enter an outer database transaction, avoiding a second connection waiting on its caller's lock or rollback of unrelated work. Refresh/token exchange requests have fixed short timeouts; optional OAuth metadata has a 3-second budget and post-commit derived bookkeeping cannot roll back a saved grant. The lock transaction preserves stricter deployment idle limits rather than relaxing them.
+If Shopify returns changed scopes after a successful exchange, the replacement pair is durably saved then the exact connection generation is quarantined as error with a nonsecret review-required diagnostic. Reads refuse the grant until deliberate reauthorization; no expanded scopes are silently authorized. Review the provider's response
 through authorized logs without copying credentials. No production exchanges were executed in developing this patch.
 
 ## Gate 3: verification

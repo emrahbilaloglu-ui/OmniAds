@@ -51,6 +51,7 @@ vi.mock("@/lib/shopify/admin", () => ({
 
 vi.mock("@/lib/integrations", () => ({
   mergeIntegrationMetadata: vi.fn(),
+  providerConnectionGenerationTokenFromIntegration: (row: {connection_generation: number; status: string}) => `${row.connection_generation}:${row.status}`,
   // The readiness pass re-observes the Shopify grant immediately before it
   // MUTATES webhooks, so this connection is part of the fixture rather than a
   // detail of the credential resolver.
@@ -59,8 +60,8 @@ vi.mock("@/lib/integrations", () => ({
     business_id: "biz_1",
     provider: "shopify",
     status: "connected",
-    provider_account_id: "shop_1",
-    access_token: "token_1",
+    provider_account_id: "test-shop.myshopify.com",
+    access_token: "shpat_test",
     connection_generation: 4,
     metadata: {},
   })),
@@ -117,6 +118,7 @@ const syncState = await import("@/lib/shopify/sync-state");
 const warehouseOverview = await import("@/lib/shopify/warehouse-overview");
 const revenueLedger = await import("@/lib/shopify/revenue-ledger");
 const cacheOwners = await import("@/lib/user-facing-report-cache-owners");
+const {ShopifyCredentialReviewRequiredError} = await import("@/lib/shopify/credential-lifecycle");
 const { syncShopifyCommerceReports, ensureShopifyProviderReady } = await import("@/lib/sync/shopify-sync");
 const originalAppLogLevel = process.env.APP_LOG_LEVEL;
 
@@ -130,6 +132,7 @@ describe("syncShopifyCommerceReports", () => {
       businessId: "biz_1",
       shopId: "test-shop.myshopify.com",
       accessToken: "shpat_test",
+      connectionGeneration: "4:connected",
       scopes: "read_orders,read_all_orders,read_returns",
       metadata: { iana_timezone: "America/New_York" },
     });
@@ -321,6 +324,18 @@ describe("syncShopifyCommerceReports", () => {
     process.env.APP_LOG_LEVEL = originalAppLogLevel;
   });
 
+  it("reports refresh failure distinctly from a disconnected installation", async () => {
+    vi.mocked(admin.resolveShopifyAdminCredentials).mockRejectedValueOnce(new Error("synthetic refresh failure"));
+    expect(await syncShopifyCommerceReports("biz_1")).toMatchObject({success:false,reason:"credential_unavailable"});
+    expect(commerceSync.syncShopifyOrdersWindow).not.toHaveBeenCalled();
+  });
+
+  it("reports quarantined scope review without making commerce requests", async () => {
+    vi.mocked(admin.resolveShopifyAdminCredentials).mockRejectedValueOnce(new ShopifyCredentialReviewRequiredError());
+    expect(await syncShopifyCommerceReports("biz_1")).toMatchObject({success:false,reason:"credential_review_required"});
+    expect(commerceSync.syncShopifyOrdersWindow).not.toHaveBeenCalled();
+  });
+
   it("runs a bounded commerce sync and records sync state", async () => {
     const result = await syncShopifyCommerceReports("biz_1");
 
@@ -479,6 +494,7 @@ describe("syncShopifyCommerceReports", () => {
       businessId: "biz_1",
       shopId: "test-shop.myshopify.com",
       accessToken: "shpat_test",
+      connectionGeneration: "4:connected",
       scopes: "read_orders,read_all_orders",
       metadata: { iana_timezone: "America/New_York" },
     });
@@ -761,9 +777,9 @@ describe("syncShopifyCommerceReports", () => {
       ...over,
     });
     vi.mocked(integrations.getIntegration)
-      // The pass starts under generation 4...
-      .mockResolvedValueOnce(connected({}) as never)
-      // ...and a reconnect as a different shop lands before the webhook calls.
+      // Credential resolution started under generation 4. The first later
+      // authority read already sees a replacement; it must not be relabeled
+      // as the starting grant, nor return its token for the previous shop.
       .mockResolvedValue(
         connected({
           provider_account_id: "someone-elses-shop.myshopify.com",

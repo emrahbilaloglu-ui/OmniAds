@@ -4,6 +4,7 @@ import type { IntegrationRow } from "@/lib/integrations";
 const mocks = vi.hoisted(() => ({
   getIntegration: vi.fn(),
   persist: vi.fn(),
+  quarantine: vi.fn(),
   refresh: vi.fn(),
   migrate: vi.fn(),
   sql: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock("@/lib/integrations", () => ({
   getIntegration: mocks.getIntegration,
   providerConnectionGenerationTokenFromIntegration: (row: IntegrationRow) => `${row.connection_generation}:${row.status}`,
   refreshIntegrationCredentialTokens: mocks.persist,
+  quarantineShopifyCredentialScopeChange: mocks.quarantine,
 }));
 vi.mock("@/lib/db", () => ({
   getDb: () => mocks.sql,
@@ -68,6 +70,10 @@ beforeEach(() => {
     sql.join("?").includes("FOR UPDATE") ? [{ id: row.id }] : []);
   mocks.refresh.mockResolvedValue(grant);
   mocks.migrate.mockResolvedValue(grant);
+  mocks.quarantine.mockImplementation(async (input) => {
+    row = {...row, status:"error", scopes:input.scopes, error_message:"shopify_scope_review_required", connection_generation:Number(row.connection_generation)+1};
+    return {...row};
+  });
   mocks.persist.mockImplementation(async (input) => {
     row = { ...row, access_token: input.accessToken, refresh_token: input.rotatedRefreshToken,
       token_expires_at: input.tokenExpiresAt.toISOString(),
@@ -111,6 +117,18 @@ describe("Shopify rotating offline credentials", () => {
     expect((await resolveShopifyIntegration("biz"))?.access_token).toBe("rotated-access");
     expect(mocks.refresh).toHaveBeenCalledTimes(3);
   });
+  it("persists a rotated pair before quarantining unexpected scope changes, never returning it to an API caller", async () => {
+    mocks.refresh.mockResolvedValueOnce({ ...grant, scopes: "read_orders,read_products" });
+    await expect(resolveShopifyIntegration("biz")).rejects.toThrow("reauthorization is required");
+    expect(row.access_token).toBe("rotated-access");
+    expect(row.refresh_token).toBe("rotated-refresh");
+    expect(row.status).toBe("error");
+    expect(row.connection_generation).toBe(5);
+    expect(row.error_message).toBe("shopify_scope_review_required");
+    expect(mocks.quarantine).toHaveBeenCalledWith(expect.objectContaining({ expectedConnectionGeneration:"4:connected", scopes:"read_orders,read_products" }));
+    await expect(resolveShopifyIntegration("biz")).rejects.toThrow("reauthorization is required");
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
   it("never auto-exchanges a permanent token", async () => {
     row = { ...row, token_expires_at: null, refresh_token: null, refresh_token_expires_at: null };
     expect((await resolveShopifyIntegration("biz"))?.access_token).toBe("old-access");
@@ -123,9 +141,23 @@ describe("Shopify rotating offline credentials", () => {
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
   it("does not use a credential from a replaced grant in a long read", async () => {
-    row = { ...row, connection_generation: 5, token_expires_at: new Date(Date.now() + 3_600_000).toISOString() };
+    row = { ...row, connection_generation: 5 };
     await expect(resolveBoundShopifyAccessToken({ businessId: "biz", shopDomain: shop, connectionGeneration: "4:connected", accessToken: "old-access" }))
       .rejects.toThrow("connection changed");
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.pinned).not.toHaveBeenCalled();
+  });
+  it("rechecks generation after acquiring the lock before refreshing a replacement with the same shop", async () => {
+    // Initial binding is current, but a concurrent reconnect commits while
+    // this caller is acquiring its pinned lock. A stale worker must send zero
+    // network requests, even though the replacement token also needs renewal.
+    mocks.getIntegration.mockResolvedValueOnce({...row});
+    row = { ...row, connection_generation: 5 };
+    await expect(resolveBoundShopifyAccessToken({businessId:"biz",shopDomain:shop,connectionGeneration:"4:connected",accessToken:"old-access"}))
+      .rejects.toThrow("changed before rotation");
+    expect(mocks.pinned).toHaveBeenCalledTimes(1);
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.persist).not.toHaveBeenCalled();
   });
   it("uses a same-generation rotated access token", async () => {
     expect(await resolveBoundShopifyAccessToken({ businessId: "biz", shopDomain: shop, connectionGeneration: "4:connected", accessToken: "old-access" })).toBe("rotated-access");

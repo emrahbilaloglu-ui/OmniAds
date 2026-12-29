@@ -199,6 +199,7 @@ async function main() {
       createShopifyInstallContext,
       finalizeShopifyInstall,
       getShopifyInstallContext,
+      findResumableShopifyInstallContext,
       restoreShopifyInstallContext,
     } = await import("@/lib/shopify/install-context");
     const { getIntegration, upsertIntegration } = await import("@/lib/integrations");
@@ -1309,7 +1310,7 @@ async function main() {
     // strictly local simulated Shopify token endpoint. No provider credentials
     // or network calls leave this process.
     {
-      const { resolveShopifyIntegration } = await import("@/lib/shopify/credential-lifecycle");
+      const { resolveShopifyIntegration, resolveBoundShopifyAccessToken } = await import("@/lib/shopify/credential-lifecycle");
       const expiringBusiness = await makeBusiness("Expiring fixture");
       const shopDomain = "expiring-fixture.myshopify.com";
       const expiry = new Date(Date.now() + 3_600_000);
@@ -1331,14 +1332,22 @@ async function main() {
       await client.query(`CREATE TRIGGER fixture_reject_expiring_insert BEFORE INSERT ON integration_credentials
         FOR EACH ROW EXECUTE FUNCTION fixture_reject_expiring_insert()`);
       const failed = await finalizeShopifyInstall({token:context.token,businessId:expiringBusiness,
-        sessionId,sideEffects:recordingSideEffects().sideEffects}).then(() => false, () => true);
+        sessionId,sideEffects:recordingSideEffects().sideEffects}).then(result => !result.ok && result.failure.retryable && result.failure.grant==="restored", () => false);
       await client.query("DROP TRIGGER fixture_reject_expiring_insert ON integration_credentials");
       await client.query("DROP FUNCTION fixture_reject_expiring_insert()");
       assert(failed && await contextCount(context.token) === 1 && !await getIntegration(expiringBusiness,"shopify"),
         "S15: failed expiring claim was not rolled back");
       const recorder = recordingSideEffects();
+      // Bookkeeping errors must occur after the credential commits, not poison
+      // the enclosing transaction and falsely report a saved pair.
+      await client.query(`CREATE FUNCTION fixture_reject_bookkeeping() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture optional bookkeeping refused'; END $$`);
+      await client.query(`CREATE TRIGGER fixture_reject_bookkeeping BEFORE UPDATE ON businesses
+        FOR EACH ROW EXECUTE FUNCTION fixture_reject_bookkeeping()`);
       const outcomes = await Promise.all([1,2].map(() => finalizeShopifyInstall({ token:context.token,
         businessId:expiringBusiness,sessionId,sideEffects:recorder.sideEffects })));
+      await client.query("DROP TRIGGER fixture_reject_bookkeeping ON businesses");
+      await client.query("DROP FUNCTION fixture_reject_bookkeeping()");
       assert(outcomes.filter(x=>x.ok).length === 1 && recorder.calls.webhooks.length === 1 &&
         recorder.calls.pixel.length === 1 && await contextCount(context.token) === 0,
         "S15: concurrent pending finalization did not converge");
@@ -1358,15 +1367,18 @@ async function main() {
       process.env.SHOPIFY_CLIENT_SECRET="synthetic-fixture-secret";
       const refreshCalls: string[] = [];
       let loseResponse = true;
+      let scopesChanged = false;
       globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
         assert(String(url).startsWith("https://"+shopDomain+"/admin/oauth/access_token"),
           "S16: unexpected simulated provider endpoint");
         const body = init?.body as URLSearchParams;
         assert(body.get("grant_type") === "refresh_token","S16: not refresh transport");
-        refreshCalls.push(body.get("refresh_token") === "fixture-refresh" ? "original" : "unexpected");
+        refreshCalls.push(body.get("refresh_token") === "fixture-refresh" ? "original" :
+          body.get("refresh_token") === "fixture-new-refresh" ? "current" : "unexpected");
         if(loseResponse) {loseResponse=false; throw new Error("fixture response lost");}
-        return new Response(JSON.stringify({access_token:"fixture-new-access",refresh_token:"fixture-new-refresh",
-          expires_in:3600,refresh_token_expires_in:7776000,scope:"read_orders"}),{status:200});
+        return new Response(JSON.stringify({access_token:scopesChanged?"fixture-quarantined-access":"fixture-new-access",
+          refresh_token:scopesChanged?"fixture-quarantined-refresh":"fixture-new-refresh",
+          expires_in:3600,refresh_token_expires_in:7776000,scope:scopesChanged?"read_orders,read_products":"read_orders"}),{status:200});
       }) as typeof fetch;
       try {
         const lost = await resolveShopifyIntegration(expiringBusiness).then(()=>false,()=>true);
@@ -1399,6 +1411,79 @@ async function main() {
           assert(denied && refreshCalls.length===3,"S17: caller holding authority lock entered remote exchange");
         });
         console.log(`${LABEL} S17 PASS caller-held row lock refuses nested credential exchange before network`);
+        // A real second client holds the same per-shop advisory lock; verify
+        // pg_stat_activity sees the worker waiting before committing a same-
+        // shop reconnect. The worker must then refuse before provider refresh.
+        await locker.query("BEGIN");
+        await locker.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["shopify-offline:"+shopDomain]);
+        try {
+          const stale = resolveBoundShopifyAccessToken({businessId:expiringBusiness,shopDomain,
+            connectionGeneration:`${connection.connection_generation}:connected`,accessToken:"fixture-new-access"})
+            .then(()=>false,error=>error instanceof Error && error.message.includes("changed before rotation"));
+          let blocked=false;
+          for(let attempt=0;attempt<100;attempt++){
+            const waiting=await observer.query<{waiting:boolean}>(
+              "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND wait_event='advisory' AND query LIKE '%pg_advisory_xact_lock%' AND pid<>pg_backend_pid()) AS waiting");
+            if(waiting.rows[0]?.waiting){blocked=true;break;}
+            await new Promise(resolve=>setTimeout(resolve,25));
+          }
+          assert(blocked,"S18: resolver never reached the real advisory lock");
+          await client.query("UPDATE provider_connections SET connection_generation=connection_generation+1 WHERE id=$1",[connection.id]);
+          await locker.query("COMMIT");
+          assert(await stale && refreshCalls.length===3,"S18: stale bound page rotated the replacement grant");
+          console.log(`${LABEL} S18 PASS real concurrent reconnect while waiting on the advisory lock refused before network refresh`);
+        } finally {
+          await locker.query("ROLLBACK").catch(()=>undefined);
+        }
+
+        scopesChanged=true;
+        const quarantined = await resolveShopifyIntegration(expiringBusiness).then(()=>false,error=>
+          error instanceof Error && error.message.includes("reauthorization is required"));
+        const errorGrant = await getIntegration(expiringBusiness,"shopify");
+        assert(quarantined && errorGrant?.status==="error" && errorGrant.error_message==="shopify_scope_review_required" &&
+          errorGrant.access_token==="fixture-quarantined-access" && errorGrant.refresh_token==="fixture-quarantined-refresh" &&
+          errorGrant.scopes==="read_orders,read_products" && Number(errorGrant.connection_generation)===Number(connection.connection_generation)+2 &&
+          await resolveShopifyIntegration(expiringBusiness).then(()=>false,e=>e instanceof Error && e.message.includes("reauthorization is required")) && Number(refreshCalls.length)===4 && String(refreshCalls[3])==="current",
+          "S19: changed scope response was not durably quarantined");
+        await upsertIntegration({businessId:expiringBusiness,provider:"shopify",status:"connected",providerAccountId:shopDomain,
+          accessToken:"fixture-deliberate-reconnect",refreshToken:"fixture-deliberate-refresh",scopes:"read_orders",
+          tokenExpiresAt:new Date(Date.now()+3_600_000),refreshTokenExpiresAt:new Date(Date.now()+7_776_000_000)});
+        const reconnected=await resolveShopifyIntegration(expiringBusiness);
+        assert(reconnected?.status==="connected" && reconnected.access_token==="fixture-deliberate-reconnect" &&
+          Number(reconnected.connection_generation)===Number(errorGrant.connection_generation)+1 && Number(refreshCalls.length)===4,
+          "S19: deliberate reauthorization did not restore the intended grant");
+        console.log(`${LABEL} S19 PASS changed scopes preserved and quarantined rotated pair; only deliberate reconnect restores use`);
+
+        const redactShop="redact-fixture.myshopify.com", foreignShop="foreign-fixture.myshopify.com";
+        const pendingA=await createShopifyInstallContext({shopDomain:redactShop,accessToken:"fixture-delete-access",refreshToken:"fixture-delete-refresh",
+          tokenExpiresAt:expiry,refreshTokenExpiresAt:refreshExpiry,sessionId});
+        const pendingB=await createShopifyInstallContext({shopDomain:foreignShop,accessToken:"fixture-keep-access",refreshToken:"fixture-keep-refresh",
+          tokenExpiresAt:expiry,refreshTokenExpiresAt:refreshExpiry,sessionId});
+        const {NextRequest}=await import("next/server");
+        const {createHmac}=await import("node:crypto");
+        const {POST}=await import("@/app/api/webhooks/shopify/shop-redact/route");
+        const redactBody=JSON.stringify({shop_domain:redactShop,shop_id:123});
+        const unsigned=await POST(new NextRequest("https://fixture.invalid/api/webhooks/shopify/shop-redact",
+          {method:"POST",body:redactBody}));
+        assert(unsigned.status===401 && await contextCount(pendingA.token)===1 && await contextCount(pendingB.token)===1,
+          "S20: unsigned redaction touched pending grant");
+        const signed=await POST(new NextRequest("https://fixture.invalid/api/webhooks/shopify/shop-redact",
+          {method:"POST",body:redactBody,headers:{"x-shopify-hmac-sha256":createHmac("sha256","synthetic-fixture-secret").update(redactBody).digest("base64")}}));
+        assert(signed.status===200 && await contextCount(pendingA.token)===0 && await contextCount(pendingB.token)===1 &&
+          (await getIntegration(expiringBusiness,"shopify"))?.status==="connected",
+          "S20: authenticated redaction failed exact-shop pending token isolation");
+        console.log(`${LABEL} S20 PASS authenticated exact-shop pending credential redaction leaves foreign shop and connection untouched`);
+        const sameActor=await findResumableShopifyInstallContext({shopDomain:foreignShop,sessionId,userId:ownerId});
+        const otherActor=await findResumableShopifyInstallContext({shopDomain:foreignShop,sessionId:strangerSessionId,userId:strangerId});
+        const actorlessShop="proof-fixture.myshopify.com";
+        const actorless=await createShopifyInstallContext({shopDomain:actorlessShop,accessToken:"fixture-proof-access",
+          refreshToken:"fixture-proof-refresh",tokenExpiresAt:expiry,refreshTokenExpiresAt:refreshExpiry});
+        const {buildShopifyInstallProof}=await import("@/lib/shopify/install-context-access");
+        const proved=await findResumableShopifyInstallContext({shopDomain:actorlessShop,installProof:buildShopifyInstallProof(actorless.token)});
+        const wrongProof=await findResumableShopifyInstallContext({shopDomain:actorlessShop,installProof:"wrong-proof"});
+        assert(sameActor?.token===pendingB.token && !otherActor && proved?.token===actorless.token && !wrongProof,
+          "S21: pending resume lacked exact actor or browser proof isolation");
+        console.log(`${LABEL} S21 PASS pending resume permits exact actor/original proof only, never rotates credential`);
       } finally {
         globalThis.fetch=originalFetch;
         if(oldShopifyClientId==null) delete process.env.SHOPIFY_CLIENT_ID; else process.env.SHOPIFY_CLIENT_ID=oldShopifyClientId;

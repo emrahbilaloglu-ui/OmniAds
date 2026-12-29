@@ -4,6 +4,7 @@ import {
   getIntegration,
   providerConnectionGenerationTokenFromIntegration,
   refreshIntegrationCredentialTokens,
+  quarantineShopifyCredentialScopeChange,
   type IntegrationRow,
 } from "@/lib/integrations";
 import { exchangeLegacyShopifyOfflineGrant, refreshShopifyOfflineGrant } from "@/lib/shopify/offline-token";
@@ -11,6 +12,24 @@ import { exchangeLegacyShopifyOfflineGrant, refreshShopifyOfflineGrant } from "@
 const RENEW_BEFORE_MS = 5 * 60 * 1000;
 const LOCK_TIMEOUT_MS = 20_000;
 const TRANSACTION_TIMEOUT_MS = 30_000;
+
+export class ShopifyCredentialAuthorityChangedError extends Error {
+  constructor(message = "Shopify connection changed during the request (generation no longer matches).") {
+    super(message);
+    this.name = "ShopifyCredentialAuthorityChangedError";
+  }
+}
+
+export class ShopifyCredentialReviewRequiredError extends Error {
+  constructor() {
+    super("Shopify offline scopes changed; reauthorization is required.");
+    this.name = "ShopifyCredentialReviewRequiredError";
+  }
+}
+
+export function shopifyCredentialFailureReason(error: unknown): "credential_review_required" | "credential_unavailable" {
+  return error instanceof ShopifyCredentialReviewRequiredError ? "credential_review_required" : "credential_unavailable";
+}
 
 function connected(integration: IntegrationRow | null): integration is IntegrationRow & {
   access_token: string;
@@ -39,12 +58,27 @@ function scopeSet(scopes: string | null): string {
  * caller's report transaction. Renewing never changes connection generation.
  * Legacy tokens remain readable until an explicitly approved migration.
  */
-export async function resolveShopifyIntegration(businessId: string): Promise<IntegrationRow | null> {
+export async function resolveShopifyIntegration(
+  businessId: string,
+  binding?: { shopDomain: string; connectionGeneration: string },
+): Promise<IntegrationRow | null> {
   const initial = await getIntegration(businessId, "shopify");
+  if (initial?.status === "error" && initial.error_message === "shopify_scope_review_required") {
+    if (binding) throw new ShopifyCredentialAuthorityChangedError();
+    throw new ShopifyCredentialReviewRequiredError();
+  }
   if (!connected(initial)) return null;
+  const generation = providerConnectionGenerationTokenFromIntegration(initial);
+  // A stale page must not trigger a remote refresh for a replacement grant,
+  // even if the eventual data request would be refused.
+  if (binding && (initial.provider_account_id !== binding.shopDomain ||
+      generation !== binding.connectionGeneration)) {
+    throw new ShopifyCredentialAuthorityChangedError();
+  }
   if (!needsRefresh(initial)) return initial;
+  if (!generation) throw new Error("Shopify credential authority is unavailable.");
 
-  return rotateUnderLock(businessId, initial.provider_account_id);
+  return rotateUnderLock(businessId, initial.provider_account_id, generation);
 }
 
 /** All token-altering operations acquire one shop-level lock before any
@@ -60,9 +94,13 @@ export async function withShopifyCredentialTransaction<T>(shopDomain: string, fn
     lockTimeoutMs: LOCK_TIMEOUT_MS,
     fn: async () => {
       const sql = getDb();
-      // The provider fetch is bounded independently. A stalled process cannot
-      // hold this idle transaction indefinitely.
-      await sql.query("SET LOCAL idle_in_transaction_session_timeout = 35000");
+      // Never relax a deployment's idle-in-transaction safety envelope. Set
+      // an additional 15s ceiling only if the existing value is off or looser.
+      // Token requests are shorter than this bound.
+      await sql.query(`SELECT set_config('idle_in_transaction_session_timeout',
+        CASE WHEN setting::int = 0 OR setting::int > 15000 THEN '15000ms'
+             ELSE setting || 'ms' END, true)
+        FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout'`);
       await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`shopify-offline:${shopDomain.toLowerCase()}`}, 0))`;
       return fn();
     },
@@ -75,7 +113,7 @@ export async function assertShopifyShopAvailableForIssue(shopDomain: string, all
   const sql = getDb();
   const conflicts = await sql`
     SELECT id FROM provider_connections
-      WHERE provider = 'shopify' AND status = 'connected'
+      WHERE provider = 'shopify' AND status IN ('connected','error')
       AND lower(provider_account_id) = lower(${shopDomain})
       AND (${allowedBusinessId}::text IS NULL OR business_id <> ${allowedBusinessId}::text)
     LIMIT 1
@@ -97,7 +135,7 @@ export async function assertShopifyLegacyIssueSafe(shopDomain: string): Promise<
   const connected = await sql`
     SELECT pc.id FROM provider_connections pc JOIN integration_credentials ic
       ON ic.provider_connection_id = pc.id
-    WHERE pc.provider = 'shopify' AND pc.status = 'connected'
+    WHERE pc.provider = 'shopify' AND pc.status IN ('connected','error')
       AND lower(pc.provider_account_id) = lower(${shopDomain})
       AND (ic.refresh_token IS NOT NULL OR ic.token_expires_at IS NOT NULL OR ic.refresh_token_expires_at IS NOT NULL)
     LIMIT 1
@@ -111,8 +149,8 @@ export async function assertShopifyLegacyIssueSafe(shopDomain: string): Promise<
   if (connected[0] || pending[0]) throw new Error("Shopify expiring credentials are already present; refusing legacy issuance.");
 }
 
-async function rotateUnderLock(businessId: string, shopDomain: string, migration?: { shopDomain: string; expectedGeneration: string }): Promise<IntegrationRow | null> {
-  return withShopifyCredentialTransaction(shopDomain, async () => {
+async function rotateUnderLock(businessId: string, shopDomain: string, expectedGeneration: string, migration?: { shopDomain: string; expectedGeneration: string }): Promise<IntegrationRow | null> {
+  const rotated = await withShopifyCredentialTransaction(shopDomain, async () => {
       const sql = getDb();
       // PostgreSQL connection-row lock coordinates all processes with the
       // established reconnect/disconnect and token-refresh writers.
@@ -124,7 +162,7 @@ async function rotateUnderLock(businessId: string, shopDomain: string, migration
       if (!rows[0]) return null;
       const current = await getIntegration(businessId, "shopify");
       if (!connected(current)) return null;
-      if (current.provider_account_id !== shopDomain) throw new Error("Shopify connection changed before rotation.");
+      if (current.provider_account_id !== shopDomain) throw new ShopifyCredentialAuthorityChangedError("Shopify connection changed before rotation.");
       if (migration) {
         if (current.provider_account_id !== migration.shopDomain ||
             providerConnectionGenerationTokenFromIntegration(current) !== migration.expectedGeneration) {
@@ -135,7 +173,12 @@ async function rotateUnderLock(businessId: string, shopDomain: string, migration
         if (current.refresh_token || current.token_expires_at || current.refresh_token_expires_at) {
           throw new Error("Shopify credential is incomplete; refusing legacy migration.");
         }
-      } else if (!needsRefresh(current)) return current;
+      } else {
+        if (providerConnectionGenerationTokenFromIntegration(current) !== expectedGeneration) {
+          throw new ShopifyCredentialAuthorityChangedError("Shopify connection changed before rotation.");
+        }
+        if (!needsRefresh(current)) return current;
+      }
 
       // Shopify issues a rotating pair per app/shop. Multiple workspaces using
       // independently persisted tokens need explicit canonicalization first.
@@ -174,9 +217,7 @@ async function rotateUnderLock(businessId: string, shopDomain: string, migration
             shopDomain: current.provider_account_id,
             refreshToken: current.refresh_token!,
           });
-      if (scopeSet(grant.scopes) !== scopeSet(current.scopes)) {
-        throw new Error("Shopify refresh returned changed scopes; reauthorization is required.");
-      }
+      const scopesChanged = scopeSet(grant.scopes) !== scopeSet(current.scopes);
       await refreshIntegrationCredentialTokens({
         businessId,
         provider: "shopify",
@@ -186,6 +227,15 @@ async function rotateUnderLock(businessId: string, shopDomain: string, migration
         refreshTokenExpiresAt: grant.refreshTokenExpiresAt,
         expectedConnectionGeneration: generation,
       });
+      if (scopesChanged) {
+        // Remote exchange may already have revoked the old pair. Persist the
+        // complete replacement first, quarantine it atomically under a new
+        // error generation, and refuse all Admin requests until reauthorized.
+        // Throw only AFTER the transaction commits.
+        return quarantineShopifyCredentialScopeChange({
+          businessId, scopes: grant.scopes, expectedConnectionGeneration: generation,
+        });
+      }
       return {
         ...current,
         access_token: grant.accessToken,
@@ -194,6 +244,10 @@ async function rotateUnderLock(businessId: string, shopDomain: string, migration
         refresh_token_expires_at: grant.refreshTokenExpiresAt.toISOString(),
       };
   });
+  if (rotated?.status === "error" && rotated.error_message === "shopify_scope_review_required") {
+    throw new ShopifyCredentialReviewRequiredError();
+  }
+  return rotated;
 }
 
 /**
@@ -210,7 +264,7 @@ export async function migrateApprovedShopifyInstallation(input: {
     throw new Error("Shopify expiring offline issuance has not been enabled.");
   }
   if (!input.expectedGeneration.trim()) throw new Error("Shopify migration requires an expected generation.");
-  const result = await rotateUnderLock(input.businessId, input.shopDomain, input);
+  const result = await rotateUnderLock(input.businessId, input.shopDomain, input.expectedGeneration, input);
   return {
     migrated: Boolean(result?.refresh_token && result.token_expires_at && result.refresh_token_expires_at),
     tokenExpiresAt: result?.token_expires_at ?? null,
@@ -229,11 +283,13 @@ export async function resolveBoundShopifyAccessToken(input: {
   // same joined connection/credential row. A missing generation cannot prove
   // the long read still belongs to the same merchant grant.
   if (!input.connectionGeneration) throw new Error("Shopify connection generation is unavailable.");
-  const current = await resolveShopifyIntegration(input.businessId);
+  const current = await resolveShopifyIntegration(input.businessId, {
+    shopDomain: input.shopDomain, connectionGeneration: input.connectionGeneration,
+  });
   if (!connected(current) ||
       current.provider_account_id !== input.shopDomain ||
       providerConnectionGenerationTokenFromIntegration(current) !== input.connectionGeneration) {
-    throw new Error("Shopify connection changed during the request.");
+    throw new ShopifyCredentialAuthorityChangedError();
   }
   if (current.access_token !== input.accessToken &&
       !(current.refresh_token && current.token_expires_at && current.refresh_token_expires_at)) {

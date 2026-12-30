@@ -153,8 +153,8 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
-      "sha256": "39eaa036b4c2f8fb1c1bf74131d877d68fee11e279c782fd738f3d80036778f7",
-      "bytes": 21499
+      "sha256": "2bd9d2f38d71bc8b673fc5342ae6031bc7a36ee588544bcbec89885d2634a7b8",
+      "bytes": 29216
     },
     {
       "path": "lib/creative-decision-engine/jobs/scheduled-write-admission.ts",
@@ -288,8 +288,8 @@
     },
     {
       "path": "lib/meta/ads-action-log.ts",
-      "sha256": "1ba6c4c9cf955f2dbadd4282d8005551d10a830454c16b26b299f14c7bfa7006",
-      "bytes": 192927
+      "sha256": "5bde6919c00103214de449e9c4d24c37f6f2e48aed661ab4879f5396d980f0cd",
+      "bytes": 199196
     },
     {
       "path": "lib/meta/assigned-account-states.ts",
@@ -298,8 +298,8 @@
     },
     {
       "path": "lib/meta/automation-proposals.ts",
-      "sha256": "d4b86ed7f8a443b7a009e40f3c8b08affae269df85948433caba9f4cba0b63d2",
-      "bytes": 117126
+      "sha256": "b2b07822c9a1bb65e1f2b11d53156c452522a19f12cdcfa5933c38b8bb43bc8a",
+      "bytes": 127502
     },
     {
       "path": "lib/meta/campaign-label-guard.ts",
@@ -723,8 +723,18 @@
     },
     {
       "path": "scripts/native-publication-authority-seam.ts",
-      "sha256": "8619dd77fffb8bfbfff2bf9a357492fe2fdb2ffa07938cde4f4a7e45df595867",
-      "bytes": 32205
+      "sha256": "1a51c4dbc301d3aa483aad173f2e8181c990599232d75a8ea445f9bd63736fe2",
+      "bytes": 37045
+    },
+    {
+      "path": "scripts/native-publication-automation-seam.ts",
+      "sha256": "d6279fcb9d41024fedbf1af6c87eb68784e2587b16de83ee6eccfd60e6751543",
+      "bytes": 9740
+    },
+    {
+      "path": "scripts/native-publication-manual-claim-seam.ts",
+      "sha256": "fad393c3a63da67ed0b5d3b48196fd8ba6846adb5bff8c5f857be1450c679744",
+      "bytes": 5604
     },
     {
       "path": "scripts/native-reference-archive-seam.ts",
@@ -862,5 +872,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "7dfdebf4e7b85b7ccbeb7489247ff1e7a29e6d10cf545071796c030fb70b603d"
+  "sourceInventorySha256": "ed5d43b8995e55878f58dd45ff9507ad665e7b3c4d2ac4598f206dcd2d7dc20d"
 }

@@ -1,5 +1,9 @@
 import type { MetaAutomationReadiness } from "@/lib/meta/automation-readiness";
 import { resolveCampaignRoleStatus } from "@/lib/creative-decision-engine/campaign-label-guard";
+import type {
+  NativePublicationActionRefusal,
+  NativePublicationActionScope,
+} from "./jobs/native-publication-authority";
 import {
   NATIVE_AD_ENGINE_VERSION,
   type DecisionLabel,
@@ -104,6 +108,7 @@ export interface DecisionOriginAdDecisionFreshness {
 export type DecisionOriginAdAction = "pause" | "resume";
 
 export type DecisionOriginAdExecutionBlocker =
+  | NativePublicationActionRefusal
   | "missing_business_id"
   | "missing_provider_account_id"
   | "missing_ad_id"
@@ -225,6 +230,8 @@ export interface DecisionOriginSourceDecisionEvidence {
   /** Current-epoch exact input receipts, independently checked at read time. */
   configAuthorityVerified?: boolean | null;
   computedAt: string | null;
+  /** Server-resolved immutable snapshot and evaluation identity. */
+  publicationActionScope?: NativePublicationActionScope;
 }
 
 export interface DecisionOriginIdempotencyReceipt {
@@ -264,6 +271,7 @@ export interface DecisionOriginAdExecutionEvidence {
   currentAccount: DecisionOriginCurrentAccountEvidence;
   currentAd: DecisionOriginCurrentAdEvidence;
   sourceDecision: DecisionOriginSourceDecisionEvidence;
+  publicationActionRefusal?: NativePublicationActionRefusal;
   idempotencyReceipt: DecisionOriginIdempotencyReceipt | null;
 }
 
@@ -276,6 +284,8 @@ export interface DecisionOriginAdExecutionPreflightResult {
   duplicateReceipt: DecisionOriginIdempotencyReceipt | null;
   decisionAgeHours: number | null;
   currentAdStateAgeMinutes: number | null;
+  /** The exact scope verified by the server for the final provider guard. */
+  publicationActionScope?: NativePublicationActionScope;
 }
 
 export interface DecisionOriginProviderVerificationResult {
@@ -627,6 +637,10 @@ export function evaluateDecisionOriginAdExecutionPreflight(input: {
     blockers.push("kill_switch_state_unavailable");
   } else if (input.evidence.killSwitch.engaged) {
     blockers.push("kill_switch_engaged");
+  }
+
+  if (input.evidence.publicationActionRefusal) {
+    blockers.push(input.evidence.publicationActionRefusal);
   }
 
   if (

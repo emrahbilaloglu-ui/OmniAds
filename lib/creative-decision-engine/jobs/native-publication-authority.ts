@@ -40,12 +40,30 @@ export const nativePublicationReceiptsEnabled = () =>
 export const nativePublicationReadGateEnabled = () =>
   process.env.ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED === "true";
 
+export const nativePublicationActionGateEnabled = () =>
+  process.env.ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED === "true";
+
 export type NativePublicationReadRefusal =
   | "native_publication_unavailable"
   | "native_publication_unverified"
   | "native_publication_changed";
 
 type NativePublicationReadScope = Omit<NativePublicationScope, "cutoff"> & { jobRunId: string };
+
+export type NativePublicationActionRefusal = NativePublicationReadRefusal | "native_publication_lineage_mismatch";
+
+export function isNativePublicationActionRefusal(value: unknown): value is NativePublicationActionRefusal {
+  return value === "native_publication_unavailable" || value === "native_publication_unverified" ||
+    value === "native_publication_changed" || value === "native_publication_lineage_mismatch";
+}
+
+export type NativePublicationActionScope = NativePublicationReadScope & {
+  snapshotId: string;
+  evaluationId: string;
+  adId: string;
+  inputHash: string;
+  decisionHash: string;
+};
 
 type SelectedCalibrationBatch = {
   providerAccountRefId: string;
@@ -229,7 +247,7 @@ const uuidText = new RegExp(UUID_TEXT);
 // This last read observes the current pointers and original receipts together.
 // A later request may see a different committed publication. This query
 // grants neither action authority nor a reservation on that later state.
-export const VERIFY_NATIVE_PUBLICATION_READ_SQL = `
+const READ_NATIVE_PUBLICATION_FACTS_SQL = `
 WITH publication AS MATERIALIZED (${READ_NATIVE_PUBLICATION_OBSERVATION_SQL}),
 generation AS (
   SELECT d.* FROM engine_v3_job_runs d
@@ -303,51 +321,163 @@ FROM publication p LEFT JOIN scoped_receipts sr ON true
 LEFT JOIN scoped_batch b ON b.id = sr.id LEFT JOIN scope_ownership o ON o.id = sr.id
 `;
 
+function observedFingerprintSql(source: string) {
+  return `(SELECT item->>'fingerprint' FROM (VALUES (${source})) AS stored(item)
+    WHERE item->>'contractVersion' = '${NATIVE_PUBLICATION_OBSERVATION_CONTRACT}' AND item->>'status' = 'observed'
+      AND jsonb_typeof(item->'fingerprint') = 'string' AND item->>'fingerprint' ~ '^[a-f0-9]{64}$'
+      AND (SELECT count(*) = 3 AND coalesce(bool_and(
+        entry->>'surface' = (ARRAY['campaign_daily','adset_daily','ad_daily'])[ordinal::int]
+        AND counts.valid = 4 AND counts.total = 90 AND counts.finalized > 0 AND counts.invalid = 0), false)
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(item->'surfaces') = 'array'
+        THEN item->'surfaces' ELSE '[]'::jsonb END) WITH ORDINALITY AS surface(entry, ordinal)
+      CROSS JOIN LATERAL (
+        SELECT count(amount) AS valid, sum(amount) AS total,
+          max(amount) FILTER (WHERE key = 'finalized') AS finalized,
+          max(amount) FILTER (WHERE key = 'invalid') AS invalid
+        FROM (SELECT key, CASE WHEN jsonb_typeof(entry->key) = 'number' AND entry->>key ~ '^[0-9]{1,2}$'
+          THEN (entry->>key)::int END AS amount
+          FROM unnest(ARRAY['finalized','absent','provisional','invalid']) AS fields(key)) coverage
+      ) counts))`;
+}
+
+// One decision for both the reader and the write statement. Returning a
+// typed refusal in SQL keeps a preflight read and an atomic claim from
+// disagreeing about the shape or completeness of the same receipt.
+export const VERIFY_NATIVE_PUBLICATION_READ_SQL = `
+WITH facts AS (${READ_NATIVE_PUBLICATION_FACTS_SQL}), qualified AS (
+  SELECT facts.*, decision_receipts[1] AS decision, hydration_receipts[1] AS hydration,
+    CASE WHEN calibration.count = 1 THEN calibration.receipt END AS calibration
+  FROM facts LEFT JOIN LATERAL (
+    SELECT count(*) AS count, (array_agg(item))[1] AS receipt
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(facts.calibration_receipts) = 'array'
+      THEN facts.calibration_receipts ELSE '[]'::jsonb END) item
+    WHERE item->>'provider_account_ref_id' = $2::text OR item->>'provider_account_id' = $3
+  ) calibration ON true
+), proofs AS (
+  SELECT qualified.*,
+    ${observedFingerprintSql("decision->'source_publication'")} AS bound_publication,
+    ${observedFingerprintSql("calibration->'source_publication'")} AS calibrated_publication
+  FROM qualified
+)
+SELECT CASE
+  WHEN fingerprint IS NULL THEN 'native_publication_unavailable'
+  WHEN NOT coalesce(
+    cardinality(decision_receipts) = 1 AND cardinality(hydration_receipts) = 1
+    AND decision->>'provider_account_ref_id' = $2::text AND decision->>'provider_account_id' = $3
+    AND hydration->>'provider_account_ref_id' = $2::text AND hydration->>'provider_account_id' = $3
+    AND calibration->>'provider_account_ref_id' = $2::text AND calibration->>'provider_account_id' = $3
+    AND decision->>'status' = 'matched' AND decision->>'calibration_run_id' = dependency_run_id
+    AND decision->>'calibration_batch_id' = calibration_batch_id
+    AND hydration->'authoritative_for_prune' = 'true'::jsonb
+    AND jsonb_typeof(hydration->'expected_manifest_hash') = 'string'
+    AND hydration->>'expected_manifest_hash' ~ '^[a-f0-9]{64}$'
+    AND hydration->'hydrated_manifest_hash' = hydration->'expected_manifest_hash'
+    AND hydration->'hydrated_ad_count' = to_jsonb(snapshot_count)
+    AND hydration->'expected_ad_count' = to_jsonb(snapshot_count) AND owns_scope AND calibrated_count > 0
+    AND calibration->>'batch_id' = calibration_batch_id AND calibration->>'input_manifest_hash' = input_hash
+    AND calibration->>'source_manifest_hash' = source_hash AND calibration->>'cell_set_hash' = cell_hash
+    AND calibration->>'generation_content_hash' = generation_hash AND bound_publication = calibrated_publication,
+    false) THEN 'native_publication_unverified'
+  WHEN bound_publication <> fingerprint THEN 'native_publication_changed'
+  WHEN complete_closed_coverage IS NOT TRUE THEN 'native_publication_unavailable'
+  ELSE NULL::text END AS refusal
+FROM proofs
+`;
+
+// Resolve the clicked tuple inside the same statement as the source proof.
+// The optional gate adds a requirement to existing authorization predicates.
+const VERIFY_NATIVE_PUBLICATION_ACTION_SQL = `
+SELECT CASE WHEN current_setting('transaction_isolation') <> 'read committed' THEN 'native_publication_unavailable'
+  WHEN generation_proof.refusal IS NOT NULL THEN generation_proof.refusal
+  WHEN EXISTS (
+    SELECT 1 FROM engine_v3_ad_decision_snapshots_daily s
+    JOIN engine_v3_ad_decision_evaluations e ON e.id = s.evaluation_id AND e.job_run_id = s.job_run_id
+      AND e.business_ref_id = s.business_ref_id AND e.provider_account_ref_id = s.provider_account_ref_id
+      AND e.provider_account_id = s.provider_account_id AND e.ad_id = s.ad_id
+      AND e.input_hash = s.input_hash AND e.decision_hash = s.decision_hash
+    WHERE s.id = $8::uuid AND s.evaluation_id = $9::uuid AND s.ad_id = $10::text
+      AND s.input_hash = $11::text AND s.decision_hash = $12::text AND s.job_run_id = $6::uuid
+      AND s.business_ref_id = $1::uuid AND s.business_id = $1::text
+      AND s.provider_account_ref_id = $2::uuid AND s.provider_account_id = $3
+      AND s.as_of_date = $4::date AND s.engine_version = $7
+      AND s.scope_type = 'account' AND s.scope_id = $3
+      AND s.decision_entity_type = 'ad' AND s.decision_entity_id = s.ad_id AND s.calibration_row_id IS NOT NULL
+  ) THEN NULL::text ELSE 'native_publication_lineage_mismatch' END AS refusal
+FROM (${VERIFY_NATIVE_PUBLICATION_READ_SQL}) generation_proof
+`;
+
+function bindNativePublicationSql(sql: string, input: NativePublicationReadScope | NativePublicationActionScope) {
+  const parameters = [input.businessId, input.providerAccountRefId, input.providerAccountId, input.asOfDate,
+    "NULL::timestamptz", input.jobRunId, `'${NATIVE_AD_ENGINE_VERSION}'::text`];
+  if ("snapshotId" in input) parameters.push(input.snapshotId, input.evaluationId, input.adId, input.inputHash, input.decisionHash);
+  // Capture outer expressions before entering the proof's own SQL aliases.
+  // Text carried by a legacy row can be malformed. Refuse its scope locally
+  // without turning one bad proposal into a cast error for the entire queue.
+  const values = parameters.map((expression, index) => `(${expression}) AS value${index + 1}`).join(", ");
+  const bindings = parameters.map((_, index) => {
+    const number = index + 1;
+    const value = `publication_values.value${number}`;
+    if ([1, 2, 6, 8, 9].includes(number)) {
+      return `CASE WHEN ${value}::text ~ '${UUID_TEXT}' THEN ${value}::text END AS arg${number}`;
+    }
+    if (number === 4) return `CASE WHEN pg_input_is_valid(${value}::text, 'date') THEN ${value}::date END AS arg${number}`;
+    return `${value} AS arg${number}`;
+  }).join(", ");
+  const query = sql.replace(/\$(\d+)\b/g, (_whole, number: string) => `(publication_parameters.arg${number})`);
+  return `(SELECT CASE WHEN count(*) = 1 THEN max(publication_result.refusal) ELSE 'native_publication_unavailable' END
+    FROM (SELECT ${bindings} FROM (SELECT ${values}) publication_values) publication_parameters
+    CROSS JOIN LATERAL (${query}) publication_result)`;
+}
+
+/** The expressions are supplied by query authors. Request values must be bound parameters. */
+export function nativePublicationGenerationAllowedSql(expressions: NativePublicationReadScope): string {
+  return `(current_setting('transaction_isolation') = 'read committed'
+    AND ${bindNativePublicationSql(VERIFY_NATIVE_PUBLICATION_READ_SQL, expressions)} IS NULL)`;
+}
+
+/** The expressions are supplied by query authors. Request values must be bound parameters. */
+export function nativePublicationActionAllowedSql(expressions: NativePublicationActionScope): string {
+  return `(${nativePublicationActionRefusalSql(expressions)} IS NULL)`;
+}
+
+/** A null scalar is the positive observation. An empty query is unavailable. */
+export function nativePublicationActionRefusalSql(expressions: NativePublicationActionScope): string {
+  return bindNativePublicationSql(VERIFY_NATIVE_PUBLICATION_ACTION_SQL, expressions);
+}
+
 export async function verifyNativePublicationRead(
   db: DbClient,
   scope: NativePublicationReadScope,
 ): Promise<NativePublicationReadRefusal | null> {
   if (![scope.businessId, scope.providerAccountRefId, scope.jobRunId].every((value) => uuidText.test(value)) ||
     !/^\d{4}-\d{2}-\d{2}$/.test(scope.asOfDate)) return "native_publication_unverified";
-  try {
-    const rows = await db.query(VERIFY_NATIVE_PUBLICATION_READ_SQL,
-      [scope.businessId, scope.providerAccountRefId, scope.providerAccountId, scope.asOfDate, null, scope.jobRunId, NATIVE_AD_ENGINE_VERSION]);
-    if (rows.length !== 1) return "native_publication_unavailable";
-    const [row] = rows;
-    const current = {
-      contractVersion: NATIVE_PUBLICATION_OBSERVATION_CONTRACT, status: "observed",
-      fingerprint: row.fingerprint, surfaces: row.surfaces,
-    } as const;
-    const currentFingerprint = readObservedFingerprint(current);
-    if (!currentFingerprint) return "native_publication_unavailable";
-    const receipt = oneScopedReceipt(row.decision_receipts, scope);
-    const hydration = oneScopedReceipt(row.hydration_receipts, scope);
-    if (receipt?.status !== "matched" || !row.dependency_run_id ||
-      receipt.calibration_run_id !== row.dependency_run_id || !row.calibration_batch_id ||
-      receipt.calibration_batch_id !== row.calibration_batch_id || hydration?.authoritative_for_prune !== true ||
-      !isDigest(hydration.expected_manifest_hash) || hydration.hydrated_manifest_hash !== hydration.expected_manifest_hash ||
-      !Number.isSafeInteger(hydration.expected_ad_count) || hydration.expected_ad_count !== hydration.hydrated_ad_count ||
-      hydration.expected_ad_count !== row.snapshot_count || row.owns_scope !== true ||
-      typeof row.calibrated_count !== "number" || row.calibrated_count <= 0) return "native_publication_unverified";
+  const result = await readPublicationRefusal(db, VERIFY_NATIVE_PUBLICATION_READ_SQL, publicationReadParameters(scope));
+  return result === "native_publication_lineage_mismatch" ? "native_publication_unverified" : result;
+}
 
-    const boundFingerprint = readObservedFingerprint(receipt.source_publication);
-    const batch = oneScopedReceipt(row.calibration_receipts, scope);
-    if (!boundFingerprint || !batch || batch.batch_id !== row.calibration_batch_id ||
-      batch.input_manifest_hash !== row.input_hash || batch.source_manifest_hash !== row.source_hash ||
-      batch.cell_set_hash !== row.cell_hash || batch.generation_content_hash !== row.generation_hash ||
-      readObservedFingerprint(batch.source_publication) !== boundFingerprint) return "native_publication_unverified";
-    if (boundFingerprint !== currentFingerprint) return "native_publication_changed";
-    return row.complete_closed_coverage === true ? null : "native_publication_unavailable";
+export async function verifyNativePublicationAction(
+  db: DbClient,
+  scope: NativePublicationActionScope,
+): Promise<NativePublicationActionRefusal | null> {
+  if (![scope.businessId, scope.providerAccountRefId, scope.jobRunId, scope.snapshotId, scope.evaluationId].every((value) => uuidText.test(value)) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(scope.asOfDate) || !scope.adId || !scope.providerAccountId ||
+    !isDigest(scope.inputHash) || !isDigest(scope.decisionHash)) return "native_publication_lineage_mismatch";
+  return readPublicationRefusal(db, VERIFY_NATIVE_PUBLICATION_ACTION_SQL,
+    [...publicationReadParameters(scope), scope.snapshotId, scope.evaluationId, scope.adId, scope.inputHash, scope.decisionHash]);
+}
+
+function publicationReadParameters(scope: NativePublicationReadScope) {
+  return [scope.businessId, scope.providerAccountRefId, scope.providerAccountId, scope.asOfDate, null, scope.jobRunId, NATIVE_AD_ENGINE_VERSION];
+}
+
+async function readPublicationRefusal(db: DbClient, sql: string, params: unknown[]): Promise<NativePublicationActionRefusal | null> {
+  try {
+    const rows = await db.query<{ refusal: unknown }>(sql, params);
+    if (rows.length !== 1) return "native_publication_unavailable";
+    const refusal = rows[0]?.refusal;
+    if (refusal === null || isNativePublicationActionRefusal(refusal)) return refusal;
+    return "native_publication_unavailable";
   } catch {
     return "native_publication_unavailable";
   }
-}
-
-function oneScopedReceipt(value: unknown, scope: NativePublicationReadScope) {
-  if (!Array.isArray(value)) return null;
-  const matches = value.map(record).filter((row) =>
-    row?.provider_account_ref_id === scope.providerAccountRefId || row?.provider_account_id === scope.providerAccountId);
-  const [receipt] = matches;
-  return matches.length === 1 && receipt?.provider_account_ref_id === scope.providerAccountRefId &&
-    receipt?.provider_account_id === scope.providerAccountId ? receipt : null;
 }

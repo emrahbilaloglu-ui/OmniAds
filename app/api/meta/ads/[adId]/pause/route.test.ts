@@ -300,6 +300,7 @@ vi.mock("@/lib/provider-write-authority", async (importOriginal) => {
 describe("POST /api/meta/ads/[adId]/pause", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
     vi.stubGlobal("fetch", vi.fn());
     vi.mocked(access.requireBusinessAccess).mockResolvedValue({
       session: { user: { id: USER_ID } },
@@ -1278,6 +1279,22 @@ describe("POST /api/meta/ads/[adId]/pause", () => {
     expect(
       actionLog.appendManualMetaAdStatusMutationAttemptStarted,
     ).not.toHaveBeenCalled();
+  });
+
+  it("returns an armed final publication refusal after a durable claim with zero provider POSTs", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED", "true");
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(exactProviderAdState("ACTIVE")));
+
+    const response = await POST(request(decisionOriginPauseBody()), params());
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ ok: false, error: { code: "native_publication_unverified" },
+      providerWriteAttempted: false, retryAllowed: false });
+    expect(actionLog.createDecisionOriginMetaAdsActionLog).toHaveBeenCalledTimes(1);
+    expect(actionLog.completeDecisionOriginMetaAdsActionLog).toHaveBeenCalledWith(expect.objectContaining({
+      status: "failure", errorCode: "native_publication_unverified",
+    }));
+    expect(vi.mocked(fetch).mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
   });
 
   it("refuses a native decision write when the queue marker rejects the claim", async () => {

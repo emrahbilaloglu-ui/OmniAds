@@ -6,11 +6,17 @@ import { AD_CALIBRATION_JOB_NAME, computeNativeAdCalibrationCellSetHash, NATIVE_
 import { AD_DECISIONS_JOB_NAME } from "@/lib/creative-decision-engine/jobs/ad-decisions-job";
 import { AD_DECISION_EVALUATION_CONTRACT_VERSION } from "@/lib/creative-decision-engine/evaluation-store";
 import { NATIVE_AD_ENGINE_VERSION } from "@/lib/creative-decision-engine/types";
+import { verifyOwnedNativePublicationManualClaim } from "./native-publication-manual-claim-seam";
+import { verifyOwnedNativePublicationAutomation } from "./native-publication-automation-seam";
 import {
   NATIVE_PUBLICATION_SURFACES,
   compareNativePublicationWithCalibration,
+  nativePublicationActionRefusalSql,
+  nativePublicationGenerationAllowedSql,
   readNativePublicationObservation,
+  verifyNativePublicationAction,
   verifyNativePublicationRead,
+  type NativePublicationActionScope,
   type NativePublicationScope,
 } from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 
@@ -212,7 +218,7 @@ async function verifyReadAuthority(client: Client, peer: Client) {
   assert(publication.surfaces.every((surface) => surface.finalized === 89 && surface.absent === 1));
 
   const jobRunId = randomUUID(), calibrationId = randomUUID(), batchId = randomUUID(), cellId = randomUUID();
-  const evaluationId = randomUUID(), contextId = randomUUID(), providerAccountId = binding.providerAccountId;
+  const snapshotId = randomUUID(), evaluationId = randomUUID(), contextId = randomUUID(), providerAccountId = binding.providerAccountId;
   const hash = "e".repeat(64);
   const owner = { business_ref_id: binding.businessId, business_id: binding.businessId };
   const account = { provider_account_ref_id: binding.providerAccountRefId, provider_account_id: providerAccountId };
@@ -266,12 +272,26 @@ async function verifyReadAuthority(client: Client, peer: Client) {
     context_hash: hash, context_json: {}, account_profile_json: {}, data_health_json: {}, flags_json: {} });
   await insertReadFixture(client, "engine_v3_ad_decision_evaluations", { ...builder, ...ad, id: evaluationId, context_id: contextId,
     creative_input_json: {}, campaign_context_json: {}, prior_hysteresis_json: {}, decision_output_json: {} });
-  await insertReadFixture(client, "engine_v3_ad_decision_snapshots_daily", { ...ad, label: "keep", confidence: 40,
+  await insertReadFixture(client, "engine_v3_ad_decision_snapshots_daily", { ...ad, id: snapshotId, label: "keep", confidence: 40,
     truth_source: "commercial_truth", effective_target_roas: 2, reason: "Owned publication read fixture",
     calibration_row_id: cellId, evaluation_id: evaluationId, computed_at: scope.cutoff });
 
   const read = (overrides: Partial<typeof scope> = {}) => verifyNativePublicationRead(db, { ...scope, ...overrides, jobRunId });
+  const action: NativePublicationActionScope = {
+    businessId: scope.businessId, providerAccountRefId: scope.providerAccountRefId, providerAccountId,
+    asOfDate: scope.asOfDate, jobRunId, snapshotId, evaluationId, adId: ad.ad_id, inputHash: hash, decisionHash: hash,
+  };
+  const alwaysExact = await makeAtomicClaimProbe(client, action);
   assert.equal(await read(), null, "current full account, publication, batch, and snapshot lineage must match");
+  assert.equal(await verifyNativePublicationAction(db, action), null);
+  assert.equal(await verifyNativePublicationAction(db, { ...action, evaluationId: randomUUID() }), "native_publication_lineage_mismatch");
+  assert.equal(await verifyNativePublicationAction(db, { ...action, inputHash: "f".repeat(64) }), "native_publication_lineage_mismatch");
+  assert.equal(await verifyNativePublicationAction(db, { ...action, providerAccountRefId: randomUUID() }), "native_publication_unavailable");
+  assert.deepEqual(await alwaysExact.claim("before"), { refusal: null, claimed: 1 });
+  assert.deepEqual(await alwaysExact.claim("before"), { refusal: null, claimed: 0 }, "an identical reattempt cannot claim a terminal row again");
+  assert.equal(await alwaysExact.malformedClick(), "native_publication_lineage_mismatch");
+  await verifyOwnedNativePublicationManualClaim(client, peer, action);
+  await verifyOwnedNativePublicationAutomation(client, peer, action);
   assert.equal(await read({ providerAccountRefId: randomUUID() }), "native_publication_unavailable");
   assert.equal(await read({ providerAccountId: "act_foreign" }), "native_publication_unavailable");
   const updateTerminal = async (metadata: unknown) => client.query("UPDATE engine_v3_job_runs SET error_json=$2 WHERE id=$1", [jobRunId, { metadata }]);
@@ -313,12 +333,57 @@ async function verifyReadAuthority(client: Client, peer: Client) {
   await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   try {
     assert.equal(await read(), null);
+    assert.equal(await verifyNativePublicationAction(db, action), "native_publication_unavailable",
+      "an older repeatable-read transaction cannot attest an action's freshness");
     await peer.query(`UPDATE meta_authoritative_slice_versions SET validation_summary='{"changed":true}'::jsonb
       WHERE business_ref_id=$1::uuid AND day=$2::date-1 AND surface='campaign_daily'`, [scope.businessId, scope.asOfDate]);
     assert.equal(await read(), null, "a single MVCC snapshot keeps the proof it actually read");
   } finally { await client.query("ROLLBACK"); }
   assert.equal(await read(), "native_publication_changed", "changed publication is detected on the next authority read even with the same job marker");
+  assert.equal(await verifyNativePublicationAction(db, action), "native_publication_changed");
+  assert.deepEqual(await alwaysExact.claim("after"), { refusal: "native_publication_changed", claimed: 0 },
+    "atomic claim rechecks publication after preflight even when the exact clicked job has not changed");
+  assert.equal(await alwaysExact.withdraw(), 1);
+  assert.equal(await alwaysExact.withdraw(), 0, "withdrawal affects only the stale pending row once");
   console.log("[native-publication-authority-seam] PASS migrated current read, closed-day scope, exact batch and account, malformed/legacy receipts, newer terminal and concurrent publication changes");
+  console.log("[native-publication-authority-seam] PASS action proof: exact tuple, stale transaction refusal, concurrent publication, atomic claim/withdraw predicates and replay");
+}
+
+async function makeAtomicClaimProbe(client: Client, action: NativePublicationActionScope) {
+  await client.query(`CREATE TEMP TABLE publication_claim_probe (
+    id text PRIMARY KEY, status text NOT NULL, business_id uuid, account_ref uuid, account_id text,
+    as_of date, job_id uuid, snapshot_id uuid, evaluation_id uuid, ad_id text, input_hash text, decision_hash text
+  )`);
+  for (const probe of ["before", "after"]) {
+    await client.query(`INSERT INTO publication_claim_probe VALUES ($1,'pending',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [probe, action.businessId, action.providerAccountRefId, action.providerAccountId, action.asOfDate,
+        action.jobRunId, action.snapshotId, action.evaluationId, action.adId, action.inputHash, action.decisionHash]);
+  }
+  const generation = { businessId: "s.business_id", providerAccountRefId: "s.account_ref", providerAccountId: "s.account_id",
+    asOfDate: "s.as_of", jobRunId: "s.job_id" };
+  const click = { ...generation, snapshotId: "s.snapshot_id", evaluationId: "s.evaluation_id",
+    adId: "s.ad_id", inputHash: "s.input_hash", decisionHash: "s.decision_hash" };
+  const refusal = nativePublicationActionRefusalSql(click);
+  return {
+    async claim(id: string) {
+      const { rows: [row] } = await client.query<{ refusal: string | null; claimed: number }>(`
+        WITH checked AS MATERIALIZED (SELECT s.id, ${refusal} AS refusal FROM publication_claim_probe s WHERE s.id=$1),
+        claimed AS (UPDATE publication_claim_probe target SET status='claimed' FROM checked
+          WHERE target.id=checked.id AND target.status='pending' AND checked.refusal IS NULL RETURNING target.id)
+        SELECT checked.refusal, (SELECT count(*)::int FROM claimed) AS claimed FROM checked`, [id]);
+      return row;
+    },
+    async withdraw() {
+      return (await client.query(`UPDATE publication_claim_probe s SET status='withdrawn'
+        WHERE s.status='pending' AND NOT ${nativePublicationGenerationAllowedSql(generation)}`)).rowCount;
+    },
+    async malformedClick() {
+      const malformed = nativePublicationActionRefusalSql({ ...click, snapshotId: "'malformed-id'" });
+      const { rows: [row] } = await client.query<{ refusal: string }>(`SELECT ${malformed} AS refusal
+        FROM publication_claim_probe s WHERE s.id='after'`);
+      return row?.refusal;
+    },
+  };
 }
 
 export async function verifyNativePublicationAuthoritySeam(databaseUrl: string): Promise<void> {

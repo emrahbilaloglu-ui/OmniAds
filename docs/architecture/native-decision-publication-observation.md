@@ -66,24 +66,33 @@ their request fan-out and before building the decision response. A publish
 committing after the final read will be visible to the next request. Already
 rendered browser data remains a historical observation until refetched.
 
-## Remaining activation gates
+## Optional action enforcement
 
-1. Recheck the exact clicked job, snapshot, evaluation and decision hash in
-   action preflight. Recheck the exact click in pending action
-   claims and in native proposal projection, withdrawal and claim SQL. Compute
-   each account/date proof once per operation. Preserve non-native/manual
-   and unrelated budget or structure action contracts.
-2. Verify the same bound receipt again after the live provider read and
-   durable attempt checks, immediately before any decision-origin provider
-   POST. Exercise single, bulk and scheduled workflows with mock POSTs. If
-   strict serialization is needed, separately review an account-scoped
-   publication barrier shared by every relevant writer. A database check
-   before remote dispatch cannot guarantee atomicity with that dispatch.
-3. Independently qualify receipt-aware canonical reuse, natural source
-   refresh and capacity behavior before considering any cadence change.
-   Legacy or unverified generations cannot be upgraded from current pointers
-   or reconstructed timestamps. The existing ingestion, cadence and capacity
-   fences remain independent of this observation.
+`ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED` defaults off. Preflight
+binds the clicked native snapshot and evaluation to their stored physical
+account, job and input and decision hashes. The pending audit claim evaluates
+the same proof inside its INSERT statement. The automation proposal projection,
+queue and claim check source publication for native Ad decisions. Proposal
+claims retain the stored lineage and its existing idempotency key. Stale open
+proposals can be withdrawn without reassigning their history to a newer decision.
+An entity-only legacy decision key withholds its Ad status dispatch descriptor
+while the action gate is armed. The operator must open the exact current
+decision to obtain its bound request.
+
+Claim and dispatch checks require a fresh Read Committed observation. Single,
+bulk and scheduled status dispatches check the exact proof again after the live
+provider read and durable attempt intent, immediately before the Meta POST.
+A refusal stops the POST and is recorded as a database-only failure. The
+decision-origin path preserves the existing operator, role, currency, mutation
+and idempotency checks. Unrelated operator, rule, budget and launch intents keep
+their existing authority boundaries.
+
+The database statement observes the data committed when it starts. A
+publication can still commit between the final check and remote dispatch. A
+true cross-system ordering guarantee would require a separately reviewed
+account-level barrier shared with every publisher. Activation also requires
+proof of real account coverage and query budgets. Canonical reuse, natural
+sync progress and capacity must be qualified before changing cadence.
 
 ## Owned verification
 

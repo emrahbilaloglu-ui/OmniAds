@@ -7,8 +7,10 @@ vi.mock("@/lib/meta/entity-action-routes", () => ({
   handleMetaEntityResumeAction: vi.fn(),
   handleMetaAdsetBidAction: vi.fn(),
 }));
+vi.mock("@/lib/meta/ads-action-routes", () => ({ handleMetaAdStatusAction: vi.fn() }));
 
 const entityRoutes = await import("@/lib/meta/entity-action-routes");
+const adRoutes = await import("@/lib/meta/ads-action-routes");
 const { executeMetaAutomationProposal } = await import(
   "@/lib/meta/automation-proposal-execution"
 );
@@ -16,6 +18,17 @@ type MetaAutomationProposal =
   import("@/lib/meta/automation-proposals").MetaAutomationProposal;
 
 const BUSINESS_ID = "172d0ab8-495b-4679-a4c6-ffa404c389d3";
+const AD = "23851000000031";
+const NATIVE_EVIDENCE = {
+  creativeId: "23851000000077",
+  snapshotId: "55555555-5555-4555-8555-555555555555",
+  evaluationId: "66666666-6666-4666-8666-666666666666",
+  providerAccountRefId: "77777777-7777-4777-8777-777777777777",
+  jobRunId: "88888888-8888-4888-8888-888888888888",
+  inputHash: "a".repeat(64),
+  decisionHash: "b".repeat(64),
+  engineVersion: "v3-native",
+};
 
 function proposal(
   overrides: Partial<MetaAutomationProposal> = {},
@@ -83,6 +96,7 @@ async function capturedDispatch() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
   vi.mocked(entityRoutes.handleMetaEntityPauseAction).mockResolvedValue(
     NextResponse.json(
       { ok: true, action: "pause", entityId: "23848", status: "PAUSED" },
@@ -92,6 +106,64 @@ beforeEach(() => {
 });
 
 describe("approval executes through the existing guarded handler", () => {
+  it("routes an armed native cut with its exact lineage and reports a final typed refusal after marking dispatch", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED", "true");
+    const handleAdStatus = vi.mocked(adRoutes.handleMetaAdStatusAction);
+    handleAdStatus.mockImplementationOnce(async (request, context, action, hooks) => {
+      expect(request.nextUrl.pathname).toBe(`/api/meta/ads/${AD}/pause`);
+      expect(await context.params).toEqual({ adId: AD });
+      expect(action).toBe("pause");
+      const body = await request.json();
+      expect(body).toMatchObject({
+        actionOrigin: "native_decision_v1", adId: AD,
+        snapshotId: NATIVE_EVIDENCE.snapshotId, evaluationId: NATIVE_EVIDENCE.evaluationId,
+        decisionHash: NATIVE_EVIDENCE.decisionHash,
+      });
+      expect(body).not.toHaveProperty("manualConfirmation");
+      expect(hooks?.expectedNativePublication).toEqual({
+        providerAccountRefId: NATIVE_EVIDENCE.providerAccountRefId,
+        jobRunId: NATIVE_EVIDENCE.jobRunId,
+        inputHash: NATIVE_EVIDENCE.inputHash,
+      });
+      await hooks?.beforeMutationAttempt?.();
+      return NextResponse.json({ ok: false, error: { code: "native_publication_changed" }, providerWriteAttempted: false }, { status: 409 });
+    });
+    const markDispatchStarted = vi.fn(async () => true);
+
+    const result = await executeMetaAutomationProposal({
+      request: operatorRequest(),
+      businessId: BUSINESS_ID,
+      proposal: proposal({ scopeType: "ad", scopeId: AD, recType: "native_ad_cut", evidenceRef: NATIVE_EVIDENCE }),
+      dryRunOnly: false,
+      markDispatchStarted,
+    });
+
+    expect(handleAdStatus).toHaveBeenCalledTimes(1);
+    expect(markDispatchStarted).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ ok: false, receipt: { httpStatus: 409,
+      response: { error: { code: "native_publication_changed" } }, providerMutationAttempted: false } });
+  });
+
+  it("withholds a legacy ad decision from the approval path when exact native proof is required", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED", "true");
+    const markDispatchStarted = vi.fn(async () => true);
+
+    const result = await executeMetaAutomationProposal({
+      request: operatorRequest(),
+      businessId: BUSINESS_ID,
+      proposal: proposal({ scopeType: "ad", scopeId: AD, recType: "native_ad_cut", evidenceRef: {
+        ...NATIVE_EVIDENCE, inputHash: "missing",
+      } }),
+      dryRunOnly: false,
+      markDispatchStarted,
+    });
+
+    expect(result).toMatchObject({ ok: false, receipt: { httpStatus: 409,
+      withheld: "native_publication_unverified", providerMutationAttempted: false } });
+    expect(adRoutes.handleMetaAdStatusAction).not.toHaveBeenCalled();
+    expect(markDispatchStarted).not.toHaveBeenCalled();
+  });
+
   it("calls the entity-action handler rather than any provider client", async () => {
     const result = await executeMetaAutomationProposal({
       request: operatorRequest(),

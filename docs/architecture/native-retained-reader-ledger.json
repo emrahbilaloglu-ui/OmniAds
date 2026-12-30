@@ -107,8 +107,8 @@
     {
       "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
       "role": "serving-and-history",
-      "sha256": "39eaa036b4c2f8fb1c1bf74131d877d68fee11e279c782fd738f3d80036778f7",
-      "retention": "Opt-in read-only check on exact account, current job and all scoped snapshot owners against the immutable calibration receipt in the current publication snapshot. Preserve every retained row and historical lineage."
+      "sha256": "2bd9d2f38d71bc8b673fc5342ae6031bc7a36ee588544bcbec89885d2634a7b8",
+      "retention": "Opt-in read-only check on exact account, current job and all scoped snapshot owners against the immutable calibration receipt in the current publication snapshot. Preserve every retained row and historical lineage. The action gate uses the same typed SQL proof for the exact clicked lineage and a fresh Read Committed statement. This check establishes no new decision, archive or removal authority."
     },
     {
       "path": "lib/creative-decision-engine/native-archive-pin-census.ts",
@@ -173,8 +173,8 @@
     {
       "path": "lib/meta/ads-action-log.ts",
       "role": "operator-lineage",
-      "sha256": "1ba6c4c9cf955f2dbadd4282d8005551d10a830454c16b26b299f14c7bfa7006",
-      "retention": "Keep typed action/snapshot/evaluation and workflow/proposal/launch identity including terminal audits; unknown non-FK identity refuses."
+      "sha256": "5bde6919c00103214de449e9c4d24c37f6f2e48aed661ab4879f5396d980f0cd",
+      "retention": "Keep typed action/snapshot/evaluation and workflow/proposal/launch identity including terminal audits; unknown non-FK identity refuses. The opt-in pending claim compares publication and the original clicked tuple in the same statement. Prior immutable audit rows and idempotent replays retain their original meaning."
     },
     {
       "path": "lib/meta/assigned-account-states.ts",
@@ -185,8 +185,8 @@
     {
       "path": "lib/meta/automation-proposals.ts",
       "role": "operator-lineage",
-      "sha256": "d4b86ed7f8a443b7a009e40f3c8b08affae269df85948433caba9f4cba0b63d2",
-      "retention": "Keep typed action/snapshot/evaluation and workflow/proposal/launch identity including terminal audits; unknown non-FK identity refuses."
+      "sha256": "b2b07822c9a1bb65e1f2b11d53156c452522a19f12cdcfa5933c38b8bb43bc8a",
+      "retention": "Keep typed action/snapshot/evaluation and workflow/proposal/launch identity including terminal audits; unknown non-FK identity refuses. Native Ad Cut projection, listing, withdrawal and claims check exact original publication lineage when enabled. Proposal history and other origin types retain their existing contracts."
     },
     {
       "path": "lib/meta/campaign-label-guard.ts",
@@ -425,8 +425,20 @@
     {
       "path": "scripts/native-publication-authority-seam.ts",
       "role": "owned-fixture",
-      "sha256": "8619dd77fffb8bfbfff2bf9a357492fe2fdb2ffa07938cde4f4a7e45df595867",
-      "retention": "Migrated owned PostgreSQL fixtures exercise selected snapshot and calibration ownership, complete closed publication coverage and concurrently changed observations."
+      "sha256": "1a51c4dbc301d3aa483aad173f2e8181c990599232d75a8ea445f9bd63736fe2",
+      "retention": "Migrated owned PostgreSQL fixtures exercise selected snapshot and calibration ownership, complete closed publication coverage and concurrently changed observations. The owned PostgreSQL test exercises concurrent publication, atomic claim/withdraw predicates and the real manual and automation entry points."
+    },
+    {
+      "path": "scripts/native-publication-automation-seam.ts",
+      "role": "owned-fixture",
+      "sha256": "d6279fcb9d41024fedbf1af6c87eb68784e2587b16de83ee6eccfd60e6751543",
+      "retention": "Owned migrated PostgreSQL fixture for the actual native proposal queue, projection, claim, withdrawal and concurrent source commits. Test data only."
+    },
+    {
+      "path": "scripts/native-publication-manual-claim-seam.ts",
+      "role": "owned-fixture",
+      "sha256": "fad393c3a63da67ed0b5d3b48196fd8ba6846adb5bff8c5f857be1450c679744",
+      "retention": "Owned migrated PostgreSQL fixture for the actual pending decision-origin audit insertion, idempotent conflict and typed publication refusal. Test data only."
     },
     {
       "path": "scripts/native-reference-archive-seam.ts",
@@ -519,5 +531,5 @@
       "retention": "Preserve declared original date/account/job/tenant selections; operator source hash is not proof of live or transitive closure."
     }
   ],
-  "sourceInventorySha256": "6ab03e434ab5960551ce7a2077e1152f57f40f7667990ca85be8d373933b485f"
+  "sourceInventorySha256": "c646d9bd213c089a4d642627a203794690fb6835124ee9f3dcf5b11c7f4d9116"
 }

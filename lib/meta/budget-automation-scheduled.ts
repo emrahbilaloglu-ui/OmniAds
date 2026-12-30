@@ -39,6 +39,7 @@ import {
   claimScheduledMetaAutomationProposal,
   forceMetaAutomationProposalReconcile,
   markMetaAutomationProposalDispatchStarted,
+  scheduledMetaAutomationPublicationQueueSql,
   settleMetaAutomationProposal,
   sweepStaleMetaAutomationProposalClaims,
   type MetaAutomationProposal,
@@ -410,13 +411,14 @@ export async function runMetaBudgetAutomationSweepIfDue(
     }
     const excludeNativeAdPauses = options.blockAllNativeAdProposals === true
       || options.blockedNativeAdBusinessIds?.includes(row.business_id) === true;
+    const publicationQueue = scheduledMetaAutomationPublicationQueueSql();
     /*
       The database page itself is bounded by the remaining allowance. This is
       before claim and before provider contact; a cap of three cannot turn
       into a hundred attempted money-changing actions in one sweep.
     */
     const pending = (await getDb().query(
-      `SELECT id::text AS id
+      `${publicationQueue.prefix ? `${publicationQueue.prefix}\n` : ""}SELECT id::text AS id
          FROM meta_automation_proposals
         WHERE business_id = $1::uuid
           AND provider_account_id = $2
@@ -497,6 +499,7 @@ export async function runMetaBudgetAutomationSweepIfDue(
           )
           AND status = 'pending'
           AND expires_at > now()
+          ${publicationQueue.predicate}
         ORDER BY created_at
         LIMIT $3`,
       [row.business_id, providerAccountId, remaining, autoActions,

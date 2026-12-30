@@ -514,6 +514,9 @@ describe("buildGoogleOverviewExactModel", () => {
         { date: "2026-07-22", current: null, previous: null },
       ],
     });
+    expect(model.hero[0].chart.points.map((point) => point.previousDate)).toEqual([
+      "2026-07-13", "2026-07-14", "2026-07-15", "2026-07-16", "2026-07-17",
+    ]);
     expect(model.hero[0].value).toEqual("$41,220");
     source.window.comparison = { startDate: "2026-07-13", endDate: "2026-07-16" };
     const unequal = buildGoogleOverviewExactModel(source);

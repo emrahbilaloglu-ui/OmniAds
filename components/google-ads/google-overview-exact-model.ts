@@ -22,6 +22,7 @@ export interface GoogleOverviewChartPoint {
   date: string;
   current: number | null;
   previous: number | null;
+  previousDate?: string | null;
 }
 
 export interface GoogleOverviewChartModel {
@@ -91,6 +92,9 @@ export type GoogleOverviewFour<T> = readonly [T, T, T, T];
 export type GoogleOverviewSix<T> = readonly [T, T, T, T, T, T];
 export type GoogleOverviewThree<T> = readonly [T, T, T];
 
+export type GoogleOverviewReadState = "loading" | "error" | "unavailable" | "ready";
+export type GoogleOverviewReadSection = "summary" | "currentTrend" | "previousTrend" | "campaigns" | "advisor" | "budget";
+
 export interface GoogleOverviewExactModel {
   identity: {
     businessId: string;
@@ -98,11 +102,13 @@ export interface GoogleOverviewExactModel {
     currencyCode: string;
     windowLabel: string;
     windowDays: number | null;
+    demo?: boolean;
   };
   freshness: {
     label: string;
     state: GoogleOverviewFreshnessState;
   };
+  reads?: Record<GoogleOverviewReadSection, GoogleOverviewReadState>;
   hero: GoogleOverviewFour<GoogleOverviewMetricModel>;
   secondary: GoogleOverviewSix<GoogleOverviewMetricModel>;
   lookCards: GoogleOverviewLookCardModel[];

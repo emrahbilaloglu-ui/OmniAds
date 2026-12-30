@@ -275,12 +275,14 @@
   position: absolute;
   z-index: 5;
   padding: 3px 8px;
-  transform: translateX(-50%);
+  width: max-content;
+  max-width: 100%;
   border-radius: 6px;
   background: #0b1020;
   color: #fff;
   font-family: var(--font-ibm-plex-mono), "IBM Plex Mono", monospace;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 
@@ -298,6 +300,18 @@
   font-size: 12px;
   line-height: 1.4;
   text-align: center;
+}
+
+.readNotice {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #e4e8f0;
+  border-radius: 10px;
+  background: #fff;
+  color: #555d6d;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .chartCoverage {

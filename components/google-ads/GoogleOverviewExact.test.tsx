@@ -242,6 +242,20 @@ describe("GoogleOverviewExact", () => {
     expect(screen.getByTestId("google-overview-campaigns")).toBeInTheDocument();
   });
 
+  it("labels demo chart and fixed campaign/budget samples without claiming selected-window totals or sync", () => {
+    const source = model();
+    source.identity.demo = true;
+    source.reads = { summary: "unavailable", currentTrend: "ready", previousTrend: "ready", campaigns: "ready", advisor: "ready", budget: "ready" };
+    render(<GoogleOverviewExact model={source} />);
+    const desktop = within(document.querySelector('[data-layout="desktop"]') as HTMLElement);
+    expect(desktop.getByText(/daily sample charts use the selected dates/)).toHaveTextContent("Overview totals unavailable for the selected window");
+    expect(desktop.getByTestId("google-overview-freshness")).toHaveTextContent("Demo sample");
+    expect(desktop.getByTestId("google-overview-campaigns")).toHaveTextContent("Demo campaign sample · not selected-window figures");
+    expect(desktop.getByRole("columnheader", { name: "Sample spend" })).toBeInTheDocument();
+    expect(desktop.getByTestId("google-overview-campaigns")).not.toHaveTextContent("Google-served");
+    expect(desktop.getByTestId("google-overview-budget")).toHaveTextContent("Demo budget sample");
+  });
+
   it("renders the served 46% share as a 46% bar", () => {
     render(<GoogleOverviewExact model={model()} />);
     const desktop = document.querySelector('[data-layout="desktop"]') as HTMLElement;
@@ -294,6 +308,9 @@ describe("GoogleOverviewExact", () => {
     const tooltip = within(chartElement).getByTestId("overview-chart-tooltip");
     expect(tooltip).toHaveTextContent("Jul 19 · $200");
     expect(tooltip).toHaveTextContent("prev $150 · +33.3%");
+    expect(tooltip).toHaveStyle({ left: "100%", transform: "translateX(-100%)" });
+    fireEvent.mouseMove(chartElement, { clientX: 0 });
+    expect(within(chartElement).getByTestId("overview-chart-tooltip")).toHaveStyle({ left: "0%", transform: "none" });
 
     fireEvent.mouseLeave(chartElement);
     expect(within(chartElement).queryByTestId("overview-chart-tooltip")).not.toBeInTheDocument();
@@ -318,8 +335,8 @@ describe("GoogleOverviewExact", () => {
     expect(within(trend).getByTestId("overview-chart-current-point")).toBeInTheDocument();
     expect(within(trend).getByTestId("overview-chart-previous-point")).toBeInTheDocument();
     expect(within(trend).getByText("observed avg $12")).toBeInTheDocument();
-    expect(trend).toHaveAccessibleName("spend trend · Current: 3/6 days measured · Previous: 3/6 days measured");
-    expect(screen.getByText("Current: 3/6 days measured · Previous: 3/6 days measured")).toBeVisible();
+    expect(trend).toHaveAccessibleName("spend trend · Days with values: 3/6 current · 3/6 previous");
+    expect(screen.getByText("Days with values: 3/6 current · 3/6 previous")).toBeVisible();
     vi.spyOn(trend, "getBoundingClientRect").mockReturnValue({ width: 100, left: 0 } as DOMRect);
     fireEvent.mouseMove(trend, { clientX: 40 });
     expect(within(trend).getByTestId("overview-chart-tooltip")).toHaveTextContent("Jul 20 · Not available");
@@ -328,12 +345,15 @@ describe("GoogleOverviewExact", () => {
     expect(within(trend).getByTestId("overview-chart-tooltip")).toHaveTextContent("Jul 19 · $0");
   });
 
-  it("makes an unavailable current trend explicit even when previous data exists", () => {
+  it("retains available comparison values without suggesting they are current", () => {
     const source = model();
     source.hero[0].chart.points = [{ date: "2026-07-18", current: null, previous: 5 }];
     render(<GoogleOverviewExact model={source} />);
-    expect(screen.getByTestId("overview-chart-empty")).toHaveTextContent("Current trend unavailable");
-    expect(screen.queryByTestId("overview-chart-spend")).not.toBeInTheDocument();
+    const trend = screen.getByTestId("overview-chart-spend");
+    expect(trend).toHaveAccessibleName("spend trend · Current trend unavailable · Comparison values shown");
+    expect(within(trend).getByTestId("overview-chart-previous-point")).toBeInTheDocument();
+    expect(within(trend).queryByTestId("overview-chart-current")).not.toBeInTheDocument();
+    expect(within(trend).queryByTestId("overview-chart-average")).not.toBeInTheDocument();
   });
 
   it("does not claim that a disabled or unequal comparison has missing measurements", () => {
@@ -345,7 +365,7 @@ describe("GoogleOverviewExact", () => {
     render(<GoogleOverviewExact model={source} />);
     expect(screen.getByTestId("overview-chart-spend")).toHaveAccessibleName("spend trend");
     expect(screen.getByText("Daily comparison unavailable (unequal windows)")).toBeVisible();
-    expect(screen.queryByText(/Previous: .*days measured/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Previous: .*days with values/)).not.toBeInTheDocument();
   });
 
   it("keeps the canonical cutoff, typography marker, and final-cell borders", () => {

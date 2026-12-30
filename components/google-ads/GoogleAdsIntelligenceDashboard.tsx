@@ -349,29 +349,41 @@ function inclusiveDayCount(startDate: string, endDate: string): number | null {
 }
 
 export function aggregateExactOverviewTrends(payload: GoogleAdsTrendsResponse | undefined) {
-  if (
-    !payload ||
-    payload.meta?.complete !== true ||
-    payload.rows.some((point) => point.complete !== true)
-  ) {
-    return null;
-  }
+  if (!payload || typeof payload.meta?.complete !== "boolean" || !Array.isArray(payload.meta.incompleteDates) || !Array.isArray(payload.rows)) return null;
+  const incomplete = new Set(payload.meta.incompleteDates);
+  const dates = new Set<string>();
+  // The route independently proves each day. Reject contradictory coverage
+  // metadata, duplicate dates, or malformed rows instead of guessing zeros.
+  if (payload.meta.complete !== (incomplete.size === 0) || payload.rows.some((point) => {
+    const invalid = dates.has(point.date) || typeof point.complete !== "boolean" ||
+      point.complete === incomplete.has(point.date) || !Array.isArray(point.rows);
+    dates.add(point.date);
+    return invalid;
+  }) || [...incomplete].some((date) => !dates.has(date))) return null;
+  const complete = payload.rows.filter((point) => point.complete);
+  if (complete.length === 0) return null;
   return {
-    points: payload.rows.map((point) => {
-      const spend = point.rows.reduce((sum, row) => sum + row.spend, 0);
-      const revenue = point.rows.reduce((sum, row) => sum + row.revenue, 0);
-      const conversions = point.rows.reduce((sum, row) => sum + row.conversions, 0);
-      const impressions = point.rows.reduce((sum, row) => sum + row.impressions, 0);
-      const clicks = point.rows.reduce((sum, row) => sum + row.clicks, 0);
+    points: complete.map((point) => {
+      const sum = (metric: "spend" | "revenue" | "conversions" | "impressions" | "clicks") => {
+        const values = point.rows.map((row) => row[metric]);
+        if (values.some((value) => typeof value !== "number" || !Number.isFinite(value))) return null;
+        const total = values.reduce((result, value) => result + value, 0);
+        return Number.isFinite(total) ? total : null;
+      };
+      const spend = sum("spend");
+      const revenue = sum("revenue");
+      const conversions = sum("conversions");
+      const impressions = sum("impressions");
+      const clicks = sum("clicks");
       return {
         date: point.date,
         spend,
         revenue,
         conversions,
-        roas: spend > 0 ? revenue / spend : 0,
-        cpa: conversions > 0 ? spend / conversions : null,
-        ctr: impressions > 0 ? (clicks / impressions) * 100 : null,
-        cpc: clicks > 0 ? spend / clicks : null,
+        roas: spend !== null && spend > 0 && revenue !== null ? revenue / spend : null,
+        cpa: conversions !== null && conversions > 0 && spend !== null ? spend / conversions : null,
+        ctr: impressions !== null && impressions > 0 && clicks !== null ? (clicks / impressions) * 100 : null,
+        cpc: clicks !== null && clicks > 0 && spend !== null ? spend / clicks : null,
         impressions,
         clicks,
       };
@@ -888,7 +900,7 @@ export function GoogleAdsIntelligenceDashboard({
 
   // The budget endpoint returns its findings as named campaign buckets, not as
   // a flat recommendation list, so they are normalised at the read boundary.
-  const { data: budgetData } = useQuery<{
+  const { data: budgetData, isLoading: isBudgetLoading, isError: isBudgetError } = useQuery<{
     rows?: BudgetCampaign[];
     recommendations?: GoogleBudgetInsights | BudgetRec[];
     totalSpend?: number;
@@ -974,7 +986,7 @@ export function GoogleAdsIntelligenceDashboard({
     enabled: (needsSearchData || needsProductsData || needsBudgetData) && Boolean(businessId),
   });
 
-  const { data: trendsData } = useQuery<GoogleAdsTrendsResponse>({
+  const { data: trendsData, isLoading: isTrendsLoading, isError: isTrendsError } = useQuery<GoogleAdsTrendsResponse>({
     queryKey: ["gads-trends", businessId, resolvedProviderAccountId, startDate, endDate],
     queryFn: async () => {
       if (!resolvedProviderAccountId) throw new Error("Google account scope is unresolved.");
@@ -994,7 +1006,7 @@ export function GoogleAdsIntelligenceDashboard({
     enabled: needsTrendData && hasResolvedReadScope,
   });
 
-  const { data: previousTrendsData } = useQuery<GoogleAdsTrendsResponse>({
+  const { data: previousTrendsData, isLoading: isPreviousTrendsLoading, isError: isPreviousTrendsError } = useQuery<GoogleAdsTrendsResponse>({
     queryKey: [
       "gads-trends-previous",
       businessId,
@@ -1433,14 +1445,19 @@ export function GoogleAdsIntelligenceDashboard({
   const exactFreshness = resolveExactGoogleFreshness(
     syncStatus ?? baseStatusQuery.data,
   );
-  const campaignsReadComplete =
-    authorizedScope?.demo === true || isGoogleAdsReadComplete(data?.meta);
-  const budgetReadComplete =
-    authorizedScope?.demo === true || isGoogleAdsReadComplete(budgetData?.meta);
+  const campaignsReadComplete = Array.isArray(data?.rows) &&
+    (authorizedScope?.demo === true || isGoogleAdsReadComplete(data?.meta));
+  const budgetReadComplete = Array.isArray(budgetData?.rows) &&
+    (authorizedScope?.demo === true || isGoogleAdsReadComplete(budgetData?.meta));
+  const overviewReadStatus = (loading: boolean, error: boolean) =>
+    loading ? "loading" as const : error ? "error" as const : undefined;
+  const advisorReadPending = hasResolvedReadScope && !advisorCurrent &&
+    (isSyncStatusLoading || isAdvisorLoading || (advisorCanOpen && autoRequestedAdvisorKey !== currentAdvisorKey));
   const exactOverviewModel = buildGoogleOverviewExactModel({
     identity: {
       businessId,
       providerAccountId: resolvedProviderAccountId,
+      demo: authorizedScope?.demo === true || trendsData?.meta?.demo === true,
     },
     currencyCode: resolvedAccountMetadata?.currency ?? null,
     window: {
@@ -1453,6 +1470,14 @@ export function GoogleAdsIntelligenceDashboard({
     freshness: {
       label: exactFreshness.label,
       state: exactFreshness.overviewState,
+    },
+    readStatus: {
+      summary: overviewReadStatus(overviewSummaryQuery.isLoading, overviewSummaryQuery.isError),
+      currentTrend: overviewReadStatus(isTrendsLoading, isTrendsError),
+      previousTrend: overviewReadStatus(isPreviousTrendsLoading, isPreviousTrendsError),
+      campaigns: overviewReadStatus(isLoading, isError),
+      advisor: overviewReadStatus(advisorReadPending, isAdvisorError),
+      budget: overviewReadStatus(isBudgetLoading, isBudgetError),
     },
     summary: overviewSummaryQuery.data ?? null,
     currentTrends: aggregateExactOverviewTrends(trendsData),

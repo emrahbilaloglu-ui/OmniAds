@@ -6,7 +6,6 @@ import type {
 } from "@/components/google-ads/google-ads-dashboard-support";
 import type {
   GoogleAdsCanonicalOverviewSummaryResult,
-  GoogleAdsCanonicalTrendResult,
 } from "@/lib/google-ads/serving";
 import type {
   GoogleAdvisorBudgetReallocationPayload,
@@ -18,6 +17,8 @@ import type {
   GoogleOverviewChartModel,
   GoogleOverviewChartValueKind,
   GoogleOverviewExactModel,
+  GoogleOverviewReadSection,
+  GoogleOverviewReadState,
   GoogleOverviewFreshnessState,
   GoogleOverviewLookCardModel,
   GoogleOverviewMetricModel,
@@ -32,13 +33,14 @@ type OverviewSummarySource = Pick<
   meta?: Partial<GoogleAdsCanonicalOverviewSummaryResult["meta"]>;
 };
 
-type OverviewTrendSource = Pick<GoogleAdsCanonicalTrendResult, "points">;
+type OverviewTrendSource = { points: TrendPoint[] };
 
 export interface GoogleOverviewExactAdapterInput {
   identity: {
     businessId: string;
     /** Explicit null is authoritative: the adapter never recovers an account from the URL. */
     providerAccountId: string | null;
+    demo?: boolean;
   };
   currencyCode: string | null;
   window: {
@@ -52,6 +54,7 @@ export interface GoogleOverviewExactAdapterInput {
     label: string | null;
     state: GoogleOverviewFreshnessState;
   };
+  readStatus?: Partial<Record<GoogleOverviewReadSection, "loading" | "error">>;
   summary: OverviewSummarySource | null;
   currentTrends: OverviewTrendSource | null;
   previousTrends?: OverviewTrendSource | null;
@@ -202,7 +205,7 @@ type TrendMetric =
   | "impressions"
   | "clicks";
 
-type TrendPoint = GoogleAdsCanonicalTrendResult["points"][number];
+type TrendPoint = { date: string } & Record<Exclude<TrendMetric, "convRate">, number | null>;
 
 function trendValue(point: TrendPoint | undefined, metric: TrendMetric): number | null {
   if (!point) return null;
@@ -257,6 +260,7 @@ function chart(
       date,
       current: trendValue(currentByDate.get(date), metric),
       previous: comparison === "selected" ? trendValue(previousByDate.get(previousDates[index]), metric) : null,
+      previousDate: comparison === "selected" ? previousDates[index] : null,
     })),
   };
 }
@@ -784,6 +788,8 @@ export function buildGoogleOverviewExactModel(
         );
 
   const nativeBudgetPreview = getNativeBudgetPreview(input.advisorRecommendations);
+  const readState = (section: GoogleOverviewReadSection, available: boolean): GoogleOverviewReadState =>
+    available ? "ready" : input.readStatus?.[section] ?? "unavailable";
 
   return {
     identity: {
@@ -792,10 +798,19 @@ export function buildGoogleOverviewExactModel(
       currencyCode: currencyCode ?? DASH,
       windowLabel,
       windowDays,
+      demo: input.identity.demo === true,
     },
     freshness: {
       label: clean(input.freshness.label),
       state: input.freshness.state,
+    },
+    reads: {
+      summary: readState("summary", summary !== null),
+      currentTrend: readState("currentTrend", input.currentTrends !== null),
+      previousTrend: readState("previousTrend", input.previousTrends != null),
+      campaigns: readState("campaigns", input.campaigns !== null),
+      advisor: readState("advisor", input.advisorRecommendations !== null),
+      budget: readState("budget", input.budgetCampaigns !== null),
     },
     hero,
     secondary,

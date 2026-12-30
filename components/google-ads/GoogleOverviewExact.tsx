@@ -15,6 +15,7 @@ import type {
   GoogleOverviewFreshnessState,
   GoogleOverviewLookCardModel,
   GoogleOverviewRouteTarget,
+  GoogleOverviewReadState,
 } from "@/components/google-ads/google-overview-exact-model";
 
 export type {
@@ -112,7 +113,7 @@ function buildChartGeometry(chart: GoogleOverviewChartModel): ChartGeometry | nu
   const previousValues = chart.points
     .map((point) => point.previous)
     .filter((value): value is number => value !== null && Number.isFinite(value));
-  if (currentValues.length === 0) return null;
+  if (currentValues.length === 0 && previousValues.length === 0) return null;
 
   const allValues = [...currentValues, ...previousValues];
   let low = Math.min(...allValues);
@@ -179,7 +180,7 @@ function buildChartGeometry(chart: GoogleOverviewChartModel): ChartGeometry | nu
     currentCount: currentValues.length,
     previousCount: previousValues.length,
     average:
-      currentValues.reduce((sum, value) => sum + value, 0) / currentValues.length,
+      currentValues.length > 0 ? currentValues.reduce((sum, value) => sum + value, 0) / currentValues.length : null,
     minimumIndex,
     maximumIndex,
   };
@@ -202,27 +203,47 @@ function markerStyle(
   };
 }
 
+function trendStatus(state: GoogleOverviewReadState | undefined, series: "current" | "comparison"): string {
+  const label = series === "current" ? "Current trend" : "Comparison trend";
+  if (state === "loading") return `Loading ${label.toLowerCase()}…`;
+  if (state === "error") return `${label} could not be loaded`;
+  if (state === "ready") return `No ${series} daily values`;
+  return `${label} unavailable`;
+}
+
 function GoogleOverviewChart({
   chart,
   height,
   currencyCode,
+  currentState,
+  previousState,
 }: {
   chart: GoogleOverviewChartModel;
   height: 56 | 32;
   currencyCode: string;
+  currentState?: GoogleOverviewReadState;
+  previousState?: GoogleOverviewReadState;
 }) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const geometry = useMemo(() => buildChartGeometry(chart), [chart]);
+  const comparisonSelected =
+    chart.comparison === "selected" ||
+    (chart.comparison === undefined && chart.points.some((point) => point.previous !== null && Number.isFinite(point.previous)));
+  const unequalComparison = chart.comparison === "different-length" ? "Daily comparison unavailable (unequal windows)" : null;
   if (!geometry) {
+    const status = [
+      trendStatus(currentState, "current"),
+      comparisonSelected ? trendStatus(previousState, "comparison") : unequalComparison,
+    ].filter(Boolean).join(" · ");
     return (
       <div
         className={styles.chartEmpty}
-        style={{ height }}
+        style={{ minHeight: height }}
         data-testid="overview-chart-empty"
         role="img"
-        aria-label="Current trend unavailable"
+        aria-label={status}
       >
-        Current trend unavailable
+        {status}
       </div>
     );
   }
@@ -243,17 +264,19 @@ function GoogleOverviewChart({
       : geometry.y(hovered.current);
 
   const partialCurrent = geometry.currentCount < geometry.count;
-  const comparisonSelected =
-    chart.comparison === "selected" ||
-    (chart.comparison === undefined && geometry.previousCount > 0);
   const partialPrevious = comparisonSelected && geometry.previousCount < geometry.count;
+  const bothPartial = partialCurrent && partialPrevious && geometry.currentCount > 0 && geometry.previousCount > 0;
   const coverage = [
-    partialCurrent ? `Current: ${geometry.currentCount}/${geometry.count} days measured` : null,
-    partialPrevious ? `Previous: ${geometry.previousCount}/${geometry.count} days measured` : null,
-    chart.comparison === "different-length" ? "Daily comparison unavailable (unequal windows)" : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+    bothPartial ? `Days with values: ${geometry.currentCount}/${geometry.count} current · ${geometry.previousCount}/${geometry.count} previous` : null,
+    bothPartial ? null : geometry.currentCount === 0
+      ? trendStatus(currentState, "current")
+      : partialCurrent ? `Current: ${geometry.currentCount}/${geometry.count} days with values` : null,
+    bothPartial ? null : comparisonSelected && geometry.previousCount === 0
+      ? trendStatus(previousState, "comparison")
+      : partialPrevious ? `Previous: ${geometry.previousCount}/${geometry.count} days with values`
+      : comparisonSelected && geometry.currentCount === 0 ? "Comparison values shown" : null,
+    unequalComparison,
+  ].filter(Boolean).join(" · ");
   return (
     <div>
       <div
@@ -336,7 +359,8 @@ function GoogleOverviewChart({
             <div
               className={styles.chartTooltip}
               style={{
-                left: `${Math.max(14, Math.min(86, geometry.x(hoveredIndex)))}%`,
+                left: geometry.x(hoveredIndex) < 35 ? "0%" : geometry.x(hoveredIndex) > 65 ? "100%" : "50%",
+                transform: geometry.x(hoveredIndex) < 35 ? "none" : geometry.x(hoveredIndex) > 65 ? "translateX(-100%)" : "translateX(-50%)",
                 top:
                   hoveredTop < 34
                     ? `calc(${hoveredTop.toFixed(2)}% + 10px)`
@@ -349,7 +373,7 @@ function GoogleOverviewChart({
               </div>
               {comparisonSelected ? (
                 <div className={styles.chartTooltipPrevious}>
-                  prev {hovered.previous === null || !Number.isFinite(hovered.previous) ? "Not available" : formatChartValue(hovered.previous, chart.valueKind, currencyCode)}
+                  prev {hovered.previousDate ? `${formatDate(hovered.previousDate)} · ` : null}{hovered.previous === null || !Number.isFinite(hovered.previous) ? "Not available" : formatChartValue(hovered.previous, chart.valueKind, currencyCode)}
                   {hovered.current !== null && Number.isFinite(hovered.current) && hovered.previous !== null && Number.isFinite(hovered.previous) && hovered.previous !== 0 ? ` · ${formatDelta(hovered.current, hovered.previous)}` : ""}
                 </div>
               ) : null}
@@ -416,6 +440,38 @@ function campaignTypeClass(tone: GoogleOverviewCampaignModel["typeTone"]) {
   }
 }
 
+function readNotice(state: GoogleOverviewReadState | undefined, label: string): string | null {
+  if (state === "loading") return `Loading ${label.toLowerCase()}…`;
+  if (state === "error") return `${label} could not be loaded.`;
+  if (state === "unavailable") return `${label} unavailable.`;
+  return null;
+}
+
+function initialOverviewLoading(model: GoogleOverviewExactModel): boolean {
+  return model.reads?.summary === "loading" &&
+    model.reads?.currentTrend === "loading" &&
+    model.reads?.campaigns === "loading" &&
+    model.reads?.previousTrend !== "ready" && model.reads?.advisor !== "ready" && model.reads?.budget !== "ready";
+}
+
+function demoNotice(model: GoogleOverviewExactModel): string | null {
+  if (!model.identity.demo) return null;
+  const sample = "Demo data · daily sample charts use the selected dates; campaign and budget figures are fixed samples, not live reports.";
+  return model.reads?.summary === "unavailable"
+    ? `${sample} Overview totals unavailable for the selected window.`
+    : sample;
+}
+
+function summaryNotice(model: GoogleOverviewExactModel): string | null {
+  // The demo notice already explains why its selected-window totals are absent.
+  if (model.identity.demo && model.reads?.summary === "unavailable") return null;
+  return readNotice(model.reads?.summary, "Overview metrics");
+}
+
+function OverviewReadNotice({ message }: { message: string }) {
+  return <p className={styles.readNotice} role="status">{message}</p>;
+}
+
 function DesktopOverview({
   model,
   onNavigate,
@@ -440,15 +496,23 @@ function DesktopOverview({
         <div className={styles.headerStatus}>
           <span className={styles.guardCopy}>writes guarded · receipt on every change</span>
           <span
-            className={classNames(styles.freshnessPill, freshnessClass(model.freshness.state))}
+            className={classNames(styles.freshnessPill, freshnessClass(model.identity.demo ? "unavailable" : model.freshness.state))}
             data-testid="google-overview-freshness"
           >
             <span className={styles.freshnessDot} />
-            {model.freshness.label}
+            {model.identity.demo ? "Demo sample" : model.freshness.label}
           </span>
         </div>
       </div>
 
+      {demoNotice(model) ? <OverviewReadNotice message={demoNotice(model)!} /> : null}
+      {initialOverviewLoading(model) ? (
+        <OverviewReadNotice message="Loading Google overview…" />
+      ) : (
+      <>
+      {summaryNotice(model) ? (
+        <OverviewReadNotice message={summaryNotice(model)!} />
+      ) : null}
       <div className={styles.heroGrid} data-testid="google-overview-hero-grid">
         {model.hero.map((metric) => (
           <article
@@ -477,6 +541,8 @@ function DesktopOverview({
               chart={metric.chart}
               height={56}
               currencyCode={model.identity.currencyCode}
+              currentState={model.reads?.currentTrend}
+              previousState={model.reads?.previousTrend}
             />
           </article>
         ))}
@@ -495,6 +561,8 @@ function DesktopOverview({
               chart={metric.chart}
               height={32}
               currencyCode={model.identity.currencyCode}
+              currentState={model.reads?.currentTrend}
+              previousState={model.reads?.previousTrend}
             />
           </div>
         ))}
@@ -538,7 +606,7 @@ function DesktopOverview({
           <span>
             {model.lookCardsState === "empty"
               ? "No recommendations returned for this view."
-              : "Recommendation data unavailable for this view."}
+              : readNotice(model.reads?.advisor, "Recommendation data") ?? "Recommendation data unavailable for this view."}
           </span>
         </section>
       )}
@@ -546,14 +614,14 @@ function DesktopOverview({
       <article className={styles.tableCard} data-testid="google-overview-campaigns">
         <div className={styles.sectionHeader}>
           <h2 className={styles.sectionTitle}>Campaigns</h2>
-          <span className={styles.sectionNote}>{model.campaignSummary}</span>
+          <span className={styles.sectionNote}>{readNotice(model.reads?.campaigns, "Campaign data") ? "" : model.identity.demo ? "Demo campaign sample · not selected-window figures" : model.campaignSummary}</span>
         </div>
         <table className={styles.campaignTable}>
           <thead>
             <tr>
               <th className={styles.alignLeft}>Campaign</th>
               <th className={styles.alignRight}>Daily budget</th>
-              <th className={styles.alignRight}>Spend · {model.identity.windowLabel}</th>
+              <th className={styles.alignRight}>{model.identity.demo ? "Sample spend" : `Spend · ${model.identity.windowLabel}`}</th>
               <th className={styles.alignLeft}>Share</th>
               <th className={styles.alignRight}>Revenue</th>
               <th className={styles.alignRight}>ROAS</th>
@@ -629,7 +697,7 @@ function DesktopOverview({
               ))
             ) : (
               <tr className={styles.emptyRow}>
-                <td colSpan={10}>{DASH}</td>
+                <td colSpan={10}>{readNotice(model.reads?.campaigns, "Campaign data") ?? (model.reads?.campaigns === "ready" ? "No campaigns returned for this view." : DASH)}</td>
               </tr>
             )}
           </tbody>
@@ -639,7 +707,7 @@ function DesktopOverview({
       <article className={styles.budgetCard} data-testid="google-overview-budget">
         <div className={styles.sectionHeader}>
           <h2 className={styles.sectionTitle}>Budget &amp; scaling</h2>
-          <span className={styles.sectionNote}>{model.budgetNote}</span>
+          <span className={styles.sectionNote}>{readNotice(model.reads?.budget, "Budget data") ?? (model.identity.demo ? "Demo budget sample" : model.budgetNote)}</span>
         </div>
         <div className={styles.budgetKpiGrid}>
           {model.budgetKpis.map((kpi) => (
@@ -651,7 +719,7 @@ function DesktopOverview({
           ))}
         </div>
         <div className={styles.budgetRecommendations}>
-          {model.budgetRecommendations.map((recommendation) => (
+          {model.budgetRecommendations.filter((recommendation) => !(model.reads?.advisor === "loading" || model.reads?.advisor === "error") || recommendation.amount !== DASH).map((recommendation) => (
             <div
               key={recommendation.id}
               className={styles.budgetRecommendation}
@@ -677,6 +745,8 @@ function DesktopOverview({
           ))}
         </div>
       </article>
+      </>
+      )}
     </section>
   );
 }
@@ -700,9 +770,15 @@ function MobileReadOnlyOverview({ model }: { model: GoogleOverviewExactModel }) 
 
       <div className={styles.mobileFreshness}>
         <span>{model.identity.windowLabel} window</span>
-        <span>{model.freshness.label}</span>
+        <span>{model.identity.demo ? "Demo sample" : model.freshness.label}</span>
       </div>
 
+      {demoNotice(model) ? <OverviewReadNotice message={demoNotice(model)!} /> : null}
+      {initialOverviewLoading(model) ? <OverviewReadNotice message="Loading Google overview…" /> : (
+      <>
+      {summaryNotice(model) ? (
+        <OverviewReadNotice message={summaryNotice(model)!} />
+      ) : null}
       <div className={styles.mobileKpiGrid}>
         {model.hero.map((metric) => (
           <article key={metric.key} className={styles.mobileKpi}>
@@ -723,12 +799,13 @@ function MobileReadOnlyOverview({ model }: { model: GoogleOverviewExactModel }) 
             </div>
           ))
         ) : (
-          <p className={styles.mobileEmpty}>{DASH}</p>
+          <p className={styles.mobileEmpty}>{readNotice(model.reads?.campaigns, "Campaign data") ?? (model.reads?.campaigns === "ready" ? "No campaigns returned for this view." : DASH)}</p>
         )}
       </article>
 
       <article className={styles.mobileCard}>
         <h2 className={styles.mobileCardTitle}>Budget &amp; scaling</h2>
+        {readNotice(model.reads?.budget, "Budget data") ? <OverviewReadNotice message={readNotice(model.reads?.budget, "Budget data")!} /> : null}
         {model.budgetKpis.map((kpi) => (
           <div key={kpi.key} className={styles.mobileBudgetRow}>
             <span className={styles.mobileBudgetLabel}>{kpi.label}</span>
@@ -736,6 +813,8 @@ function MobileReadOnlyOverview({ model }: { model: GoogleOverviewExactModel }) 
           </div>
         ))}
       </article>
+      </>
+      )}
     </section>
   );
 }

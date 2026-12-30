@@ -10501,3 +10501,31 @@ button.adv-notification-bell > svg {
     width: 100%;
   }
 }
+
+/* Native rail links keep the existing appearance and expose real browser link
+   actions. An inset focus border stays visible inside the scrolling rail. */
+.adv-rail-nav :is(a.adv-rail-item, a.adv-rail-child) {
+  text-decoration: none;
+}
+.adv-rail-nav :is(a.adv-rail-item, a.adv-rail-child):focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+.adv-rail-nav :is(a.adv-rail-item, a.adv-rail-child):not([data-active="true"]):hover {
+  background: var(--adv-rail-hover);
+  color: var(--adv-rail-ink);
+}
+.adv-rail-entitlement {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+@media (max-width: 1023px) {
+  .adv-rail-nav :is(a.adv-rail-item, a.adv-rail-child) {
+    min-height: 44px;
+  }
+}

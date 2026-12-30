@@ -533,9 +533,12 @@ export function AppTopbar({
               : undefined
           }
           data-testid="tier-zero-freshness"
+          title={sync.label}
         >
-          <span className="adv-pill-dot" />
-          <span data-topbar-secondary>{sync.label}</span>
+          <span className="adv-pill-dot" aria-hidden="true" />
+          {/* Freshness is evidence, not secondary chrome. Keep its words at
+              every viewport; the dot has no meaning without the label. */}
+          <span data-topbar-freshness-label role="status">{sync.label}</span>
           {sync.onRetry ? (
             <button
               aria-label="Retry data refresh"

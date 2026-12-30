@@ -34,6 +34,7 @@ import {
 } from "./ad-operator-response-job";
 import { hashAdvisoryLock } from "./advisory-lock";
 import { engineV3JobsDisabled } from "./job-switch";
+import { nativeCalibrationPublicationMatchesSql, nativePublicationReceiptsEnabled } from "./native-publication-authority";
 import { admitScheduledDecisionWrite, SCHEDULED_DECISION_CAPACITY_DEFERRED } from "./scheduled-write-admission";
 
 export const NATIVE_AD_SHADOW_DAILY_UTC_START_HOUR = 3;
@@ -210,7 +211,38 @@ interface DecisionRetryBackoffRow extends Record<string, unknown> {
   current_accounts: unknown;
 }
 
-export const READ_NATIVE_AD_CALIBRATION_REUSE_RECEIPT_SQL = `
+function calibrationReuseReceiptSql(checkPublication: boolean) {
+  const receiptSource = "receipt.details->'source_publication'";
+  const checkedReuse = checkPublication ? `, publication_checked_reuse AS (
+  SELECT CASE
+    WHEN candidate.reason <> 'reusable' THEN candidate.reason
+    WHEN (SELECT id FROM latest_successful_calibration) IS DISTINCT FROM $6::uuid
+      THEN 'calibration_run_changed'
+    WHEN EXISTS (
+      SELECT 1 FROM receipt_batches receipt
+      JOIN engine_v3_ad_account_calibration_batches batch ON batch.id::text = receipt.batch_id
+        AND batch.business_ref_id = $1::uuid AND batch.business_id = $1::text
+        AND batch.provider_account_ref_id::text = receipt.provider_account_ref_id
+        AND batch.provider_account_id = receipt.provider_account_id
+        AND batch.as_of_date = $2::date AND batch.engine_version = $4 AND batch.completeness_status = 'complete'
+      WHERE NOT coalesce(
+        (SELECT count(*) FROM receipt_batches other WHERE
+          other.provider_account_ref_id = receipt.provider_account_ref_id OR
+          other.provider_account_id = receipt.provider_account_id) = 1
+        AND batch.provider = 'meta'
+        AND receipt.details->'input_manifest_hash' = to_jsonb(batch.input_manifest_hash)
+        AND receipt.details->'source_manifest_hash' = to_jsonb(batch.source_manifest_hash)
+        AND receipt.details->'cell_set_hash' = to_jsonb(batch.cell_set_hash)
+        AND receipt.details->'generation_content_hash' = to_jsonb(batch.generation_content_hash)
+        AND ${nativeCalibrationPublicationMatchesSql({
+          businessId: "batch.business_id", providerAccountRefId: "batch.provider_account_ref_id",
+          providerAccountId: "batch.provider_account_id", asOfDate: "batch.as_of_date", cutoff: "$3::timestamptz",
+        }, receiptSource)}, false)
+    ) THEN 'source_publication_receipt_mismatch'
+    ELSE candidate.reason END AS reason
+  FROM reuse_decision candidate
+)` : "";
+  return `
 WITH latest_target_history AS (
   SELECT history.recorded_at, history.effective_at
   FROM business_target_pack_history history
@@ -220,7 +252,7 @@ WITH latest_target_history AS (
   ORDER BY history.effective_at DESC, history.recorded_at DESC, history.id DESC
   LIMIT 1
 ), latest_successful_calibration AS (
-  SELECT run.error_json, run.started_at
+  SELECT run.error_json, run.started_at${checkPublication ? ", run.id" : ""}
   FROM engine_v3_job_runs run
   WHERE run.business_ref_id = $1::uuid
     AND run.business_id = $1::text
@@ -235,7 +267,7 @@ WITH latest_target_history AS (
   SELECT
     receipt.value->>'batch_id' AS batch_id,
     receipt.value->>'provider_account_ref_id' AS provider_account_ref_id,
-    receipt.value->>'provider_account_id' AS provider_account_id
+    receipt.value->>'provider_account_id' AS provider_account_id${checkPublication ? ", receipt.value AS details" : ""}
   FROM latest_successful_calibration run
   CROSS JOIN LATERAL JSONB_ARRAY_ELEMENTS(
     CASE
@@ -357,10 +389,14 @@ END AS reason
 FROM calibration_batches
 CROSS JOIN calibration_receipt
 CROSS JOIN assigned_accounts
-)
+)${checkedReuse}
 SELECT reason = 'reusable' AS reusable, reason
-FROM reuse_decision
+FROM ${checkPublication ? "publication_checked_reuse" : "reuse_decision"}
 `;
+}
+
+export const READ_NATIVE_AD_CALIBRATION_REUSE_RECEIPT_SQL = calibrationReuseReceiptSql(false);
+const READ_PUBLICATION_CHECKED_CALIBRATION_REUSE_SQL = calibrationReuseReceiptSql(true);
 
 export interface NativeAdShadowScheduleOptions {
   /** Fresh wall clock after a contended business-chain lock is acquired. */
@@ -1073,6 +1109,7 @@ export async function readSuccessfulNativeJobs(
           businessId,
           asOf: input.asOf,
           decisionCutoff: input.decisionCutoff,
+          calibrationRunId: calibrationId,
         },
         db,
       ))
@@ -1161,18 +1198,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export const hasAuthoritativeDecisionHydrationReceipts = authoritativeHydrationReceipts;
 
+type CalibrationReuseScope = { businessId: string; asOf: string; decisionCutoff: string; calibrationRunId?: string };
+
 export async function readNativeCalibrationReuseReceipt(
-  input: { businessId: string; asOf: string; decisionCutoff: string },
+  input: CalibrationReuseScope,
   db = getDb(),
 ) {
+  const checkPublication = nativePublicationReceiptsEnabled() &&
+    process.env.ENGINE_V3_NATIVE_CALIBRATION_PUBLICATION_GATE_ENABLED === "true";
   const [row] = await db.query<CalibrationReuseReceiptRow>(
-    READ_NATIVE_AD_CALIBRATION_REUSE_RECEIPT_SQL,
+    checkPublication ? READ_PUBLICATION_CHECKED_CALIBRATION_REUSE_SQL : READ_NATIVE_AD_CALIBRATION_REUSE_RECEIPT_SQL,
     [
       input.businessId,
       input.asOf,
       input.decisionCutoff,
       NATIVE_AD_ENGINE_VERSION,
       AD_CALIBRATION_JOB_NAME,
+      ...(checkPublication ? [input.calibrationRunId ?? null] : []),
     ],
   );
   return {
@@ -1182,7 +1224,7 @@ export async function readNativeCalibrationReuseReceipt(
 }
 
 export async function hasReusableNativeCalibration(
-  input: { businessId: string; asOf: string; decisionCutoff: string },
+  input: CalibrationReuseScope,
   db = getDb(),
 ) {
   const receipt = await readNativeCalibrationReuseReceipt(input, db);

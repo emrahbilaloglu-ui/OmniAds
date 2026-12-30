@@ -7,7 +7,7 @@ import {
   nativeReuseCompletionReadSql,
 } from "./native-decision-reuse";
 
-export const NATIVE_PUBLICATION_OBSERVATION_CONTRACT = "native-selected-publication.v1";
+export const NATIVE_PUBLICATION_OBSERVATION_CONTRACT = "native-selected-publication.v2";
 export const NATIVE_PUBLICATION_SURFACES = ["campaign_daily", "adset_daily", "ad_daily"] as const;
 type PublicationSurface = (typeof NATIVE_PUBLICATION_SURFACES)[number];
 
@@ -127,7 +127,8 @@ export function compareNativePublicationWithCalibration(
 // including inconsistent refs. Filtering those before the joins would hide a
 // broken chain as an absent date. The three surfaces use the run's account
 // manifest. Publication timestamps bound admissibility without making a
-// clock-only republish a new source identity.
+// clock-only republish a new source identity. The materialized manifest proof
+// hashes the canonical fields once per scoped manifest in this statement.
 export const READ_NATIVE_PUBLICATION_OBSERVATION_SQL = `
 WITH scope AS MATERIALIZED (
   SELECT b.business_id, b.provider_account_ref_id, b.provider_account_id,
@@ -145,6 +146,25 @@ WITH scope AS MATERIALIZED (
   JOIN meta_authoritative_publication_pointers p ON p.business_id = s.business_id
     AND p.provider_account_id = s.provider_account_id AND p.day BETWEEN s.as_of_date - 89 AND s.as_of_date
   JOIN surfaces g ON g.surface = p.surface
+), active_slices AS MATERIALIZED (
+  SELECT v.id, v.business_id, v.business_ref_id, v.provider_account_id, v.provider_account_ref_id,
+    v.day, v.surface, v.source_run_id, v.created_at, v.published_at, v.updated_at, v.state, v.truth_state,
+    v.status, v.manifest_id, v.validation_status, v.staged_row_count, v.candidate_version,
+    v.aggregated_spend, v.validation_summary
+  FROM meta_authoritative_slice_versions v
+  JOIN (SELECT DISTINCT active_slice_version_id FROM pointers) ids ON ids.active_slice_version_id = v.id
+), manifest_proofs AS MATERIALIZED (
+  SELECT m.id, m.day, m.account_timezone, m.run_id, m.fetch_status, m.completed_at,
+    encode(sha256(convert_to(jsonb_build_array(m.run_id, m.surface, m.account_timezone, m.source_kind,
+      m.source_window_kind, m.fetch_status, m.fresh_start_applied, m.checkpoint_reset_applied,
+      m.raw_snapshot_watermark, encode(float8send(m.source_spend), 'hex'), m.validation_basis_version,
+      m.meta_json)::text, 'UTF8')), 'hex') AS manifest_digest
+  FROM meta_authoritative_source_manifests m
+  JOIN (SELECT DISTINCT manifest_id FROM active_slices WHERE manifest_id IS NOT NULL) ids ON ids.manifest_id = m.id
+  JOIN scope s ON m.business_id = s.business_id AND m.business_ref_id::text = s.business_id
+    AND m.provider_account_ref_id = s.provider_account_ref_id AND m.provider_account_id = s.provider_account_id
+    AND m.day BETWEEN s.as_of_date - 89 AND s.as_of_date AND m.surface = 'account_daily'
+    AND m.created_at <= s.cutoff AND m.updated_at <= s.cutoff
 ), timezone_names AS MATERIALIZED (
   SELECT name FROM pg_timezone_names
 ), chain AS (
@@ -163,31 +183,23 @@ WITH scope AS MATERIALIZED (
         AND v.created_at <= v.published_at AND v.published_at <= p.published_at AND v.updated_at <= s.cutoff, false)
         THEN 'invalid'
       WHEN v.state = 'live' AND v.truth_state <> 'finalized' AND v.status = 'published'
-        AND (v.manifest_id IS NULL OR (m.business_id = s.business_id AND m.business_ref_id::text = s.business_id
-          AND m.provider_account_ref_id = s.provider_account_ref_id AND m.provider_account_id = s.provider_account_id
-          AND m.day = p.day AND m.surface = 'account_daily' AND m.run_id = v.source_run_id
-          AND m.created_at <= s.cutoff AND m.updated_at <= s.cutoff)) THEN 'provisional'
+        AND (v.manifest_id IS NULL OR (m.day = p.day AND m.run_id = v.source_run_id)) THEN 'provisional'
       WHEN coalesce(v.state = 'finalized_verified' AND v.truth_state = 'finalized'
         AND v.validation_status = 'passed' AND v.status = 'published' AND v.staged_row_count >= 0
-        AND m.business_id = s.business_id AND m.business_ref_id::text = s.business_id
-        AND m.provider_account_ref_id = s.provider_account_ref_id AND m.provider_account_id = s.provider_account_id
-        AND m.day = p.day AND m.surface = 'account_daily' AND m.run_id = v.source_run_id
+        AND m.day = p.day AND m.run_id = v.source_run_id
         AND m.fetch_status = 'completed' AND tz.name IS NOT NULL
-        AND m.created_at <= s.cutoff AND m.updated_at <= s.cutoff AND m.completed_at <= v.published_at
+        AND m.completed_at <= v.published_at
         AND m.completed_at >= ((p.day + 1)::timestamp AT TIME ZONE tz.name), false) THEN 'finalized'
       ELSE 'invalid'
     END AS state,
     p.id AS pointer_id, v.id AS slice_id, m.id AS manifest_id,
     jsonb_build_array(v.source_run_id, v.candidate_version, v.state, v.truth_state, v.validation_status,
       v.status, v.staged_row_count, encode(float8send(v.aggregated_spend), 'hex'), v.validation_summary,
-      p.publication_reason = 'manifest_rebind_repair', m.run_id,
-      m.surface, m.account_timezone, m.source_kind, m.source_window_kind, m.fetch_status,
-      m.fresh_start_applied, m.checkpoint_reset_applied, m.raw_snapshot_watermark,
-      encode(float8send(m.source_spend), 'hex'), m.validation_basis_version, m.meta_json) AS proof
+      p.publication_reason = 'manifest_rebind_repair', m.manifest_digest) AS proof
   FROM scope s CROSS JOIN surfaces g CROSS JOIN generate_series(0, 89) AS offset_days(n)
   LEFT JOIN pointers p ON p.day = s.as_of_date - offset_days.n AND p.surface = g.surface
-  LEFT JOIN meta_authoritative_slice_versions v ON v.id = p.active_slice_version_id
-  LEFT JOIN meta_authoritative_source_manifests m ON m.id = v.manifest_id
+  LEFT JOIN active_slices v ON v.id = p.active_slice_version_id
+  LEFT JOIN manifest_proofs m ON m.id = v.manifest_id
   LEFT JOIN timezone_names tz ON tz.name = m.account_timezone
 ), closed_scope AS (
   SELECT min(as_of_date) AS as_of_date, min(cutoff) AS cutoff,
@@ -338,6 +350,17 @@ function observedFingerprintSql(source: string) {
           THEN (entry->>key)::int END AS amount
           FROM unnest(ARRAY['finalized','absent','provisional','invalid']) AS fields(key)) coverage
       ) counts))`;
+}
+
+/** Compare one selected account's observation in the scheduler statement.
+ * SQL expressions come from the caller's typed rows and bound parameters. */
+export function nativeCalibrationPublicationMatchesSql(scope: NativePublicationScope, receipt: string): string {
+  const parameters = [scope.businessId, scope.providerAccountRefId, scope.providerAccountId, scope.asOfDate, scope.cutoff];
+  const observation = READ_NATIVE_PUBLICATION_OBSERVATION_SQL.replace(/\$(\d+)\b/g,
+    (_whole, index: string) => `(${parameters[Number(index) - 1]})`);
+  return `(SELECT count(*) = 1 AND coalesce(bool_and(
+      ${observedFingerprintSql(receipt)} = publication.fingerprint), false)
+    FROM (${observation}) publication)`;
 }
 
 // One decision for both the reader and the write statement. Returning a

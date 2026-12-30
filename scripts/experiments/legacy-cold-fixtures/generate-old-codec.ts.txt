@@ -1,0 +1,24 @@
+// Executed in exact historical owned source worktrees only. No DB/provider calls.
+import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
+import { buildCanonicalEvaluationProvenance } from "../lib/creative-decision-engine/canonical-evaluation";
+import { buildAdCanonicalEvaluationProvenance } from "../lib/creative-decision-engine/evaluation-store";
+import { makeAccountDecisionProfile,makeAccountCalibration,makeCreativeInput,makeDataHealth } from "../lib/creative-decision-engine/__tests__/helpers";
+const config=JSON.parse(process.argv[2]!);
+const {business,account,accountRef,date,engine,variant,tag}=config;
+const expected=variant==="v7-base"?"31950b1a99d38271921e46ae9daa346ab68a9002":variant==="v7-shopify"?"10491542578a1921b8c989884fea0190df698117":"20165ac32869d0b39232af2721885507bac4ab40";
+assert.equal(config.sourceRevision,expected);assert.equal(execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),expected);
+assert(Number.isInteger(config.count??2)&&(config.count??2)>0&&(config.count??2)<=1134);
+const clock=date+"T03:00:00.000Z";
+const profile=makeAccountDecisionProfile({businessId:business,asOfDate:date,scope:{type:"account",id:account},accountBaselines:makeAccountCalibration({businessId:business,computedAt:clock})});
+if(variant==="v7-shopify")Object.assign(profile.spendUnitEvidence,{observedShopifyAov:null,observedShopifyAovOrderCount:0,observedShopifyAovStatus:"unavailable"});
+const out=[];
+for(let i=0;i<(config.count??2);i++){
+ const creative=makeCreativeInput({businessId:business,creativeId:"creative-"+tag+"-"+i,creativeName:"Owned historical fixture İstanbul 🚀 "+i});
+ const decision={creativeId:creative.creativeId,creativeName:creative.creativeName,label:"keep" as const,preAuthorityLabel:"keep" as const,authorityBlocker:null,reason:"Owned original codec",confidence:40,truthSource:"commercial_truth" as const,effectiveTargetRoas:2.2,ratioToTarget:1.1,badges:[],metrics:{spend:500,purchases:8,roas:3,recent7dRoas:2.8},engineVersion:engine,generatedAt:clock};
+ const base=buildCanonicalEvaluationProvenance({engineVersion:engine,accountProfile:profile,dataHealth:makeDataHealth({calibration:{...makeDataHealth().calibration,asOfDate:date,computedAt:clock}}),scope:profile.scope,creativeInput:creative,flags:{businessId:business,enabled:true,surfaceVisible:false,shadowOnly:true,presetOverride:null,source:{enabled:"env",surfaceVisible:"env",shadowOnly:"env",presetOverride:null},envDefaults:{enabled:true,surfaceVisible:false,shadowOnly:true}},campaignContext:{mode:"automatic",source:"system_inferred",campaignId:creative.campaignId,kind:"main",testDimension:null,contextTrust:"high",sourceRecordType:"engine_v3_campaign_context_daily",sourceRecordId:"context-"+tag,sourceAsOfDate:date,sourceUpdatedAt:clock,sourceHash:"a".repeat(64)},priorHysteresis:null,decision,rawLabel:"keep",publishedLabel:"keep",hysteresisSuppressed:false,evaluatedAt:clock});
+ const ad="ad-"+tag+"-"+i;
+ const value=buildAdCanonicalEvaluationProvenance({base,identity:{decisionEntityType:"ad",decisionEntityId:ad,adId:ad,creativeId:creative.creativeId,providerAccountId:account,providerAccountRefId:accountRef}});
+ out.push(value);
+}
+console.log(JSON.stringify({config,values:out}));

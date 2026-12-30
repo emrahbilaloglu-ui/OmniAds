@@ -1,5 +1,5 @@
 {
-  "manifestHash": "9c28c966abf3caddd0186fe802d4fb8ad2b26f554b8c504d016e56200b37be18",
+  "manifestHash": "249212ff49bd2ef28eea4f8e57e60279868daeba08557d0a7b67b94b8252a0d8",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1299,12 +1299,16 @@
       "sha256": "b15942a60ee0a29ff8384c4aeb009d71ae4c082f63c56c3f460d53c308be8dd7"
     },
     {
+      "path": "docs/architecture/native-legacy-cold-stored-original-proof.md",
+      "sha256": "f6f99a555672af66dada1654a9d4c75269ee7b6d12cb5b0b98e6bcdc8b563a61"
+    },
+    {
       "path": "docs/architecture/native-legacy-stored-evidence-proof.md",
       "sha256": "3df297240630aa6ea0383a7a9b64c4a58187587ab95d302971fb72a93a0c2cb6"
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "c814f16a4f10687e772fc9d355a0a747d40a72b942ecbf64e308cde40ae124c4"
+      "sha256": "e123075706d17821292b334e7dd6b8b27ace121600a3ea93481061bb74f250ae"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -1912,7 +1916,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/native-campaign-context-consumer-closure.test.ts",
-      "sha256": "b4fcdf8f63b05ba866af310571dd59711de8007bebd63572680db28e84aab21c"
+      "sha256": "7425c3b3c3c9dcbf1cc4dbabce188b2f94d96eb8c22e61794a49d8feaa6299b9"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/native-campaign-context-storage.test.ts",
@@ -4215,8 +4219,52 @@
       "sha256": "9c6efbd0ed99dc0d860e757422139e76a6bd92b27c36fe566a5972c68a2ca52f"
     },
     {
+      "path": "scripts/experiments/legacy-cold-fixtures/foreign-v11-later.json",
+      "sha256": "2408dabffda3e4b6b3a1101192bff87b1d8e1a8fd4d29913babe9180178c74cf"
+    },
+    {
+      "path": "scripts/experiments/legacy-cold-fixtures/foreign-v11.json",
+      "sha256": "077fb7b6ab50f183af002ea9ed3477625a0dfd2f851d4f72930b69942c093ad1"
+    },
+    {
+      "path": "scripts/experiments/legacy-cold-fixtures/generate-old-codec.ts.txt",
+      "sha256": "05b3f5cc2850c41a5a0eab8d4fae2c8c71bfd707e805ff6f05802a340be03fe1"
+    },
+    {
+      "path": "scripts/experiments/legacy-cold-fixtures/v11-later.json",
+      "sha256": "c12312b0b520c125400d4187989be5f74b772aaaaf212bc118607f275260d2b8"
+    },
+    {
+      "path": "scripts/experiments/legacy-cold-fixtures/v11.json",
+      "sha256": "8f42519d40c286a72671a33257c43c2a5842ff93567993197538d984f30c57a6"
+    },
+    {
+      "path": "scripts/experiments/legacy-cold-fixtures/v7-base.json",
+      "sha256": "47519dd86ee675a73e6727ff4b1a019ee5e45ea94886eca1f50d5f59d08f6490"
+    },
+    {
+      "path": "scripts/experiments/legacy-cold-fixtures/v7-later.json",
+      "sha256": "8a77c98bc8fe6044e4208da098150849af1a2fc81f8204e347bdfe0d41da67db"
+    },
+    {
+      "path": "scripts/experiments/legacy-cold-fixtures/v7-shopify.json",
+      "sha256": "1368a288cf496d4183b9847ff2e6377587e46bb2f224655ca8a07012a080d45a"
+    },
+    {
       "path": "scripts/experiments/native-decision-components-codec.ts",
       "sha256": "33bd94c9b49a742f24bcf0dbab332de971dcd49ab8282fab77a3ed207d942f16"
+    },
+    {
+      "path": "scripts/experiments/native-legacy-cold-pg-seam.ts",
+      "sha256": "66b523452da237fb4b62bc10a836317a1f38b1b60765664282c336376bc15fa3"
+    },
+    {
+      "path": "scripts/experiments/native-legacy-cold-proof.test.ts",
+      "sha256": "04dbbd83b23bcde7c967cda3c69964e594b08a77fa8376cb0ae751bbf806a5bf"
+    },
+    {
+      "path": "scripts/experiments/native-legacy-cold-proof.ts",
+      "sha256": "7c076d94a9b67b73f2f8dd7c64b75fa226a3601f3424ae0b8cc5eb4b33f46c80"
     },
     {
       "path": "scripts/experiments/native-legacy-shape-proof.test.ts",
@@ -4245,6 +4293,10 @@
     {
       "path": "scripts/experiments/run-native-decision-component-r1b-fixture.py",
       "sha256": "73b914afb11e82b56adcca9217186648466c817bbe2a395b8812fe8a57aaced3"
+    },
+    {
+      "path": "scripts/experiments/run-native-legacy-cold-fixture.sh",
+      "sha256": "4434a454f758965034855f0e2372979385ecf96a17063fcc3b1cf1c364a92c01"
     },
     {
       "path": "scripts/fixtures/business-archive-erasure.ts",
@@ -4500,7 +4552,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "543b41f9a650aae0ea93eccdd018421868313a4cac20237f21c232e0a910339f"
+      "sha256": "628f0976446fbda5266a07c1a8b82bc951ffb87de12b4b99bd68694d859777a5"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4728,7 +4780,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "160674a81ffdc8f0971f571f4ff028d22843d115cb79f2b1acdbd1628fdf85a5"
+      "sha256": "f2fb57ffdf7775f165fc9ec76650338715ebb8d152b29d82d9b6a9648a3e6808"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

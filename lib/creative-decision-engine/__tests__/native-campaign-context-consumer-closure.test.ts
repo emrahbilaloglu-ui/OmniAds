@@ -21,6 +21,7 @@ const ledger = [
   // Owned temporary-table round-trip only; never a native reader or authority.
   ["scripts/experiments/native-legacy-stored-row-pg-seam.ts", "owned-synthetic-stored-row-fixture", 1],
   ["scripts/experiments/native-decision-components-codec.ts", "owned-experimental-binding-projection", 1],
+  ["scripts/experiments/native-legacy-cold-pg-seam.ts", "owned-legacy-cold-fixture-seed", 1],
   ["scripts/manual-cut-refusal-seam.ts", "fixture", 1],
   ["scripts/native-archive-production-schema-seam.ts", "fixture", 1],
   ["scripts/native-calibration-parent-archive-seam.ts", "fixture", 1],
@@ -60,6 +61,11 @@ function validate(actual: Map<string, string>): string[] {
         (!content.includes("experimentalOriginalBindingSql") ||
          /\b(?:SELECT|engine_v3_ad_decision_evaluations|DATABASE_URL|getDb)\b/.test(content)))
       issues.push(`${path}: experimental binding expression must not become a live SQL reader`);
+    if (declared?.role === "owned-legacy-cold-fixture-seed" &&
+        (!content.includes('openOwnedLegacyDb(source,"source",marker)') ||
+         !content.includes("NATIVE_LEGACY_COLD_SOURCE_FIXTURE") ||
+         /\b(?:DATABASE_URL|getDb)\b/.test(content)))
+      issues.push(`${path}: historical cold seed requires exact owned fixture boundary`);
     if (declared?.role === "historical-original-storage-validator" &&
         (!content.includes('originalJsonbMemberText(raw, "campaign_context_json")') ||
          /\bSELECT\b/.test(content))) issues.push(`${path}: archive must validate copied original bytes without live SQL`);
@@ -100,6 +106,12 @@ describe("campaign context column consumers", () => {
     const changed = new Map(actual), path = "scripts/experiments/native-decision-components-codec.ts";
     changed.set(path, changed.get(path)! + "\nSELECT * FROM engine_v3_ad_decision_evaluations;");
     expect(validate(changed)).toContain(`${path}: experimental binding expression must not become a live SQL reader`);
+  });
+  it("the historical cold seed cannot silently pick a runtime database", () => {
+    const path = "scripts/experiments/native-legacy-cold-pg-seam.ts";
+    const changed = new Map(actual);
+    changed.set(path, changed.get(path)!.replace("NATIVE_LEGACY_COLD_SOURCE_FIXTURE","DATABASE_URL"));
+    expect(validate(changed)).toContain(`${path}: historical cold seed requires exact owned fixture boundary`);
   });
   it("the historical original-byte validator cannot introduce a live fallback", () => {
     const changed = new Map(actual), path = "lib/creative-decision-engine/native-campaign-context-archive.ts";

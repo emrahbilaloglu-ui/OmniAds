@@ -357,6 +357,18 @@
       "retention": "Owned public/isolated fixture only; not live consumer completeness."
     },
     {
+      "path": "scripts/experiments/native-legacy-cold-pg-seam.ts",
+      "role": "owned-fixture",
+      "sha256": "66b523452da237fb4b62bc10a836317a1f38b1b60765664282c336376bc15fa3",
+      "retention": "Owned disposable PG16 historical-codec fixture seed and negative tests only, including synthetic tenant-scoped copy/receipt cleanup. No customer source or retirement authority."
+    },
+    {
+      "path": "scripts/experiments/native-legacy-cold-proof.ts",
+      "role": "owned-fixture",
+      "sha256": "7c076d94a9b67b73f2f8dd7c64b75fa226a3601f3424ae0b8cc5eb4b33f46c80",
+      "retention": "Owned disposable PG16 source/restore research. Exact local fixture marker, read-only bounded source, full old stored rows and explicit missing mapping, actual parent/FK/pin census, ciphertext and restore-only witnesses. No production registration, current authority, retirement or credit."
+    },
+    {
       "path": "scripts/fixtures/business-archive-erasure.ts",
       "role": "owned-fixture",
       "sha256": "4abdf0a092ae2405b18f0b9e7d5ede4f10272288d7aac60ce672d2232a551f30",
@@ -537,5 +549,5 @@
       "retention": "Preserve declared original date/account/job/tenant selections; operator source hash is not proof of live or transitive closure."
     }
   ],
-  "sourceInventorySha256": "d665a14387ac12875630e5ed558ea84dc8482cd004849740d2497a496b896992"
+  "sourceInventorySha256": "bf9d59430d2309f9cdcfd8ce114b5c39ef327094de0ee3d5e7e293ed0958d755"
 }

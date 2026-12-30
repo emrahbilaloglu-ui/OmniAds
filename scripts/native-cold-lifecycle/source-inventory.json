@@ -552,6 +552,16 @@
       "bytes": 53236
     },
     {
+      "path": "scripts/experiments/native-legacy-cold-pg-seam.ts",
+      "sha256": "66b523452da237fb4b62bc10a836317a1f38b1b60765664282c336376bc15fa3",
+      "bytes": 17255
+    },
+    {
+      "path": "scripts/experiments/native-legacy-cold-proof.ts",
+      "sha256": "7c076d94a9b67b73f2f8dd7c64b75fa226a3601f3424ae0b8cc5eb4b33f46c80",
+      "bytes": 31828
+    },
+    {
       "path": "scripts/fixtures/business-archive-erasure.ts",
       "sha256": "4abdf0a092ae2405b18f0b9e7d5ede4f10272288d7aac60ce672d2232a551f30",
       "bytes": 6904
@@ -877,5 +887,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "b3479c65156215554794ac27220d2fc0554a695111333553bd534bdb87a7134b"
+  "sourceInventorySha256": "003e00eb94ad26172c7d9396a833c206ee5ee32ee7ba6ea3450d360096a2fcf0"
 }

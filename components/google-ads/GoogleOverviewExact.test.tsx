@@ -100,6 +100,7 @@ function model(): GoogleOverviewExactModel {
       },
       { key: "clicks", label: "Clicks", value: "29.1k", chart: chart("clicks") },
     ],
+    lookCardsState: "available",
     lookCards: [
       {
         id: "critical",
@@ -131,16 +132,7 @@ function model(): GoogleOverviewExactModel {
         actionLabel: "See Advisor",
         target: "advisor",
       },
-      {
-        id: "unsupported",
-        severity: "—",
-        tone: "neutral",
-        title: "—",
-        description: "—",
-        evidence: "—",
-        actionLabel: "—",
-        target: null,
-      },
+
     ],
     campaigns: [
       {
@@ -219,7 +211,8 @@ describe("GoogleOverviewExact", () => {
         metric.querySelector("p")?.textContent,
       ),
     ).toEqual(["CPA", "CPC", "CTR", "Conv rate", "Impressions", "Clicks"]);
-    expect(view.getAllByTestId("google-overview-look-card")).toHaveLength(4);
+    expect(view.getAllByTestId("google-overview-look-card")).toHaveLength(3);
+    expect(view.queryByTestId("google-overview-look-empty")).not.toBeInTheDocument();
     expect(view.getAllByTestId("google-overview-budget-kpi")).toHaveLength(4);
     expect(view.getAllByTestId("google-overview-budget-recommendation")).toHaveLength(3);
     expect(within(view.getByTestId("google-overview-budget")).getByText("—")).toBeInTheDocument();
@@ -228,6 +221,39 @@ describe("GoogleOverviewExact", () => {
     expect(view.queryByText("Decision Snapshot")).not.toBeInTheDocument();
     expect(view.queryByText("Reconnect Google Ads")).not.toBeInTheDocument();
     expect(view.queryByText("Diagnostics")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { state: "empty" as const, text: "No recommendations returned for this view." },
+    { state: "unavailable" as const, text: "Recommendation data unavailable for this view." },
+  ])("explains an $state Advisor result in one compact state without placeholder cards or actions", ({ state, text }) => {
+    const source = model();
+    source.lookCards = [];
+    source.lookCardsState = state;
+    const onNavigate = vi.fn();
+    render(<GoogleOverviewExact model={source} onNavigate={onNavigate} />);
+    const status = screen.getByTestId("google-overview-look-empty");
+    expect(status).toHaveTextContent(text);
+    expect(status).toHaveAccessibleName("Advisor recommendations");
+    expect(screen.queryByTestId("google-overview-look-card")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("google-overview-look-grid")).not.toBeInTheDocument();
+    expect(within(status).queryAllByRole("button")).toHaveLength(0);
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("google-overview-campaigns")).toBeInTheDocument();
+  });
+
+  it("labels demo chart and fixed campaign/budget samples without claiming selected-window totals or sync", () => {
+    const source = model();
+    source.identity.demo = true;
+    source.reads = { summary: "unavailable", currentTrend: "ready", previousTrend: "ready", campaigns: "ready", advisor: "ready", budget: "ready" };
+    render(<GoogleOverviewExact model={source} />);
+    const desktop = within(document.querySelector('[data-layout="desktop"]') as HTMLElement);
+    expect(desktop.getByText(/daily sample charts use the selected dates/)).toHaveTextContent("Overview totals unavailable for the selected window");
+    expect(desktop.getByTestId("google-overview-freshness")).toHaveTextContent("Demo sample");
+    expect(desktop.getByTestId("google-overview-campaigns")).toHaveTextContent("Demo campaign sample · not selected-window figures");
+    expect(desktop.getByRole("columnheader", { name: "Sample spend" })).toBeInTheDocument();
+    expect(desktop.getByTestId("google-overview-campaigns")).not.toHaveTextContent("Google-served");
+    expect(desktop.getByTestId("google-overview-budget")).toHaveTextContent("Demo budget sample");
   });
 
   it("renders the served 46% share as a 46% bar", () => {
@@ -282,9 +308,64 @@ describe("GoogleOverviewExact", () => {
     const tooltip = within(chartElement).getByTestId("overview-chart-tooltip");
     expect(tooltip).toHaveTextContent("Jul 19 · $200");
     expect(tooltip).toHaveTextContent("prev $150 · +33.3%");
+    expect(tooltip).toHaveStyle({ left: "100%", transform: "translateX(-100%)" });
+    fireEvent.mouseMove(chartElement, { clientX: 0 });
+    expect(within(chartElement).getByTestId("overview-chart-tooltip")).toHaveStyle({ left: "0%", transform: "none" });
 
     fireEvent.mouseLeave(chartElement);
     expect(within(chartElement).queryByTestId("overview-chart-tooltip")).not.toBeInTheDocument();
+  });
+
+  it("keeps real zeros and breaks lines and fill at missing daily measurements", () => {
+    const source = model();
+    source.hero[0].chart.points = [
+      { date: "2026-07-18", current: null, previous: 8 },
+      { date: "2026-07-19", current: 0, previous: 9 },
+      { date: "2026-07-20", current: null, previous: null },
+      { date: "2026-07-21", current: 15, previous: 7 },
+      { date: "2026-07-22", current: 20, previous: null },
+      { date: "2026-07-23", current: null, previous: null },
+    ];
+    render(<GoogleOverviewExact model={source} />);
+    const trend = screen.getByTestId("overview-chart-spend");
+    const line = within(trend).getByTestId("overview-chart-current");
+    expect(line.getAttribute("points")).toMatch(/^60\.00,[\d.]+ 80\.00,[\d.]+$/);
+    expect(within(trend).getByTestId("overview-chart-area").getAttribute("points")).toMatch(/^60\.00,100 .* 80\.00,100$/);
+    expect(within(trend).getByTestId("overview-chart-previous").getAttribute("points")).toMatch(/^0\.00,[\d.]+ 20\.00,[\d.]+$/);
+    expect(within(trend).getByTestId("overview-chart-current-point")).toBeInTheDocument();
+    expect(within(trend).getByTestId("overview-chart-previous-point")).toBeInTheDocument();
+    expect(within(trend).getByText("observed avg $12")).toBeInTheDocument();
+    expect(trend).toHaveAccessibleName("spend trend · Days with values: 3/6 current · 3/6 previous");
+    expect(screen.getByText("Days with values: 3/6 current · 3/6 previous")).toBeVisible();
+    vi.spyOn(trend, "getBoundingClientRect").mockReturnValue({ width: 100, left: 0 } as DOMRect);
+    fireEvent.mouseMove(trend, { clientX: 40 });
+    expect(within(trend).getByTestId("overview-chart-tooltip")).toHaveTextContent("Jul 20 · Not available");
+    expect(within(trend).getByTestId("overview-chart-tooltip")).toHaveTextContent("prev Not available");
+    fireEvent.mouseMove(trend, { clientX: 20 });
+    expect(within(trend).getByTestId("overview-chart-tooltip")).toHaveTextContent("Jul 19 · $0");
+  });
+
+  it("retains available comparison values without suggesting they are current", () => {
+    const source = model();
+    source.hero[0].chart.points = [{ date: "2026-07-18", current: null, previous: 5 }];
+    render(<GoogleOverviewExact model={source} />);
+    const trend = screen.getByTestId("overview-chart-spend");
+    expect(trend).toHaveAccessibleName("spend trend · Current trend unavailable · Comparison values shown");
+    expect(within(trend).getByTestId("overview-chart-previous-point")).toBeInTheDocument();
+    expect(within(trend).queryByTestId("overview-chart-current")).not.toBeInTheDocument();
+    expect(within(trend).queryByTestId("overview-chart-average")).not.toBeInTheDocument();
+  });
+
+  it("does not claim that a disabled or unequal comparison has missing measurements", () => {
+    const source = model();
+    source.hero[0].chart.comparison = "not-selected";
+    source.hero[0].chart.points = source.hero[0].chart.points.map((point) => ({ ...point, previous: null }));
+    source.hero[1].chart.comparison = "different-length";
+    source.hero[1].chart.points = source.hero[1].chart.points.map((point) => ({ ...point, previous: null }));
+    render(<GoogleOverviewExact model={source} />);
+    expect(screen.getByTestId("overview-chart-spend")).toHaveAccessibleName("spend trend");
+    expect(screen.getByText("Daily comparison unavailable (unequal windows)")).toBeVisible();
+    expect(screen.queryByText(/Previous: .*days with values/)).not.toBeInTheDocument();
   });
 
   it("keeps the canonical cutoff, typography marker, and final-cell borders", () => {

@@ -2,7 +2,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import type { GoogleAdvisorResponse } from "@/lib/google-ads/growth-advisor-types";
 
@@ -15,6 +15,7 @@ const capturedPickerProps: Array<Record<string, unknown>> = [];
 const mockCanOpenGoogleAdsAdvisor = vi.fn((_input?: unknown) => false);
 const mockRouterPush = vi.fn();
 let mockNavigationSearch = "";
+let mockComparisonPreset: "none" | "previousPeriod" = "none";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/platforms/google",
@@ -51,7 +52,7 @@ vi.mock("@/hooks/use-persistent-date-range", () => ({
       rangePreset: "today",
       customStart: "",
       customEnd: "",
-      comparisonPreset: "none",
+      comparisonPreset: mockComparisonPreset,
       comparisonStart: "",
       comparisonEnd: "",
     },
@@ -230,6 +231,7 @@ describe("GoogleAdsIntelligenceDashboard timezone date selection", () => {
     mockCanOpenGoogleAdsAdvisor.mockReset();
     mockRouterPush.mockReset();
     mockNavigationSearch = "";
+    mockComparisonPreset = "none";
     mockCanOpenGoogleAdsAdvisor.mockReturnValue(false);
 
     mockUseMutation.mockReturnValue({
@@ -969,14 +971,16 @@ describe("GoogleAdsIntelligenceDashboard timezone date selection", () => {
     });
 
     expect(result?.points[0]).toMatchObject({
-      roas: 0,
+      spend: 0,
+      revenue: 0,
+      roas: null,
       cpa: null,
       ctr: null,
       cpc: null,
     });
   });
 
-  it("withholds the whole trend when even one daily read is incomplete", async () => {
+  it("withholds the trend when no daily read is complete", async () => {
     const { aggregateExactOverviewTrends } = await import(
       "@/components/google-ads/GoogleAdsIntelligenceDashboard"
     );
@@ -995,7 +999,90 @@ describe("GoogleAdsIntelligenceDashboard timezone date selection", () => {
     ).toBeNull();
   });
 
-  it("renders unread campaign and budget empties as dashes but proven empties as zero", async () => {
+  it("keeps only confirmed days from a sparse response and distinguishes missing fields from zero", async () => {
+    const { aggregateExactOverviewTrends } = await import("@/components/google-ads/GoogleAdsIntelligenceDashboard");
+    const validRow = { id: "c", name: "Campaign", status: "active", channel: "Search", spend: 20, revenue: 0, conversions: 0, impressions: 10, clicks: 0, impressionShare: null, lostIsBudget: null };
+    const rows = [
+      { date: "2026-04-01", complete: true, rows: [validRow] },
+      { date: "2026-04-02", complete: false, rows: [{ ...validRow, spend: 999 }] },
+      { date: "2026-04-03", complete: true, rows: [{ ...validRow, revenue: null as unknown as number }] },
+    ];
+    const result = aggregateExactOverviewTrends({ rows, meta: { complete: false, incompleteDates: ["2026-04-02"] } });
+    expect(result?.points).toHaveLength(2);
+    expect(result?.points[0]).toMatchObject({ date: "2026-04-01", spend: 20, revenue: 0, roas: 0, cpa: null, ctr: 0, cpc: null });
+    expect(result?.points[1]).toMatchObject({ date: "2026-04-03", spend: 20, revenue: null, roas: null, impressions: 10 });
+    expect(aggregateExactOverviewTrends({ rows, meta: { complete: true, incompleteDates: [] } })).toBeNull();
+    expect(aggregateExactOverviewTrends({ rows: [...rows, rows[0]!], meta: { complete: false, incompleteDates: ["2026-04-02"] } })).toBeNull();
+  });
+
+  it("the actual exact Overview client starts loading, then preserves valid sections through comparison and campaign failures", async () => {
+    mockComparisonPreset = "previousPeriod";
+    mockGetPresetDatesForReferenceDate.mockReturnValue({ start: "2026-04-01", end: "2026-04-03" });
+    let phase: "loading" | "partial" | "settled" | "unavailable" | "error" = "loading";
+    const validRow = { id: "c", name: "Campaign", status: "active", channel: "Search", spend: 20, revenue: 80, conversions: 2, impressions: 100, clicks: 20, impressionShare: null, lostIsBudget: null };
+    mockUseQuery.mockImplementation(({ queryKey }: { queryKey: unknown[] }) => {
+      const key = String(queryKey[0]);
+      if (key === "gads-overview-exact") return phase === "loading" ? baseQueryState({ isLoading: true }) : baseQueryState({ data: {
+        kpis: { spend: 40, revenue: 160, roas: 4, conversions: 4, cpa: 10, cpc: 1, ctr: 20, convRate: 10, impressions: 200, clicks: 40 },
+        summary: { totalAccounts: 1 }, meta: { dataState: "ready", partial: false, isPartial: false, row_counts: { account_daily: 3 } },
+      } });
+      if (key === "gads-trends") return phase === "loading" ? baseQueryState({ isLoading: true }) : baseQueryState({ data: {
+        rows: ["2026-04-01","2026-04-02","2026-04-03"].map((date, index) => ({ date, complete: true, rows: index === 1 ? [] : [validRow] })),
+        meta: { complete: true, incompleteDates: [] },
+      } });
+      if (key === "gads-trends-previous") return phase === "error" ? baseQueryState({ isError: true }) : phase === "unavailable" ? baseQueryState({ data: {
+        rows: ["2026-03-29", "2026-03-30", "2026-03-31"].map((date) => ({ date, complete: false, rows: [] })),
+        meta: { complete: false, incompleteDates: ["2026-03-29", "2026-03-30", "2026-03-31"] },
+      } }) : phase !== "settled" ? baseQueryState({ isLoading: true }) : baseQueryState({ data: {
+        rows: ["2026-03-29","2026-03-30","2026-03-31"].map((date, i) => ({ date, complete: i !== 1, rows: i === 1 ? [] : [validRow] })),
+        meta: { complete: false, incompleteDates: ["2026-03-30"] },
+      } });
+      if (key === "gads-campaigns") return phase === "loading" ? baseQueryState({ isLoading: true }) : baseQueryState({ isError: true });
+      if (key === "gads-budget") return baseQueryState({ isLoading: true });
+      return baseQueryState();
+    });
+    const { GoogleAdsIntelligenceDashboard } = await import("@/components/google-ads/GoogleAdsIntelligenceDashboard");
+    const component = <GoogleAdsIntelligenceDashboard businessId="biz" panel="summary" authorizedScope={{
+      businessId: "biz", businessName: "Authorized Business", providerAccountId: "4931182201", accountLabel: "Primary Google",
+      currency: "USD", timezone: "America/New_York", viewerReadOnly: false, demo: false,
+    }} />;
+    const result = render(component);
+    const desktop = () => within(result.container.querySelector('[data-layout="desktop"]') as HTMLElement);
+    expect(desktop().getByText("Loading Google overview…")).toBeInTheDocument();
+    expect(desktop().queryByText(/unavailable for this view/)).not.toBeInTheDocument();
+    expect(desktop().queryByTestId("google-overview-hero-grid")).not.toBeInTheDocument();
+    phase = "partial";
+    result.rerender(React.cloneElement(component));
+    const spend = desktop().getByTestId("overview-chart-google-overview-spend");
+    expect(spend).toHaveAccessibleName(/Loading comparison trend/);
+    expect(within(spend).getByTestId("overview-chart-current")).toBeInTheDocument();
+    expect(desktop().getByText("$40")).toBeInTheDocument();
+    expect(desktop().getByTestId("google-overview-campaigns")).toHaveTextContent("Campaign data could not be loaded.");
+    expect(desktop().getByTestId("google-overview-budget")).toHaveTextContent("Loading budget data");
+    phase = "settled";
+    result.rerender(React.cloneElement(component));
+    const settled = desktop().getByTestId("overview-chart-google-overview-spend");
+    expect(settled).toHaveAccessibleName(/Previous: 2\/3 days with values/);
+    expect(settled).not.toHaveAccessibleName(/0\/3/);
+    vi.spyOn(settled, "getBoundingClientRect").mockReturnValue({ width: 100, left: 0 } as DOMRect);
+    fireEvent.mouseMove(settled, { clientX: 0 });
+    expect(within(settled).getByTestId("overview-chart-tooltip")).toHaveTextContent("prev Mar 29");
+    expect(within(settled).getAllByTestId("overview-chart-previous-point")).toHaveLength(2);
+    expect(within(settled).queryByTestId("overview-chart-previous")).not.toBeInTheDocument();
+    const cpa = desktop().getByTestId("overview-chart-google-overview-cpa");
+    expect(cpa).toHaveAccessibleName(/Days with values: 2\/3 current · 2\/3 previous/);
+    phase = "unavailable";
+    result.rerender(React.cloneElement(component));
+    const unavailable = desktop().getByTestId("overview-chart-google-overview-spend");
+    expect(unavailable).toHaveAccessibleName(/Comparison trend unavailable/);
+    expect(unavailable).not.toHaveAccessibleName(/0\/3/);
+    expect(within(unavailable).getByTestId("overview-chart-current")).toBeInTheDocument();
+    phase = "error";
+    result.rerender(React.cloneElement(component));
+    expect(desktop().getByTestId("overview-chart-google-overview-spend")).toHaveAccessibleName(/Comparison trend could not be loaded/);
+  });
+
+  it("explains unread campaign data and preserves proven empty zero counts", async () => {
     let complete = false;
     mockUseQuery.mockImplementation(({ queryKey }: { queryKey: unknown[] }) => {
       const key = String(queryKey[0]);
@@ -1057,7 +1144,7 @@ describe("GoogleAdsIntelligenceDashboard timezone date selection", () => {
     const unread = renderOverview();
     expect(
       unread.querySelector('[data-testid="google-overview-campaigns"]')?.textContent,
-    ).toContain("— active");
+    ).toContain("Campaign data unavailable.");
     expect(
       unread.querySelectorAll('[data-testid="google-overview-budget-kpi"]')[1]
         ?.textContent,

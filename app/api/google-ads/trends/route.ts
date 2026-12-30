@@ -48,35 +48,52 @@ function enumerateDates(startDate: string, endDate: string) {
   return dates;
 }
 
-function buildDemoTrendRows(): GoogleAdsTrendPoint[] {
+function buildDemoTrendRows(dates: string[]): GoogleAdsTrendPoint[] {
   const campaigns = getDemoGoogleAdsCampaigns().rows;
   const googleTrend = getDemoSparklines().providerTrends.google ?? [];
-  return googleTrend.map((point) => ({
-    date: point.date,
-    complete: true,
-    rows: campaigns.map((campaign) => {
-      const spendShare = Number(campaign.spendShare ?? 0) / 100;
-      const revenueShare = Number(campaign.revenueShare ?? 0) / 100;
-      const spend = Number((point.spend * spendShare).toFixed(4));
-      const revenue = Number((point.revenue * revenueShare).toFixed(4));
-      const conversions = campaign.cpa > 0 ? Number((spend / campaign.cpa).toFixed(4)) : 0;
-      const clicks = campaign.cpc > 0 ? Number((spend / campaign.cpc).toFixed(4)) : 0;
-      const impressions = campaign.ctr > 0 ? Number((clicks / (campaign.ctr / 100)).toFixed(4)) : 0;
-      return {
-        id: campaign.id,
-        name: campaign.name,
-        status: campaign.status,
-        channel: campaign.channel,
-        spend,
-        revenue,
-        conversions,
-        impressions,
-        clicks,
-        impressionShare: campaign.impressionShare,
-        lostIsBudget: campaign.lostIsBudget,
-      };
-    }),
-  }));
+  // The demo fixture only contains 30 synthetic sample days. Anchor the last
+  // available sample to the requested end date and never invent extra days.
+  // A larger selected window has explicit incomplete days before the sample.
+  const offset = googleTrend.length - dates.length;
+  return dates.map((date, index) => {
+    const point = googleTrend[index + offset];
+    if (!point) return { date, complete: false, rows: [] };
+    return {
+      date,
+      complete: true,
+      rows: campaigns.map((campaign) => {
+        const spendShare = Number(campaign.spendShare ?? 0) / 100;
+        const revenueShare = Number(campaign.revenueShare ?? 0) / 100;
+        const spend = Number((point.spend * spendShare).toFixed(4));
+        const revenue = Number((point.revenue * revenueShare).toFixed(4));
+        const conversions = campaign.cpa > 0 ? Number((spend / campaign.cpa).toFixed(4)) : 0;
+        const clicks = campaign.cpc > 0 ? Number((spend / campaign.cpc).toFixed(4)) : 0;
+        const impressions = campaign.ctr > 0 ? Number((clicks / (campaign.ctr / 100)).toFixed(4)) : 0;
+        return {
+          id: campaign.id,
+          name: campaign.name,
+          status: campaign.status,
+          channel: campaign.channel,
+          spend,
+          revenue,
+          conversions,
+          impressions,
+          clicks,
+          impressionShare: campaign.impressionShare,
+          lostIsBudget: campaign.lostIsBudget,
+        };
+      }),
+    };
+  });
+}
+
+function demoDates(startDate: string, endDate: string): string[] | null {
+  const start = new Date(`${startDate}T00:00:00.000Z`);
+  const end = new Date(`${endDate}T00:00:00.000Z`);
+  const count = (end.getTime() - start.getTime()) / 86_400_000 + 1;
+  if (!Number.isInteger(count) || count < 1 || count > 3660 ||
+      start.toISOString().slice(0, 10) !== startDate || end.toISOString().slice(0, 10) !== endDate) return null;
+  return enumerateDates(startDate, endDate);
 }
 
 export async function GET(request: NextRequest) {
@@ -97,9 +114,23 @@ export async function GET(request: NextRequest) {
   if ("error" in access) return access.error;
 
   if (await isDemoBusiness(businessId)) {
+    const fixture = getDemoSparklines().providerTrends.google ?? [];
+    const dates = customStart && customEnd
+      ? demoDates(customStart, customEnd)
+      : !customStart && !customEnd
+        ? fixture.map((point) => point.date)
+        : null;
+    if (!dates || dates.length === 0) {
+      return NextResponse.json({ error: "Valid customStart and customEnd are required for the demo trend window" }, { status: 400 });
+    }
+    const rows = buildDemoTrendRows(dates);
+    const incompleteDates = rows.filter((point) => !point.complete).map((point) => point.date);
     return NextResponse.json({
-      rows: buildDemoTrendRows(),
-      meta: { dateRange, customStart, customEnd, complete: true, incompleteDates: [] },
+      rows,
+      meta: {
+        dateRange, customStart: dates[0], customEnd: dates[dates.length - 1],
+        complete: incompleteDates.length === 0, incompleteDates, demo: true,
+      },
     });
   }
 

@@ -734,6 +734,7 @@ export default function OverviewPage() {
       id: "meta-morning",
       content: (
         <MetaMorningCard
+          triageHref={`${dashboardHrefForRouteFamily("/platforms/meta", pathname)}?order=tier0`}
           brief={metaBriefQuery.data}
           loading={metaBriefQuery.isLoading}
           error={

@@ -22,12 +22,14 @@ export interface GoogleOverviewChartPoint {
   date: string;
   current: number | null;
   previous: number | null;
+  previousDate?: string | null;
 }
 
 export interface GoogleOverviewChartModel {
   id: string;
   valueKind: GoogleOverviewChartValueKind;
   points: GoogleOverviewChartPoint[];
+  comparison?: "selected" | "not-selected" | "different-length";
 }
 
 export interface GoogleOverviewMetricModel {
@@ -90,6 +92,9 @@ export type GoogleOverviewFour<T> = readonly [T, T, T, T];
 export type GoogleOverviewSix<T> = readonly [T, T, T, T, T, T];
 export type GoogleOverviewThree<T> = readonly [T, T, T];
 
+export type GoogleOverviewReadState = "loading" | "error" | "unavailable" | "ready";
+export type GoogleOverviewReadSection = "summary" | "currentTrend" | "previousTrend" | "campaigns" | "advisor" | "budget";
+
 export interface GoogleOverviewExactModel {
   identity: {
     businessId: string;
@@ -97,14 +102,17 @@ export interface GoogleOverviewExactModel {
     currencyCode: string;
     windowLabel: string;
     windowDays: number | null;
+    demo?: boolean;
   };
   freshness: {
     label: string;
     state: GoogleOverviewFreshnessState;
   };
+  reads?: Record<GoogleOverviewReadSection, GoogleOverviewReadState>;
   hero: GoogleOverviewFour<GoogleOverviewMetricModel>;
   secondary: GoogleOverviewSix<GoogleOverviewMetricModel>;
-  lookCards: GoogleOverviewFour<GoogleOverviewLookCardModel>;
+  lookCards: GoogleOverviewLookCardModel[];
+  lookCardsState: "available" | "empty" | "unavailable";
   campaigns: GoogleOverviewCampaignModel[];
   campaignSummary: string;
   budgetNote: string;

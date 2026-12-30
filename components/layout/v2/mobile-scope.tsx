@@ -31,6 +31,8 @@
  * the defect this arrangement exists to avoid.
  */
 import { useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { ZeroBasePortalHost } from "@/components/zero-base/portal/portal-host";
 
 import {
   ScopeSheet,
@@ -88,79 +90,90 @@ export function MobileScope({ facts }: { facts: ScopeFacts | null }) {
 
   const rows = scopeFactRows(facts);
   const summary = rows.map((row) => `${row.label}: ${row.value}`).join(" · ");
-  /*
-   * The two proofs that change what a number means. A disagreement between the
-   * account's clock and the business's, or evidence known to be stale, is not a
-   * detail — it is the reason a figure below may not mean what it appears to.
-   */
-  const warn = facts.timezoneProof === "disagreement" || facts.freshness === "stale";
+  // The topbar already names the business, account and window. The compact
+  // opener gives a concise scope identity and the evidence qualifications that
+  // most affect interpretation; all eight complete facts remain in the sheet
+  // and the accessible name, never clipped into an ambiguous second line.
+  const identity = [facts.scopeContext ?? "Scope unknown", facts.providerLabel, facts.providerAccountLabel]
+    .filter(Boolean).join(" · ");
+  const freshness = facts.freshness === "fresh" ? "Source fresh"
+    : facts.freshness === "stale" ? "Source stale" : "Source freshness unknown";
+  const currency = facts.currencyProof === "mixed" ? "Currency sources disagree"
+    : facts.currencyProof === "configured-only" ? "Currency not verified"
+    : facts.currencyProof === "unknown" ? "Currency proof unknown" : null;
+  const timezone = facts.timezoneProof === "disagreement" ? "Timezone mismatch"
+    : facts.timezoneProof === "missing" ? "Timezone not set"
+    : facts.timezoneProof === "unknown" ? "Timezone proof unknown" : null;
+  const qualifications = [freshness, currency, timezone].filter(Boolean).join(" · ");
+  const warn = facts.freshness !== "fresh" || currency !== null || timezone !== null;
 
   return (
-    <div
-      data-el="mobile-scope"
-      style={{
-        position: "sticky",
-        top: 0,
-        zIndex: 10,
-        background: "var(--adv-fill, #f7f9fc)",
-        borderBottom: "1px solid var(--adv-border, #e4e8f0)",
-      }}
-    >
-      <button
-        type="button"
-        data-context-bar="compact"
-        data-ctl="live:MOBILE-02 scope-sheet"
-        aria-label={`Scope — ${summary}`}
-        aria-expanded={open}
-        onClick={() => setOpen(true)}
+    <>
+      <div
+        data-el="mobile-scope"
         style={{
-          width: "100%",
-          textAlign: "left",
-          // Two lines, ellipsized. The full values live in the sheet.
-          display: "-webkit-box",
-          WebkitLineClamp: 2,
-          WebkitBoxOrient: "vertical",
-          overflow: "hidden",
-          minHeight: 44,
-          padding: "8px 16px",
-          fontSize: 12,
-          lineHeight: "16px",
-          color: warn ? "var(--adv-warn, #b45309)" : "var(--adv-ink-2, #45526b)",
-          background: "transparent",
-          border: 0,
-          cursor: "pointer",
+          position: "sticky",
+          top: 0,
+          zIndex: 10,
+          flexShrink: 0,
+          background: "var(--adv-fill, #f7f9fc)",
+          borderBottom: "1px solid var(--adv-border, #e4e8f0)",
         }}
       >
-        {summary}
-      </button>
-      {/*
-        At 320 the two-line clamp hides most of the summary, and nothing would
-        say it had been truncated — a surface showing part of its scope and
-        claiming none of the omission. Drawn only at the narrowest tier, where
-        the summary genuinely does not fit.
-      */}
-      <p
-        data-el="win-320"
-        style={{
-          display: "none",
-          margin: 0,
-          padding: "0 16px 6px",
-          fontSize: 12,
-          lineHeight: "14px",
-          color: "var(--adv-ink-3, #555d6d)",
-        }}
-      >
-        Scope is shortened at this width. Open it to read every fact in full.
-      </p>
-      <style>{`@media (max-width: 360px){[data-el="win-320"]{display:block!important}}`}</style>
-      <ScopeSheet
-        open={open}
-        onOpenChange={setOpen}
-        facts={facts}
-        pickers={pickers}
-        pickerRefusals={pickerRefusals}
-        returnFocusTo={returnFocusTo}
-      />
-    </div>
+        <button
+          type="button"
+          data-context-bar="compact"
+          data-ctl="live:MOBILE-02 scope-sheet"
+          aria-label={`Scope — Scope details. View all 8 facts. ${summary}`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={(event) => {
+            returnFocusTo.current = event.currentTarget;
+            setOpen(true);
+          }}
+          className="focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--adv-accent)]"
+          style={{
+            width: "100%",
+            textAlign: "left",
+            display: "grid",
+            gap: 3,
+            minHeight: 44,
+            padding: "8px 16px",
+            fontSize: 12,
+            lineHeight: "16px",
+            color: "var(--adv-ink-2, #45526b)",
+            background: "transparent",
+            border: 0,
+            cursor: "pointer",
+          }}
+        >
+          <span style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, color: "var(--adv-ink, #0e1526)" }}>
+            <strong>Scope details</strong>
+            <span data-el="win-320" style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--adv-accent, #2a5fe2)" }}>
+              View all 8 facts <ChevronDown width={14} height={14} aria-hidden="true" />
+            </span>
+          </span>
+          <span style={{ overflowWrap: "anywhere" }}>
+            {identity} · <span data-mobile-scope-qualifications="" style={{ color: warn ? "var(--adv-warn, #b45309)" : "var(--adv-ink-2, #45526b)" }}>{qualifications}</span>
+          </span>
+        </button>
+      </div>
+      {/* This legacy-frame caller reuses a Ledger sheet. Its own portal host
+          must inherit the Ledger tokens; otherwise the scrim and modal surface
+          are transparent over the dashboard when the sheet opens. Scope only
+          the host, not the legacy layout or its other controls. */}
+      <div data-adc-ui="zero-base" style={{ display: "contents" }}>
+        <ZeroBasePortalHost>
+          <ScopeSheet
+            open={open}
+            onOpenChange={setOpen}
+            facts={facts}
+            pickers={pickers}
+            pickerRefusals={pickerRefusals}
+            returnFocusTo={returnFocusTo}
+          />
+        </ZeroBasePortalHost>
+      </div>
+    </>
   );
 }

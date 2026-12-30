@@ -293,6 +293,7 @@ export interface GoogleAdsTrendsResponse {
   meta: {
     complete: boolean;
     incompleteDates: string[];
+    demo?: boolean;
   };
 }
 

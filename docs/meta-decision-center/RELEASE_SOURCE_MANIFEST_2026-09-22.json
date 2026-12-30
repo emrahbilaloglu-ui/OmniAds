@@ -1,5 +1,5 @@
 {
-  "manifestHash": "b8b1f6ce08491ef45d74e043f6cd681f09ddadc1f451f9a485efe0d495faf874",
+  "manifestHash": "860c4251380ccdd6c6a93bb837f794c22169718004eeeaa01bfdfd456474e6f6",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -68,11 +68,11 @@
     },
     {
       "path": "app/(dashboard)/overview/legacy-page.tsx",
-      "sha256": "b80ee745f6f3a86ac9042a3cb68e570eb026601c92973a010843c7d37eb3d45b"
+      "sha256": "c59eeba8b8bdc78455477b8214c6957da5322c58e02323f9f749a1fb12b60158"
     },
     {
       "path": "app/(dashboard)/overview/page.test.tsx",
-      "sha256": "af5fed67b55f389990240923731338ef9167dac7df7054c8dacff76507907d9d"
+      "sha256": "c2f1546f6759750fc59fc1fde201398a8753058fc0c1c357383998f8ef24afc0"
     },
     {
       "path": "app/(dashboard)/platforms/meta/audiences/legacy-page.tsx",
@@ -309,6 +309,14 @@
     {
       "path": "app/api/creatives/share/route.ts",
       "sha256": "6e09321d04492babaee5a20c02764e97dee78b09c0d5613cd0d69c41ac2d609a"
+    },
+    {
+      "path": "app/api/google-ads/trends/route.test.ts",
+      "sha256": "c2606f22753a6ac8bdfbd90e7940a1d5cbb157520409918de032a0060998c56b"
+    },
+    {
+      "path": "app/api/google-ads/trends/route.ts",
+      "sha256": "ea49df2761683036eb051887d45bd7e58b16826240d96de14446e0305a818228"
     },
     {
       "path": "app/api/google-analytics/select-property/route.test.ts",
@@ -640,7 +648,7 @@
     },
     {
       "path": "app/globals.css",
-      "sha256": "8f2914937e36b265dd80e22c2e85c46a46ecdc82626c3453f238b8ac44a69507"
+      "sha256": "2be6cc6f802380363ce21f06da177e850d4618c16b4f0d8fe365eff3b327474c"
     },
     {
       "path": "app/layout.tsx",
@@ -851,6 +859,42 @@
       "sha256": "92ed4248cef97579d32d7da3d551420a924c246596b937fbdc7a1cd55aaa64c1"
     },
     {
+      "path": "components/google-ads/google-ads-dashboard-support.ts",
+      "sha256": "2a3c1f1ea4b1c647155ead0ef1e48f530e98c6d9aed4d5c6e74a17217655411d"
+    },
+    {
+      "path": "components/google-ads/google-overview-exact-adapter.test.ts",
+      "sha256": "74468779c6ffd45dadd1ad43473ec5febc5d134e4a5f39b8e2fbcf65d7fd6444"
+    },
+    {
+      "path": "components/google-ads/google-overview-exact-adapter.ts",
+      "sha256": "8ba8bbd15c5ddb037304225f13ff77ca8c289d9ef2a1fa5dc9a59f88f7f38a5a"
+    },
+    {
+      "path": "components/google-ads/google-overview-exact-model.ts",
+      "sha256": "0893224af4e6df4217b0666cb901d42d8353fba3132507e32d928df6de3bc40f"
+    },
+    {
+      "path": "components/google-ads/GoogleAdsIntelligenceDashboard.test.tsx",
+      "sha256": "a49760061c5e4c1a22e2696d9e9b83d050a8e26f6f50c554d2571b78ce363d9c"
+    },
+    {
+      "path": "components/google-ads/GoogleAdsIntelligenceDashboard.tsx",
+      "sha256": "ed322d585eae31f3c7527fc29b37287a872eb98a8cbf1ff2aa995c80066d8be5"
+    },
+    {
+      "path": "components/google-ads/GoogleOverviewExact.module.css",
+      "sha256": "84fab7a130f6d034162e7cb18b932a2a2cfa350af89f8c0a89c84811728b64df"
+    },
+    {
+      "path": "components/google-ads/GoogleOverviewExact.test.tsx",
+      "sha256": "c1c3f98035f7604d9d760e32d1776081d05b0897f32bfe64fa036b6aa1dbfccc"
+    },
+    {
+      "path": "components/google-ads/GoogleOverviewExact.tsx",
+      "sha256": "716560a58e4981e6cbe1fd550107c5b563eebfc07a41e5282bfd8525bc926961"
+    },
+    {
       "path": "components/integrations/integrations-exact-adapter.test.ts",
       "sha256": "8983fec8113a1659ff3b6f2af6ce869820b3519704bf33e699e52e24a43cd9f2"
     },
@@ -875,12 +919,28 @@
       "sha256": "937750a8f1e2b28216f40e3177c6171efa33f5bd8881d5e5eefc052744a439e6"
     },
     {
+      "path": "components/layout/v2/app-rail.test.tsx",
+      "sha256": "e412fe6cc96c57e1afec87a695475fbc94a185e73352f6527d4e2d3d07b17d43"
+    },
+    {
+      "path": "components/layout/v2/app-rail.tsx",
+      "sha256": "7425234ea9a1902896970201177e2fa3a1ebbfba48c0398f16c8a22401dbe1f7"
+    },
+    {
       "path": "components/layout/v2/app-topbar.test.tsx",
-      "sha256": "65db3cbd4a84cf4f31cd749faf9f7db56e3d60434320b79f31e57dc03550943f"
+      "sha256": "6fd25ad25a5ea0d5da15025cd8f84015d9c67223ab5a0cd615bbddb9dcc8abc2"
     },
     {
       "path": "components/layout/v2/app-topbar.tsx",
-      "sha256": "b49a6056b8c18cff5e8fd5508e27bfbd34a9da2da2446e1daf7c643316a409cd"
+      "sha256": "ebbe889c0153de548f8d04df278640dba44c8a3c006e3cf10dc19f9ac29f9855"
+    },
+    {
+      "path": "components/layout/v2/mobile-scope.test.tsx",
+      "sha256": "1796c06512396f44eb51d215bf59ddaa4dc1465eb04f5c6b9de45b2c3b6ee0c2"
+    },
+    {
+      "path": "components/layout/v2/mobile-scope.tsx",
+      "sha256": "d8f495347ecc6735e3c8a0ae3b7f350b473548f08ea22278a816217911aebe7a"
     },
     {
       "path": "components/meta/decision-center/buyer-language-dom.test.tsx",
@@ -1068,11 +1128,19 @@
     },
     {
       "path": "components/overview/v2/meta-morning-card.test.tsx",
-      "sha256": "d566bf7920add10eafe30341b22e740cec3fc2eba2f632f2e3b39cd6fbe14333"
+      "sha256": "252625c4f5baf2d84f6a49076505aec34816452e2a230d9102a5e97b5259d8f7"
     },
     {
       "path": "components/overview/v2/meta-morning-card.tsx",
-      "sha256": "302699d85074764eb29cfdad65d73fc3ce604cc9e07a6a4a98a90366fcae6054"
+      "sha256": "761466842b516b99ffc1328136454733fec4cabb977dd63514101b5dc812607a"
+    },
+    {
+      "path": "components/overview/v2/overview-layout.test.tsx",
+      "sha256": "4d79e022819fc825bf3e4e9e308dfe69f0226f3629ef0c3a1431cca6cdda67fe"
+    },
+    {
+      "path": "components/overview/v2/overview-layout.tsx",
+      "sha256": "0cb68d7efa3d6a05d64ccf9ac64222a7df46ccd2c2a4c039cb83058cfd50266b"
     },
     {
       "path": "components/overview/v2/platform-card.test.tsx",
@@ -1101,6 +1169,10 @@
     {
       "path": "components/zero-base/manage/manage-views.tsx",
       "sha256": "60cf6b3905a3f2ac87ca495177700b6f1b74174a675c179a45797b878fea3bbd"
+    },
+    {
+      "path": "components/zero-base/primitives/scope-sheet.tsx",
+      "sha256": "8b0fc23951254cc74ca78857791bbf543daa856006117d2430e26b665d3e05b2"
     },
     {
       "path": "components/zero-base/search/search-overlay.test.tsx",

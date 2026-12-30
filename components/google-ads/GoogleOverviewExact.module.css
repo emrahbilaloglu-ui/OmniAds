@@ -295,7 +295,7 @@
   justify-content: center;
   margin-top: 10px;
   color: #68707f;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.4;
   text-align: center;
 }
@@ -303,7 +303,7 @@
 .chartCoverage {
   margin: 4px 0 0;
   color: #68707f;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }

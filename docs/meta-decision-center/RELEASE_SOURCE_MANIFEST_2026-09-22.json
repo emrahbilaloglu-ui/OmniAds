@@ -1,5 +1,5 @@
 {
-  "manifestHash": "fb18f60d853c2a432a2f659a39a3bfdf6037627ef4b4cb191b368b800b5fdef6",
+  "manifestHash": "cd74a0fabfb00c8f488a5a435e90ae044f963ba61b58741453f0c488637b0c9c",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -828,7 +828,7 @@
     },
     {
       "path": "components/google-ads/GoogleOverviewExact.module.css",
-      "sha256": "61aab7e9bf0f4df7c9ec19df995ffd170f82b380a5d9422ab6594674a4459e86"
+      "sha256": "11fc9ded24f8cf874afaef04047e0f10b09cb5ef79bde9566b867c952a413173"
     },
     {
       "path": "components/google-ads/GoogleOverviewExact.test.tsx",

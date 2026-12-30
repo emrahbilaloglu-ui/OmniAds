@@ -19,6 +19,14 @@ import {
   type DecisionOriginIdempotencyReceipt,
   type DecisionOriginSourceDecisionEvidence,
 } from "@/lib/creative-decision-engine/execution-safety";
+import {
+  isNativePublicationActionRefusal,
+  nativePublicationActionGateEnabled,
+  nativePublicationActionRefusalSql,
+  verifyNativePublicationAction,
+  type NativePublicationActionRefusal,
+  type NativePublicationActionScope,
+} from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import { NATIVE_AD_ENGINE_VERSION } from "@/lib/creative-decision-engine/types";
 import {
   hasVerifiedNativeConfigActionEvidence,
@@ -951,6 +959,11 @@ export async function readDecisionOriginSourceDecision(input: {
     SELECT
       snapshot.business_ref_id::text AS business_id,
       snapshot.provider_account_id,
+      snapshot.provider_account_ref_id::text AS provider_account_ref_id,
+      snapshot.job_run_id::text AS job_run_id,
+      to_char(snapshot.as_of_date, 'YYYY-MM-DD') AS as_of_date,
+      snapshot.input_hash::text AS input_hash,
+      snapshot.job_run_id = evaluation.job_run_id AS publication_scope_bound,
       snapshot.decision_entity_type,
       snapshot.decision_entity_id,
       snapshot.ad_id,
@@ -991,6 +1004,11 @@ export async function readDecisionOriginSourceDecision(input: {
   `) as Array<{
     business_id: string | null;
     provider_account_id: string | null;
+    provider_account_ref_id: string | null;
+    job_run_id: string | null;
+    as_of_date: string | null;
+    input_hash: string | null;
+    publication_scope_bound: boolean | null;
     decision_entity_type: string | null;
     decision_entity_id: string | null;
     ad_id: string | null;
@@ -1039,6 +1057,22 @@ export async function readDecisionOriginSourceDecision(input: {
     configAuthorityVerified !== true
       ? null
       : providerActionForNativeAuthorization(row.native_authorized_action);
+  const publicationActionScope = row.publication_scope_bound === true &&
+    row.business_id && row.provider_account_id && row.provider_account_ref_id && row.as_of_date && row.job_run_id &&
+    row.snapshot_id && row.evaluation_id && row.ad_id && row.input_hash && row.decision_hash
+    ? {
+        businessId: row.business_id,
+        providerAccountRefId: row.provider_account_ref_id,
+        providerAccountId: row.provider_account_id,
+        asOfDate: row.as_of_date,
+        jobRunId: row.job_run_id,
+        snapshotId: row.snapshot_id,
+        evaluationId: row.evaluation_id,
+        adId: row.ad_id,
+        inputHash: row.input_hash,
+        decisionHash: row.decision_hash,
+      }
+    : undefined;
   return {
     found: true,
     businessId: row.business_id,
@@ -1058,8 +1092,44 @@ export async function readDecisionOriginSourceDecision(input: {
     explicitAuthorizedAction,
     configAuthorityVerified,
     computedAt: row.computed_at,
+    ...(publicationActionScope ? { publicationActionScope } : {}),
   };
 }
+
+export async function verifyDecisionOriginActionPublication(input: {
+  request: DecisionOriginAdExecutionRequest;
+  sourceDecision?: DecisionOriginSourceDecisionEvidence;
+}): Promise<{ refusal: NativePublicationActionRefusal | null; scope?: NativePublicationActionScope }> {
+  const { request } = input;
+  try {
+    const source = input.sourceDecision ?? await readDecisionOriginSourceDecision({
+      snapshotId: request.snapshotId,
+      evaluationId: request.evaluationId,
+    });
+    const scope = source.publicationActionScope;
+    if (!source.found || !scope || source.engineVersion !== request.engineVersion ||
+      source.decisionEntityType !== "ad" || source.decisionEntityId !== request.adId || source.creativeId !== request.creativeId ||
+      scope.businessId !== request.businessId || scope.providerAccountId !== request.providerAccountId ||
+      scope.adId !== request.adId || scope.snapshotId !== request.snapshotId || scope.evaluationId !== request.evaluationId ||
+      scope.decisionHash !== request.decisionHash) {
+      return { refusal: "native_publication_lineage_mismatch" };
+    }
+    const refusal = await verifyNativePublicationAction(getDb(), scope);
+    return refusal ? { refusal } : { refusal: null, scope };
+  } catch {
+    return { refusal: "native_publication_unavailable" };
+  }
+}
+
+export class DecisionOriginPublicationClaimError extends Error {
+  constructor(readonly code: NativePublicationActionRefusal) {
+    super("The selected Meta publication could not authorize this decision action.");
+    this.name = "DecisionOriginPublicationClaimError";
+  }
+}
+
+export const isDecisionOriginPublicationClaimError = (error: unknown): error is DecisionOriginPublicationClaimError =>
+  error instanceof DecisionOriginPublicationClaimError;
 
 export function decisionOriginIdempotencyReceiptFromLog(
   row: MetaAdsActionLogRow,
@@ -1737,8 +1807,48 @@ export async function createMetaLaunchActivationActionClaim(
   return result;
 }
 
-export const CREATE_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY = `
-WITH source_lineage AS (
+function createDecisionOriginMetaAdsActionLogSql(requirePublication: boolean): string {
+  const checkedLineage = requirePublication ? `,
+    snapshot.job_run_id,
+    snapshot.input_hash,
+    ${nativePublicationActionRefusalSql({
+      businessId: "snapshot.business_ref_id",
+      providerAccountId: "snapshot.provider_account_id",
+      providerAccountRefId: "snapshot.provider_account_ref_id",
+      asOfDate: "snapshot.as_of_date",
+      jobRunId: "snapshot.job_run_id",
+      snapshotId: "snapshot.id",
+      evaluationId: "evaluation.id",
+      adId: "snapshot.ad_id",
+      inputHash: "snapshot.input_hash",
+      decisionHash: "snapshot.decision_hash",
+    })} AS publication_refusal` : "";
+  const exactPublicationLineage = requirePublication ? `
+    AND snapshot.provider_account_ref_id = episode.provider_account_ref_id
+    AND evaluation.provider_account_ref_id = snapshot.provider_account_ref_id
+    AND evaluation.business_id = snapshot.business_id
+    AND evaluation.job_run_id = snapshot.job_run_id
+    AND snapshot.creative_id = $13
+    AND evaluation.creative_id = $13
+    AND episode.creative_id = $13` : "";
+  const publicationClaimCheck = requirePublication ? `, publication_claim_check AS (
+  SELECT CASE WHEN count(*) = 1 THEN max(publication_refusal)
+    ELSE 'native_publication_lineage_mismatch' END AS refusal FROM source_lineage
+), inserted AS (` : "";
+  const permittedClaims = requirePublication ? `
+CROSS JOIN publication_claim_check
+WHERE publication_claim_check.refusal IS NULL` : "";
+  const claimResult = requirePublication ? `
+)
+SELECT (SELECT to_jsonb(candidate) FROM inserted candidate) AS log, refusal AS publication_refusal
+FROM publication_claim_check` : "";
+  const payloadSql = requirePublication ? `$10::jsonb || jsonb_build_object(
+    'source_job_run_id', source_lineage.job_run_id::text,
+    'source_input_hash', source_lineage.input_hash::text,
+    'source_provider_account_ref_id', source_lineage.provider_account_ref_id::text
+  )` : "$10::jsonb";
+  return `
+WITH source_lineage AS ${requirePublication ? "MATERIALIZED " : ""}(
   SELECT
     episode.episode_key,
     episode.business_ref_id,
@@ -1749,7 +1859,7 @@ WITH source_lineage AS (
     episode.decision_snapshot_id,
     episode.evaluation_id,
     episode.engine_version,
-    episode.decision_hash
+    episode.decision_hash${checkedLineage}
   FROM engine_v3_ad_recommendation_episodes episode
   INNER JOIN engine_v3_ad_decision_snapshots_daily snapshot
     ON snapshot.id = episode.decision_snapshot_id
@@ -1794,8 +1904,8 @@ WITH source_lineage AS (
       WHEN 'resume' THEN 'scale'
       ELSE NULL
     END
-    AND ${nativeConfigActionAuthoritySql("snapshot")}
-)
+    AND ${nativeConfigActionAuthoritySql("snapshot")}${exactPublicationLineage}
+)${publicationClaimCheck}
 INSERT INTO meta_ads_action_log (
   business_id, ad_id, creative_id, action, source, requested_by,
   payload_request, status, decision_contract_version,
@@ -1806,18 +1916,22 @@ INSERT INTO meta_ads_action_log (
 SELECT
   source_lineage.business_ref_id, source_lineage.ad_id,
   source_lineage.creative_id, $8, 'decision_origin', $9::uuid,
-  $10::jsonb, 'pending', '${DECISION_ORIGIN_AD_EXECUTION_CONTRACT_VERSION}',
+  ${payloadSql}, 'pending', '${DECISION_ORIGIN_AD_EXECUTION_CONTRACT_VERSION}',
   source_lineage.provider_account_ref_id,
   source_lineage.provider_account_id, source_lineage.episode_key,
   source_lineage.decision_snapshot_id, source_lineage.evaluation_id,
   source_lineage.engine_version, source_lineage.decision_hash,
   $11, $12::boolean, false
-FROM source_lineage
+FROM source_lineage${permittedClaims}
 ON CONFLICT (business_id, idempotency_key)
   WHERE source = 'decision_origin'
 DO NOTHING
-RETURNING *
+RETURNING *${claimResult}
 `;
+}
+
+export const CREATE_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY = createDecisionOriginMetaAdsActionLogSql(false);
+export const CREATE_PUBLICATION_GUARDED_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY = createDecisionOriginMetaAdsActionLogSql(true);
 
 export const LOCK_META_AD_STATUS_ACTION_CLAIM_QUERY = `
 SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
@@ -4171,24 +4285,27 @@ async function insertDecisionOriginMetaAdsActionLog(input: {
     dry_run: input.request.dryRun === true,
   };
   const sql = getDb();
-  const rows = await sql.query<MetaAdsActionLogDbRow>(
-    CREATE_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY,
-    [
-      input.request.businessId,
-      input.request.providerAccountId,
-      input.request.adId,
-      input.request.snapshotId,
-      input.request.evaluationId,
-      input.request.engineVersion,
-      input.request.decisionHash,
-      input.request.action,
-      input.requestedBy ?? null,
-      JSON.stringify(payloadRequest),
-      input.request.idempotencyKey,
-      input.request.dryRun === true,
-    ],
-  );
-  const row = rows[0];
+  const requirePublication = nativePublicationActionGateEnabled();
+  const params = [
+    input.request.businessId,
+    input.request.providerAccountId,
+    input.request.adId,
+    input.request.snapshotId,
+    input.request.evaluationId,
+    input.request.engineVersion,
+    input.request.decisionHash,
+    input.request.action,
+    input.requestedBy ?? null,
+    JSON.stringify(payloadRequest),
+    input.request.idempotencyKey,
+    input.request.dryRun === true,
+  ];
+  const [publicationClaim] = requirePublication
+    ? await sql.query<{ log: MetaAdsActionLogDbRow | null; publication_refusal: unknown }>(
+        CREATE_PUBLICATION_GUARDED_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY, [...params, input.request.creativeId])
+    : [];
+  const row = requirePublication ? publicationClaim?.log
+    : (await sql.query<MetaAdsActionLogDbRow>(CREATE_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY, params))[0];
   if (row) return mapActionLogRow(row);
 
   const existing = await findDecisionOriginActionLogByIdempotency({
@@ -4202,6 +4319,12 @@ async function insertDecisionOriginMetaAdsActionLog(input: {
       );
     }
     return { ...existing, idempotentReplay: true };
+  }
+  if (requirePublication) {
+    const refusal = publicationClaim?.publication_refusal;
+    throw new DecisionOriginPublicationClaimError(
+      isNativePublicationActionRefusal(refusal) ? refusal : "native_publication_unavailable",
+    );
   }
   throw new Error(
     "Decision-origin log creation found no exact authorized native ad episode.",

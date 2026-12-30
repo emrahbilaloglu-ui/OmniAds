@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WorkspaceContextProvider } from "@/components/workspace/workspace-context-provider";
 import type { WorkspaceContextEnvelope } from "@/lib/workspace/workspace-context";
+import { SYNC_AGE_UNKNOWN_LABEL } from "@/lib/provider-sync-vocabulary";
 
 const state = vi.hoisted(() => ({
   pathname: "/c/business_A/meta/decisions",
@@ -250,7 +251,7 @@ describe("business-scoped Dashboard v2 topbar", () => {
     { tone: "fresh", label: "Synced 12m ago", freshnessState: "ready" },
     { tone: "attention", label: "Sync needs attention", freshnessState: "partial" },
     { tone: "syncing", label: "Syncing now", freshnessState: "refreshing" },
-    { tone: "unknown", label: "Sync age unknown", freshnessState: "unknown" },
+    { tone: "unknown", label: SYNC_AGE_UNKNOWN_LABEL, freshnessState: "unknown" },
   ])("retains the $freshnessState freshness words as primary narrow-screen evidence", (sync) => {
     state.sync = sync;
     renderTopbar();

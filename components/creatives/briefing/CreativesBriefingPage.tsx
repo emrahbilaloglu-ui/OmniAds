@@ -79,6 +79,7 @@ import {
   type BriefingToast,
 } from "@/components/creatives/briefing/action-handlers";
 import {
+  getBriefingCanonicalNativeActionAuthority,
   hasBriefingCanonicalNativeActionAuthority,
 } from "@/components/creatives/briefing/action-authority";
 import {
@@ -98,6 +99,7 @@ import {
 import type {
   BriefingActionItem,
   BriefingAggregateSuppressionTrace,
+  BriefingCanonicalInventorySource,
   BriefingCreativeCard,
   BriefingLaneSummary,
   BriefingRollupItem,
@@ -195,10 +197,9 @@ const SPARSE_ACTION_MIN_COUNT = 3;
 const SPARSE_ACTION_MIN_WATCHING_COUNT = 10;
 const SPARSE_ACTION_MAX_VISIBLE_SHARE = 0.1;
 
-interface EvidenceDrawerState {
-  open: boolean;
-  card: BriefingCreativeCard | null;
-}
+type EvidenceDrawerState =
+  | { open: false }
+  | { open: true; businessId: string; card: BriefingCreativeCard; publicationGate: boolean };
 
 interface SectionErrorBoundaryProps {
   title: string;
@@ -282,8 +283,47 @@ const CLOSED_COMPARE_DRAWER_STATE: CompareDrawerState = {
 
 const CLOSED_EVIDENCE_DRAWER_STATE: EvidenceDrawerState = {
   open: false,
-  card: null,
 };
+
+export function selectedBriefingEvidence(input: {
+  selection: EvidenceDrawerState;
+  businessId: string;
+  inventory?: BriefingCanonicalInventorySource | null;
+  currentCards: readonly BriefingCreativeCard[];
+  awaitingCurrentSource?: boolean;
+}): { card: BriefingCreativeCard | null; cutAvailable: boolean } {
+  const { selection, businessId, inventory, currentCards, awaitingCurrentSource } = input;
+  if (!selection.open || selection.businessId !== businessId) {
+    return { card: null, cutAvailable: false };
+  }
+  const card = selection.card;
+  if (!selection.publicationGate && !inventory?.publicationReadGateEnabled) {
+    return { card, cutAvailable: true };
+  }
+  const clicked = getBriefingCanonicalNativeActionAuthority(card);
+  const proof = clicked?.decision.sourceAuthority;
+  if (awaitingCurrentSource || inventory?.publicationReadGateEnabled !== true ||
+    inventory.status !== "available" || clicked?.action !== "cut" || !proof ||
+    inventory.generation?.jobRunId !== proof.jobRunId ||
+    inventory.generation.providerAccountRefId !== proof.providerAccountRefId ||
+    inventory.generation.asOfDate !== clicked.decision.sourceDecision.snapshotAsOf) {
+    return { card, cutAvailable: false };
+  }
+
+  const matchingAds = currentCards.filter(({ canonicalDecision }) =>
+    canonicalDecision?.adId === proof.realAdId &&
+    canonicalDecision.sourceAuthority?.providerAccountId === proof.providerAccountId,
+  );
+  const current = matchingAds.length === 1
+    ? getBriefingCanonicalNativeActionAuthority(matchingAds[0]!)
+    : null;
+  const latest = current?.decision.sourceAuthority;
+  return { card, cutAvailable: current?.action === "cut" &&
+    latest?.providerAccountRefId === proof.providerAccountRefId && latest.jobRunId === proof.jobRunId &&
+    latest.snapshotId === proof.snapshotId && latest.evaluationId === proof.evaluationId &&
+    latest.engineVersion === proof.engineVersion && latest.inputHash === proof.inputHash &&
+    latest.decisionHash === proof.decisionHash };
+}
 
 function workspaceModeFromTab(value: string | null | undefined): WorkspaceMode {
   return value === "library" ? "library" : "briefing";
@@ -1831,9 +1871,14 @@ export function CreativesBriefingPage() {
   const pageStyle = {
     "--briefing-bulk-top": trackingAnomalyActive ? "112px" : "96px",
   } as CSSProperties;
-  const activeEvidenceCard = evidenceDrawerState.open
-    ? evidenceDrawerState.card
-    : null;
+  const briefingInventory = normalizedBriefingData?.source?.canonicalDecisionInventory;
+  const { card: activeEvidenceCard, cutAvailable: activeEvidenceCutAvailable } = selectedBriefingEvidence({
+    selection: evidenceDrawerState,
+    businessId,
+    inventory: briefingInventory,
+    currentCards: evidenceDrawerState.open ? [...actionCards, ...watchingItems, ...healthyItems] : [],
+    awaitingCurrentSource: briefingQuery.isFetching || briefingQuery.isError,
+  });
   const activeEvidenceCardId = activeEvidenceCard ? cardId(activeEvidenceCard) : null;
   const launchpadOverlayItem = launchpadOverlayState.card
     ? buildLaunchpadOverlayItem(launchpadOverlayState.card)
@@ -1924,8 +1969,8 @@ export function CreativesBriefingPage() {
 
   const handleEvidenceOpen = useCallback((card: BriefingCreativeCard) => {
     setCompareDrawerState(CLOSED_COMPARE_DRAWER_STATE);
-    setEvidenceDrawerState({ open: true, card });
-  }, []);
+    setEvidenceDrawerState({ open: true, card, businessId, publicationGate: briefingInventory?.publicationReadGateEnabled === true });
+  }, [businessId, briefingInventory?.publicationReadGateEnabled]);
 
   const handleLaunchpadOpen = useCallback((payload: LaunchpadOpenPayload) => {
     setEvidenceDrawerState(CLOSED_EVIDENCE_DRAWER_STATE);
@@ -2627,6 +2672,7 @@ export function CreativesBriefingPage() {
         businessId={businessId}
         deferred={activeEvidenceCard ? deferState.isDeferred(getCreativeScopeId(activeEvidenceCard)) : false}
         cutPending={activeEvidenceCardId ? cutPendingIds.has(activeEvidenceCardId) : false}
+        cutAvailable={activeEvidenceCutAvailable}
         onClose={() => setEvidenceDrawerState(CLOSED_EVIDENCE_DRAWER_STATE)}
         onCut={handleCutRequest}
         onDefer={handleDefer}

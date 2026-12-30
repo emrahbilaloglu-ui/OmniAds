@@ -10,6 +10,7 @@ import {
   createMetaAdsActionLog,
   decisionOriginIdempotencyReceiptFromLog,
   findUnresolvedMetaAdStatusActionLog,
+  isDecisionOriginPublicationClaimError,
   markDecisionOriginActionReconciliationRequired,
   appendManualMetaAdStatusMutationAttemptCompleted,
   appendManualMetaAdStatusMutationAttemptStarted,
@@ -44,6 +45,11 @@ import {
   type ManualMetaAdStatusReconciliationResult,
 } from "@/lib/meta/manual-ad-status-reconciliation";
 import { runServerDecisionOriginAdActionPreflight } from "@/lib/meta/decision-origin-action-preflight";
+import {
+  isNativePublicationActionRefusal,
+  nativePublicationActionGateEnabled,
+  type NativePublicationActionScope,
+} from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import {
   evaluateManualMetaAdStatusPreflight,
   metaAdStatusActionClaimConflict,
@@ -1655,12 +1661,23 @@ export async function POST(request: NextRequest) {
             payloadRequest,
           });
     } catch (error) {
+      const publicationRefusal = ad.decisionOriginRequest && nativePublicationActionGateEnabled() &&
+        isDecisionOriginPublicationClaimError(error) ? error.code : null;
       const conflict = metaAdStatusActionClaimConflict(error);
       const cleanupFailed = await abortPreparedClaims({
-        code: conflict?.code ?? "bulk_action_claim_unavailable",
+        code: publicationRefusal ?? conflict?.code ?? "bulk_action_claim_unavailable",
         message:
           "Bulk execution stopped before provider mutation because an exact durable claim could not be created.",
       });
+      if (publicationRefusal) {
+        return jsonError(cleanupFailed || publicationRefusal === "native_publication_unavailable" ? 503 : 409,
+          publicationRefusal, "At least one selected Meta publication no longer authorizes the bulk claim.", {
+            blockers: [{ adId: ad.adId, code: publicationRefusal }],
+            providerWriteAttempted: false,
+            retryAllowed: false,
+            ...(cleanupFailed ? { reconciliationRequired: true } : {}),
+          });
+      }
       if (conflict) {
         return jsonError(
           cleanupFailed ? 503 : 409,
@@ -2160,6 +2177,7 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
+      let publicationActionScope: NativePublicationActionScope | undefined;
       if (ad.decisionOriginRequest && !ad.dryRun) {
         const request = ad.decisionOriginRequest;
         const freshPreflight =
@@ -2268,11 +2286,13 @@ export async function POST(request: NextRequest) {
               "decision_preflight_unavailable",
               "kill_switch_state_unavailable",
               "reconciliation_state_unavailable",
+              "native_publication_unavailable",
             ].includes(blockerCode);
           haltedHttpStatus =
             cleanupFailed || unavailable ? 503 : 409;
           break;
         }
+        publicationActionScope = freshPreflight.publicationActionScope;
       }
 
       const startedAt = Date.now();
@@ -2462,24 +2482,17 @@ export async function POST(request: NextRequest) {
       try {
         currentProviderMutationMayHaveStarted =
           !ad.dryRun && !beforeManualMutationAttempt;
-        result =
-          action === "pause"
-            ? ad.dryRun
-              ? await pauseAd(ctx, resolvedAdId, { dryRun: true })
-              : beforeManualMutationAttempt
-                ? await pauseAd(ctx, resolvedAdId, {
-                    beforeMutationAttempt:
-                      beforeManualMutationAttempt,
-                  })
-                : await pauseAd(ctx, resolvedAdId)
-            : ad.dryRun
-              ? await resumeAd(ctx, resolvedAdId, { dryRun: true })
-              : beforeManualMutationAttempt
-                ? await resumeAd(ctx, resolvedAdId, {
-                    beforeMutationAttempt:
-                      beforeManualMutationAttempt,
-                  })
-                : await resumeAd(ctx, resolvedAdId);
+        const write = action === "pause" ? pauseAd : resumeAd;
+        const nativePublication = ad.decisionOriginRequest && nativePublicationActionGateEnabled()
+          ? { request: ad.decisionOriginRequest, scope: publicationActionScope }
+          : undefined;
+        result = ad.dryRun
+          ? await write(ctx, resolvedAdId, { dryRun: true })
+          : nativePublication
+            ? await write(ctx, resolvedAdId, { nativePublication })
+            : beforeManualMutationAttempt
+              ? await write(ctx, resolvedAdId, { beforeMutationAttempt: beforeManualMutationAttempt })
+              : await write(ctx, resolvedAdId);
       } catch (providerError) {
         const providerErrorMessage = sanitizeErrorMessage(providerError);
         const providerErrorCode = "provider_write_unexpected_exception";
@@ -3112,6 +3125,10 @@ export async function POST(request: NextRequest) {
           };
           break;
         }
+        const publicationRefusalMetadata = ad.decisionOriginRequest &&
+          isNativePublicationActionRefusal(result.error.code) && result.providerMutationAttempted === false
+          ? { retryAllowed: false as const, providerWriteAttempted: false as const }
+          : null;
         if (ad.decisionOriginRequest) {
           let completionError: unknown = null;
           for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -3121,7 +3138,7 @@ export async function POST(request: NextRequest) {
                 durationMs: failureDurationMs,
                 result,
                 decisionOrigin: true,
-                dryRun: true,
+                dryRun: ad.dryRun,
               });
               completionError = null;
               break;
@@ -3159,6 +3176,7 @@ export async function POST(request: NextRequest) {
                 outcome,
                 markerPersisted: Boolean(marker),
               }),
+              ...publicationRefusalMetadata,
             };
             results.push({
               inputAdId: ad.adId,
@@ -3270,6 +3288,7 @@ export async function POST(request: NextRequest) {
             ? { retryAllowed: false as const }
             : {}),
           ...manualReconciliationMetadata,
+          ...publicationRefusalMetadata,
           error: result.error,
         });
         steps.push({
@@ -3290,6 +3309,7 @@ export async function POST(request: NextRequest) {
             ? { retryAllowed: false as const }
             : {}),
           ...manualReconciliationMetadata,
+          ...publicationRefusalMetadata,
           error: result.error,
         });
         // D065: every just-in-time item failure stops the remaining chain.
@@ -3298,8 +3318,11 @@ export async function POST(request: NextRequest) {
         haltedReason = {
           ...result.error,
           ...manualReconciliationMetadata,
+          ...publicationRefusalMetadata,
         };
-        if (
+        if (publicationRefusalMetadata) {
+          haltedHttpStatus = result.error.code === "native_publication_unavailable" ? 503 : 409;
+        } else if (
           !ad.decisionOriginRequest &&
           !ad.dryRun &&
           status === "silent_failure"

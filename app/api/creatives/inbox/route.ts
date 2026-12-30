@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import type { BriefingCreativeCard } from "@/components/creatives/briefing/types";
+import { nativePublicationReadGateEnabled } from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import {
   BRIEFING_CACHE_MAX_ENTRIES,
   BRIEFING_CACHE_TTL_MS,
@@ -94,17 +95,18 @@ function setBriefingCache(key: string, result: BriefingReadResult) {
 async function readBusinessBriefing(input: {
   request: NextRequest;
   businessId: string;
+  cacheBriefing: boolean;
 }): Promise<BriefingReadResult> {
-  const cacheKey = briefingCacheKey(input);
-  const cached = briefingCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    // Best-effort, per-process LRU cache. It reduces repeated read-only inbox
-    // fanout but is not an authoritative decision source.
-    briefingCache.delete(cacheKey);
-    briefingCache.set(cacheKey, cached);
-    return { ...cached.result, cacheHit: true };
+  const cacheKey = input.cacheBriefing ? briefingCacheKey(input) : null;
+  if (cacheKey) {
+    const cached = briefingCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      briefingCache.delete(cacheKey);
+      briefingCache.set(cacheKey, cached);
+      return { ...cached.result, cacheHit: true };
+    }
+    if (cached) briefingCache.delete(cacheKey);
   }
-  if (cached) briefingCache.delete(cacheKey);
 
   const url = new URL("/api/creatives/briefing", internalBriefingOrigin());
   url.searchParams.set("businessId", input.businessId);
@@ -163,7 +165,7 @@ async function readBusinessBriefing(input: {
     })),
     cacheHit: false,
   };
-  setBriefingCache(cacheKey, result);
+  if (cacheKey) setBriefingCache(cacheKey, result);
   return result;
 }
 
@@ -179,11 +181,14 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  // Re-run Briefing's publication check for every business in an enforced read.
+  const cacheBriefing = !nativePublicationReadGateEnabled();
   const results = await Promise.all(
     businessIds.map((businessId) =>
       readBusinessBriefing({
         request,
         businessId,
+        cacheBriefing,
       }),
     ),
   );
@@ -216,7 +221,7 @@ export async function GET(request: NextRequest) {
       cache: {
         hits: results.filter((result) => result.cacheHit).length,
         misses: results.filter((result) => !result.cacheHit).length,
-        entries: briefingCache.size,
+        entries: cacheBriefing ? briefingCache.size : 0,
         ttlMs: BRIEFING_CACHE_TTL_MS,
         maxEntries: BRIEFING_CACHE_MAX_ENTRIES,
       },

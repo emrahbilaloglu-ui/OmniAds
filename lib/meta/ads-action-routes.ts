@@ -26,6 +26,7 @@ import {
   decisionOriginIdempotencyReceiptFromLog,
   findUnresolvedDecisionOriginPendingAction,
   hasRecentPendingMetaAdsAction,
+  isDecisionOriginPublicationClaimError,
   listRecentMetaAdsActionLogs,
   markDecisionOriginActionReconciliationRequired,
   resolveExactMetaAdActionTarget,
@@ -40,6 +41,11 @@ import {
   type ManualMetaProviderMutationAttemptReceipt,
 } from "@/lib/meta/ads-action-log";
 import { runServerDecisionOriginAdActionPreflight } from "@/lib/meta/decision-origin-action-preflight";
+import {
+  isNativePublicationActionRefusal,
+  nativePublicationActionGateEnabled,
+  type NativePublicationActionScope,
+} from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import { reconcileManualMetaAdStatusBlocker } from "@/lib/meta/manual-ad-status-reconciliation";
 import {
   DECISION_ORIGIN_AD_EXECUTION_CONTRACT_VERSION,
@@ -57,6 +63,7 @@ import {
   resumeAd,
   type MetaAdExecutionStateRead,
   type MetaAdStatusMutationBaseline,
+  type MetaAdStatusWriteOptions,
   type MetaAdStatusWriteSuccess,
   type MetaAdsWriteContext,
   type MetaAdsWriteFailure,
@@ -677,6 +684,7 @@ function decisionOriginReplayResponse(input: {
             : null,
       duplicate: true,
       receipt: input.receipt,
+      ...(nativePublicationActionGateEnabled() ? { providerWriteAttempted: false } : {}),
       ...(reconciliationRequired
         ? {
             reconciliationRequired: true,
@@ -795,6 +803,7 @@ function decisionOriginPreflightStatus(errorCode: string | null) {
   if (
     errorCode === "kill_switch_engaged" ||
     errorCode === "kill_switch_state_unavailable" ||
+    errorCode === "native_publication_unavailable" ||
     errorCode === "current_ad_state_unverified" ||
     errorCode === "current_hierarchy_state_unverified" ||
     errorCode === "current_ad_state_stale"
@@ -1489,7 +1498,10 @@ export async function handleMetaAdStatusAction(
   request: NextRequest,
   context: RouteParams,
   action: Extract<MetaAdsActionKind, "pause" | "resume">,
-  executionHooks: { beforeMutationAttempt?: () => Promise<void> } = {},
+  executionHooks: {
+    beforeMutationAttempt?: () => Promise<void>;
+    expectedNativePublication?: NonNullable<MetaAdStatusWriteOptions["nativePublication"]>["expected"];
+  } = {},
 ) {
   const { adId: rawAdId } = await context.params;
   const inputAdId = rawAdId?.trim() ?? "";
@@ -1555,6 +1567,12 @@ export async function handleMetaAdStatusAction(
           payloadRequest,
         });
   } catch (error) {
+    if (prepared.decisionOriginRequest && nativePublicationActionGateEnabled() &&
+      isDecisionOriginPublicationClaimError(error)) {
+      return jsonError(decisionOriginPreflightStatus(error.code), error.code,
+        "The selected Meta publication no longer authorizes this claim.",
+        { providerWriteAttempted: false, retryAllowed: false });
+    }
     const conflict = metaAdStatusActionClaimConflict(error);
     if (conflict) {
       return metaAdStatusActionClaimConflictResponse({
@@ -1651,6 +1669,7 @@ export async function handleMetaAdStatusAction(
     }
   }
 
+  let publicationActionScope: NativePublicationActionScope | undefined;
   if (prepared.decisionOriginRequest) {
     let postClaimPreflight;
     try {
@@ -1730,6 +1749,9 @@ export async function handleMetaAdStatusAction(
         { blockers: postClaimPreflight.blockers },
       );
     }
+    if ("publicationActionScope" in postClaimPreflight) {
+      publicationActionScope = postClaimPreflight.publicationActionScope;
+    }
   }
 
   let manualMutationAttemptStarted: ManualMetaAdStatusMutationAttemptEvent | null =
@@ -1796,6 +1818,13 @@ export async function handleMetaAdStatusAction(
           await executionHooks.beforeMutationAttempt!();
         }
       : undefined);
+  const writeOptions: MetaAdStatusWriteOptions = {
+    ...(beforeProviderMutationAttempt ? { beforeMutationAttempt: beforeProviderMutationAttempt } : {}),
+    ...(prepared.decisionOriginRequest && nativePublicationActionGateEnabled()
+      ? { nativePublication: { request: prepared.decisionOriginRequest, scope: publicationActionScope,
+          expected: executionHooks.expectedNativePublication } }
+      : {}),
+  };
 
   const startedAt = Date.now();
   try {
@@ -1803,22 +1832,10 @@ export async function handleMetaAdStatusAction(
       action === "pause"
         ? dryRunFromBody(body)
           ? await pauseAd(prepared.ctx, resolvedAdId, { dryRun: true })
-          : await pauseAd(
-              prepared.ctx,
-              resolvedAdId,
-              beforeProviderMutationAttempt
-                ? { beforeMutationAttempt: beforeProviderMutationAttempt }
-                : {},
-            )
+          : await pauseAd(prepared.ctx, resolvedAdId, writeOptions)
         : dryRunFromBody(body)
           ? await resumeAd(prepared.ctx, resolvedAdId, { dryRun: true })
-          : await resumeAd(
-              prepared.ctx,
-              resolvedAdId,
-              beforeProviderMutationAttempt
-                ? { beforeMutationAttempt: beforeProviderMutationAttempt }
-                : {},
-            );
+          : await resumeAd(prepared.ctx, resolvedAdId, writeOptions);
 
     if (
       !result.ok &&
@@ -2049,6 +2066,8 @@ export async function handleMetaAdStatusAction(
                 message:
                   "Provider-safe terminal persistence failed twice; the action remains pending for reconciliation without another provider write.",
               },
+              ...(result.providerMutationAttempted === false && isNativePublicationActionRefusal(result.error.code)
+                ? { providerWriteAttempted: false } : {}),
               reconciliationOutcome: outcome,
               ...reconciliationResponseMetadata({
                 outcome,
@@ -2092,6 +2111,8 @@ export async function handleMetaAdStatusAction(
           );
         }
       }
+      const publicationRefused = prepared.decisionOriginRequest !== null &&
+        isNativePublicationActionRefusal(result.error.code) && result.providerMutationAttempted === false;
       return NextResponse.json(
         {
           ok: false,
@@ -2100,15 +2121,17 @@ export async function handleMetaAdStatusAction(
           providerOutcome: result.providerOutcome ?? null,
           mutationAttempt: result.mutationAttempt ?? null,
           retryAllowed:
-            isProviderOutcomeAmbiguous(result) ||
+            publicationRefused || isProviderOutcomeAmbiguous(result) ||
             hasSuccessfulMetaProviderMutationAttempt(result)
               ? false
               : null,
+          ...(publicationRefused ? { providerWriteAttempted: false } : {}),
           ...(!prepared.decisionOriginRequest
             ? manualTerminalReconciliationMetadata(result, dryRun)
             : {}),
         },
-        { status: result.error.code === "kill_switch_engaged" ? 503 : 502 },
+        { status: publicationRefused ? decisionOriginPreflightStatus(result.error.code)
+          : result.error.code === "kill_switch_engaged" ? 503 : 502 },
       );
     }
 

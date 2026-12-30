@@ -1,5 +1,5 @@
 {
-  "manifestHash": "0edf4a489f58a851b2fbf0a7a648460ac258d2bff0afc0dc707c7584daaf95de",
+  "manifestHash": "c229b76bdd5919c5d1a870a8033d460686a7b413304f866fe36ace3402c12ac6",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -264,23 +264,39 @@
     },
     {
       "path": "app/api/creatives/briefing/route.test.ts",
-      "sha256": "9cde22ae04c12150639ca6e83113b41985cdfd630509c567f5aa9687c87d4957"
+      "sha256": "6569e490bca08a43f2f7d9b26e1410aa060f5afa24d8bfe30e9073597205877f"
     },
     {
       "path": "app/api/creatives/briefing/route.ts",
-      "sha256": "935e72af4ba5efed59386b858ad91aa5ea234a7faac18dd93fb765ac75526353"
+      "sha256": "0be076158b19cfee007062755a772977a76a4d80ecd55e9cfcab57a1d26729eb"
     },
     {
       "path": "app/api/creatives/decision-engine-v3/evidence/route.db.test.ts",
-      "sha256": "64191924c1ff088901f160bb03692a61826b24700d8da42a02df5fddfbc02a69"
+      "sha256": "a5f8ff0f06e98f55c05025bd4e50941278a6092114da010987baead662889a83"
     },
     {
       "path": "app/api/creatives/decision-engine-v3/evidence/route.test.ts",
-      "sha256": "f2ba8475001b94554e8a900385abf3207ac3079b30af4c25782a9140364d075a"
+      "sha256": "c0f242fc8a41aa1ecb69f1d6b7dc19eeb660397ff6303f0eb8bb7c8826fd4cc6"
     },
     {
       "path": "app/api/creatives/decision-engine-v3/evidence/route.ts",
-      "sha256": "af192d98516a9940440d43631b0585b773fe967f99d252ab70d63f1797368395"
+      "sha256": "80db4a07a8aa1897519ef34231c563f6819e66d1350e2a62d9a5b2249fd0fd65"
+    },
+    {
+      "path": "app/api/creatives/decision-engine-v3/route.test.ts",
+      "sha256": "4e3d6034345ec31c0ce3e9951d17aa8f7986d2950aab668171cd6a5ca17b00d8"
+    },
+    {
+      "path": "app/api/creatives/decision-engine-v3/route.ts",
+      "sha256": "a45c6babd885656a2344b264272fd810879c881a0cad1b0c16ef645823f897bd"
+    },
+    {
+      "path": "app/api/creatives/inbox/route.test.ts",
+      "sha256": "c73c902d7d01d13806f54f1911c0d938254e8a98f24d451cde0c6d1c51f81575"
+    },
+    {
+      "path": "app/api/creatives/inbox/route.ts",
+      "sha256": "4023a176878f6965eee40233f1dba326e28a8108a0021c5a61f70bec06b39c0a"
     },
     {
       "path": "app/api/creatives/share/[token]/route.ts",
@@ -315,6 +331,14 @@
       "sha256": "4c86bffe931782003919fec28c1c4b91cc308223fb078c8fd7a07c564c5e1e12"
     },
     {
+      "path": "app/api/launchpad/meta/bulk-ad-status/route.test.ts",
+      "sha256": "807ed8f260b9feb86242f7b388d7bce98494d7a082f0381e35cdd3bb02117a1b"
+    },
+    {
+      "path": "app/api/launchpad/meta/bulk-ad-status/route.ts",
+      "sha256": "186953fbb365085bc33090e7bdf47d0ef242fc2ea9bb2a2d466e7c5792d0e474"
+    },
+    {
       "path": "app/api/launchpad/meta/campaigns/route.test.ts",
       "sha256": "81a96ec2fcd38b1b10e1df51e44aa4d7f7e4632802acb0b6b3ebf7d64c8ee7e4"
     },
@@ -332,7 +356,7 @@
     },
     {
       "path": "app/api/meta/ads/[adId]/pause/route.test.ts",
-      "sha256": "eac65ef8c5d44091ad759b0347996f3459afd8bc941a0d3215e6ba1fc3a808e5"
+      "sha256": "90983116a0fda83700e00f6ca637fad52b5876d6b8e7177e35fd8c4e93b740b4"
     },
     {
       "path": "app/api/meta/ads/funnel/route.test.ts",
@@ -363,6 +387,10 @@
       "sha256": "2b6b25530c823c06407ae8988786ca9e97127197e1029465e6a0b63bae152b40"
     },
     {
+      "path": "app/api/meta/automation/proposals/route.ts",
+      "sha256": "7c4099a968c795a13c731831cd96b70eb68e263b78ab1333ae0ad45024dcb3c6"
+    },
+    {
       "path": "app/api/meta/bootstrap-account-population.db.test.ts",
       "sha256": "990ae2ada3df79e6b09b46684fe259a46d41a4f1beeb70308008d3ccc65a14c8"
     },
@@ -387,6 +415,14 @@
       "sha256": "994d337ed8c00c667dbb4fb49b3e81f9312a1a7c8ba8f21888736c39e629e5bb"
     },
     {
+      "path": "app/api/meta/decision-action/preflight/route.test.ts",
+      "sha256": "9250f09f14a6513508c4849342c1b165ce462a702fb04022821abd2291dfc4a7"
+    },
+    {
+      "path": "app/api/meta/decision-action/preflight/route.ts",
+      "sha256": "dac077c424299d160cb58892d65f9fe79d2e9a176d7799f3de027a57bb1f7df8"
+    },
+    {
       "path": "app/api/meta/decision-as-of-scope.golden.test.ts",
       "sha256": "cd488bd0e8bba42ea8b58b4107232297900a7b77cb6b3fcf9565df97c7d02580"
     },
@@ -400,7 +436,7 @@
     },
     {
       "path": "app/api/meta/decisions-workspace-sixty-ad-acceptance.db.test.ts",
-      "sha256": "535f75c3ddc43a49cff197f95f006468fac3ff1aa18b55a16388bec0ccc65f0e"
+      "sha256": "b9aecbca9dccadc27678f792b6fa17e4b28522ea0fdaabfdd6a99b432641d4cb"
     },
     {
       "path": "app/api/meta/decisions-workspace/posture-isolation.test.ts",
@@ -408,11 +444,11 @@
     },
     {
       "path": "app/api/meta/decisions-workspace/route.test.ts",
-      "sha256": "0e014c2506ed29678faf7b95a9c1a078bc947590acfc47815bda182056d94206"
+      "sha256": "f2cba2a2190dfa5179424ca9095a88692f1cf3b31455edc2fb88f42875501061"
     },
     {
       "path": "app/api/meta/decisions-workspace/route.ts",
-      "sha256": "031435bf0fc4f59f6faa52a862cd7fc0f521b47a7dd93845da40ea914a21a37b"
+      "sha256": "90740e6ddb5a34350bb367782eb4c65644110271f599c2b49db0a6b10baf6f4f"
     },
     {
       "path": "app/api/meta/entity-role-declarations/route.ts",
@@ -679,16 +715,20 @@
       "sha256": "28f923f7395e30bb6667c2144414fa0abdb5cdf30223d8883878b90cb14b0603"
     },
     {
+      "path": "components/creatives/briefing/CreativeEvidenceDrawer.tsx",
+      "sha256": "b844a5d3eedd5fc782ce2dc13bf049ec4d796519b2867be2680081be43de5609"
+    },
+    {
       "path": "components/creatives/briefing/CreativesBriefingPage.test.tsx",
-      "sha256": "c96944ca44c1889073724e4710f83617242275e5ad18618c2e7cce824b368c08"
+      "sha256": "ba62626f7a9866d3657efedcae26ac312c175caea122cdf15496961b8a0f652f"
     },
     {
       "path": "components/creatives/briefing/CreativesBriefingPage.tsx",
-      "sha256": "f9d4be4b03d2466c2b52831ad560e61455f6a3f18d334cdbfab7ee8ebf027b6e"
+      "sha256": "a94ce0ef324b7e36889f0e75ffd098bfe55500e0eb2926c3508339330cf7e1e0"
     },
     {
       "path": "components/creatives/briefing/types.ts",
-      "sha256": "18018cb07276311c5cff90d9e4ff13b8e85daa9ff2fc488295bd596b5c5be9db"
+      "sha256": "94dca2ce59fd1b3d7949c3af01d2fe601f7d2a8d9eabd2b7e366a71072cb655c"
     },
     {
       "path": "components/creatives/briefing/WatchingCard.test.tsx",
@@ -700,11 +740,11 @@
     },
     {
       "path": "components/creatives/creative-evidence-window-exact-adapter.test.ts",
-      "sha256": "8b0723ee94a26e3f8d3cd4bd0421ace5766ec3c66dfaa43445959c3866971fab"
+      "sha256": "c285557de9714d4e672831b3fa2ee996faa8ef05d80132b7f3ca4e3f3cc3aaf7"
     },
     {
       "path": "components/creatives/creative-evidence-window-exact-adapter.ts",
-      "sha256": "39ba8ac596af23428203d1e6c2fd05df12ea60d4560f56bb4cef7c3499564d45"
+      "sha256": "ddad24200ed55aba33ef8dc4b12f61befffcbc99f261edf6d3a93d8f4aaa4467"
     },
     {
       "path": "components/creatives/creative-evidence-window-wiring.test.ts",
@@ -720,7 +760,7 @@
     },
     {
       "path": "components/creatives/creative-studio-exact-types.ts",
-      "sha256": "68df358bfdc62164c14570da9c1bc8af08bfce9b0168f0d9a2846936eb121cc7"
+      "sha256": "0461f13512e8e07837b08237faad91fb78d9b1654310c5f700c805aefe32b408"
     },
     {
       "path": "components/creatives/creative-thumbnail-placeholder.test.ts",
@@ -740,11 +780,11 @@
     },
     {
       "path": "components/creatives/CreativeEngineV3EvidenceSection.test.tsx",
-      "sha256": "22a12458098425414167bb0c59d2bbeea30418d17e806169abcfbee658d5347d"
+      "sha256": "727a2f6b33847ed310bbb94f3bcbadd7a271054bf3e54b521fad82f6219580a0"
     },
     {
       "path": "components/creatives/CreativeEngineV3EvidenceSection.tsx",
-      "sha256": "62ef7b3501b0b3cba327fd9b1191cc0510a36faac550a005bfa92433d2b0b01f"
+      "sha256": "467476878ad47f4bef82dfe301cf97aa896474a04b88cb06b7845144d9a057b9"
     },
     {
       "path": "components/creatives/CreativeEvidenceWindowExact.module.css",
@@ -772,11 +812,11 @@
     },
     {
       "path": "components/creatives/CreativeStudioExact.test.tsx",
-      "sha256": "14867685a824a6e94bc430e77c1a21044854b1cc9e660dda45e5da03696f350a"
+      "sha256": "354b59dda1045b15dd1f1de76f6317ea7bfb17d57b7c38c86e82456b25951f2e"
     },
     {
       "path": "components/creatives/CreativeStudioExact.tsx",
-      "sha256": "33eeb1280f2cfa3ad08bfe54f0e9969ddf008f83c147d4acf8bee19bbf8076a8"
+      "sha256": "3727aa42d9d823987244057f1fcdd5ce60ce6cc3ce9ecc6a03f1f7722878e6f6"
     },
     {
       "path": "components/creatives/meta-ad-event-step-rates.test.tsx",
@@ -872,7 +912,7 @@
     },
     {
       "path": "components/layout/v2/app-topbar.test.tsx",
-      "sha256": "28f974a0497b84c2e801cb51a5122501c5f663356fe2e4e28283d984d15c9c2a"
+      "sha256": "6fd25ad25a5ea0d5da15025cd8f84015d9c67223ab5a0cd615bbddb9dcc8abc2"
     },
     {
       "path": "components/layout/v2/app-topbar.tsx",
@@ -916,7 +956,7 @@
     },
     {
       "path": "components/meta/decision-center/meta-decision-center-exact-adapter.ts",
-      "sha256": "f33f62eaa582cd5da8de954bb54be99642b5a356a9b6e38c9adfb3b6d7fe9d13"
+      "sha256": "c6a8ee545dcf4e01c6049afd43cbc93587df752f5e4228a60c03e51241d811cb"
     },
     {
       "path": "components/meta/decision-center/MetaDecisionCenterExact.module.css",
@@ -1199,6 +1239,10 @@
       "sha256": "6216ce96962c5b6d45abc60d1d91f373b1f9c44b084a21ce569a0b6ae7019f5c"
     },
     {
+      "path": "docs/architecture/native-decision-publication-observation.md",
+      "sha256": "16aa11494e16cd2472e27d616f6c4c0c2f1c271b31d5e78cbba1ee81f2143ffc"
+    },
+    {
       "path": "docs/architecture/native-evidence-archive-contract.md",
       "sha256": "91b523397c4d6c029ed7a4a0f9551d46fc819192a600871e24d66262cc5b2f6f"
     },
@@ -1232,7 +1276,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "6322bef4e963fee1c546921b0a8f9bbac0d3bacf09c4f6cb2471e6d328806fe9"
+      "sha256": "14dea87ed0acc3750deeff21fc02a3421d64dbf6f8f5bf776feb93351e0d420d"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -1712,7 +1756,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/ad-decisions-job.test.ts",
-      "sha256": "b14e7d6f397e2cbd5b4aef494d079c371096a9eb4aeced04ed106ab6d57aed8d"
+      "sha256": "d1b79ba7f1603c96424daad483820b9ad322346196ec10819ded5c4311ec9734"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/ad-operator-response-job.test.ts",
@@ -1783,6 +1827,10 @@
       "sha256": "0845f17bdcffb86ba32f02ec9e24601522f7ce44a5714bfc1f2c52ba34c500cf"
     },
     {
+      "path": "lib/creative-decision-engine/__tests__/jobs/native-publication-authority.test.ts",
+      "sha256": "b0f058aa27b9e049762d0ae5abdd803cb6d6a521f198d49c5e45eec20e89195a"
+    },
+    {
       "path": "lib/creative-decision-engine/__tests__/jobs/native-refresh-evidence-contract.test.ts",
       "sha256": "cca3d12cf051206146788f613685ee31e4e7a118e2fdf862907f7ad548a192f9"
     },
@@ -1832,7 +1880,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/native-campaign-context-consumer-closure.test.ts",
-      "sha256": "0208abd2cb0f54517ac6123f3c26684b00676e38426cf991ed23ff414e725ac6"
+      "sha256": "b50c09f8ef527913004beb036599ead0731bcc33aa449630c343058407efbfe4"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/native-campaign-context-storage.test.ts",
@@ -2000,7 +2048,7 @@
     },
     {
       "path": "lib/creative-decision-engine/execution-safety.ts",
-      "sha256": "3c45bd0c7579f8a9133030429b5643ff7a0de2429b44c4024d99495c14e03691"
+      "sha256": "41fd3f9b265606d36e51cc8d04aade1d2eaa0ac81512f36fad1be4ffe585e4c6"
     },
     {
       "path": "lib/creative-decision-engine/fatigue.ts",
@@ -2056,7 +2104,7 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/ad-calibration-job.ts",
-      "sha256": "5dd578700530eae59a7d047a426743e032cd35915822cedd411a28ae314539b7"
+      "sha256": "bb41185e9f3e5747a7ba88c70f7dbaa49b309f7ac6a6ffdc41ff80ffdcd19032"
     },
     {
       "path": "lib/creative-decision-engine/jobs/ad-decision-outcomes-job.ts",
@@ -2064,7 +2112,7 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/ad-decisions-job.ts",
-      "sha256": "3d57f556719baf8b928ec6399c6315774bfce787bbcd95158e470e85524864d0"
+      "sha256": "7dbf3898f3d3b870afcc76a52e747337fbb50aa0a5f530bf25ccb7b44f7c4a97"
     },
     {
       "path": "lib/creative-decision-engine/jobs/advisory-lock.ts",
@@ -2101,6 +2149,10 @@
     {
       "path": "lib/creative-decision-engine/jobs/native-decision-reuse.ts",
       "sha256": "1261dc1adcc888063cd31e13cca75ad040358f2a1f1ff3ae6c6816766dd106ef"
+    },
+    {
+      "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
+      "sha256": "2bd9d2f38d71bc8b673fc5342ae6031bc7a36ee588544bcbec89885d2634a7b8"
     },
     {
       "path": "lib/creative-decision-engine/jobs/operator-response-job.ts",
@@ -2488,11 +2540,23 @@
     },
     {
       "path": "lib/meta/ads-action-log.test.ts",
-      "sha256": "ed69727eb60ee6ec2bf17331a4c28846c4e13c7feeee300060cedef5cbacc6a2"
+      "sha256": "20606b8cb978c9ce6b80c542de21bd4f71d819775a324cd36aed8ffd88ee6bee"
     },
     {
       "path": "lib/meta/ads-action-log.ts",
-      "sha256": "1ba6c4c9cf955f2dbadd4282d8005551d10a830454c16b26b299f14c7bfa7006"
+      "sha256": "5bde6919c00103214de449e9c4d24c37f6f2e48aed661ab4879f5396d980f0cd"
+    },
+    {
+      "path": "lib/meta/ads-action-routes.ts",
+      "sha256": "e73ca0a404828ded10ed6c2cfec033d008a2168797915f2386b444b6c1fd319d"
+    },
+    {
+      "path": "lib/meta/ads-write.test.ts",
+      "sha256": "0176359a3f604662a3b78163b5702088bdfd9a42afb7a7750d353f555048d62c"
+    },
+    {
+      "path": "lib/meta/ads-write.ts",
+      "sha256": "1fa53d078067ba0cc490c92cd93cede58512fee72a6e911e0d0d002018ba1fcd"
     },
     {
       "path": "lib/meta/assigned-account-states.ts",
@@ -2503,12 +2567,20 @@
       "sha256": "e2405e9c0844e40bcb41be55130ef12d61409e151d0ffc543397c738c3834bac"
     },
     {
+      "path": "lib/meta/automation-proposal-execution.test.ts",
+      "sha256": "c91af2c09f46e74c135a8f58f82be571addc168f3357a519dd70dd35f4810bac"
+    },
+    {
+      "path": "lib/meta/automation-proposal-execution.ts",
+      "sha256": "03f05842ea284068eb42ba17d093844cda71b3611dc8a77a7d8c850ddfbffbc2"
+    },
+    {
       "path": "lib/meta/automation-proposal-reconcile-slot.db.test.ts",
       "sha256": "7d8fc49f27e8159198e9e55ba5bd7ac66b241d0cff5460bda5a06d8f6fea9555"
     },
     {
       "path": "lib/meta/automation-proposals.ts",
-      "sha256": "d4b86ed7f8a443b7a009e40f3c8b08affae269df85948433caba9f4cba0b63d2"
+      "sha256": "b2b07822c9a1bb65e1f2b11d53156c452522a19f12cdcfa5933c38b8bb43bc8a"
     },
     {
       "path": "lib/meta/automation-readiness.ts",
@@ -2548,7 +2620,7 @@
     },
     {
       "path": "lib/meta/budget-automation-scheduled.ts",
-      "sha256": "5a83c562d999c0de26cae6b363c4a3f5c0dfe5080b38ca4acf9db303570c677a"
+      "sha256": "0b0f47a37e22d4f6e7d7abb5b20fe04d5ecd4ae86e2373b12569232141ebe4e2"
     },
     {
       "path": "lib/meta/budget-declared-role-authority.test.ts",
@@ -2872,7 +2944,15 @@
     },
     {
       "path": "lib/meta/decision-origin-action-preflight.test.ts",
-      "sha256": "753251bb5475f165562af5e7cf7d561eff909630cab7eeb2bfea4ab90eca8766"
+      "sha256": "6130946ecc77568c350e55ee0643286dabcc6fc0b39c3551a50038c2201ff4b4"
+    },
+    {
+      "path": "lib/meta/decision-origin-action-preflight.ts",
+      "sha256": "d5044e32ed6eced7ca2d1342693f4f2f877ee1df9c61a5bed8d0619e43165851"
+    },
+    {
+      "path": "lib/meta/decision-origin-ad-proposal.ts",
+      "sha256": "60c56eabd214efdb7f270ef89682262b6860f89804455f48eda25210cb485784"
     },
     {
       "path": "lib/meta/decision-pipeline-health.test.ts",
@@ -2928,7 +3008,7 @@
     },
     {
       "path": "lib/meta/decisions-workspace-contract.ts",
-      "sha256": "e326ca1e9d9639cbc1ed26a0d9a83e4e656128b98243f0b3c255e29789339e5b"
+      "sha256": "b974557a42013646df02ddaab124d439ad1cf875c67ce0d2ea288edbd3132e35"
     },
     {
       "path": "lib/meta/decisions-workspace-pre-cap-projection.test.ts",
@@ -2936,11 +3016,11 @@
     },
     {
       "path": "lib/meta/decisions-workspace-read-model.test.ts",
-      "sha256": "1391c1f8adb67545962adcf9a7e309cb6901dd58c2ddf882419b7d887ebb4a73"
+      "sha256": "1a54892db19dc63a29138de91c8b4f560141e42465fe97613285dc6b9c8291c0"
     },
     {
       "path": "lib/meta/decisions-workspace-read-model.ts",
-      "sha256": "e4864fa3c3973f171ff49f714ed67a2dc187b4931d891de32c7266ffdf42eba7"
+      "sha256": "2e2b94febf663215b8d12b20d178946c1a31772a953bbf6ffe7e185a2eec1921"
     },
     {
       "path": "lib/meta/duplicate-ad-reconciliation-store.ts",
@@ -3157,6 +3237,18 @@
     {
       "path": "lib/meta/scenario-emitters/high-priority.ts",
       "sha256": "eaf63fc16ccf83e0f3d284f0eece92af6fe5892f9b213ecc46c3627f63d67ffd"
+    },
+    {
+      "path": "lib/meta/scheduled-ad-status-runtime.test.ts",
+      "sha256": "ed61c35447607e32e64651ea25100bc9a02933a2fb7eb0739d7bdff3f86d0ecd"
+    },
+    {
+      "path": "lib/meta/scheduled-ad-status-runtime.ts",
+      "sha256": "c3b604615cadc2fe98eb44e0430b0760786d98615e5180dc3767fea68424c015"
+    },
+    {
+      "path": "lib/meta/scheduled-launchpad-sweep-routing.test.ts",
+      "sha256": "ea9b0e68ab49310dc752e01a2714349a95aceaa760aaf7b4f4a42fefd5e5c0f6"
     },
     {
       "path": "lib/meta/serving.test.ts",
@@ -4024,7 +4116,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "9213d25d48511959fb86c2b0bee8a83b9340dda6bef6ccd1ec6987350076004b"
+      "sha256": "56c723acafb562224318aecc9664267df7459874ef0438c34ccdb362e5390264"
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -4276,7 +4368,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/inventory.ts",
-      "sha256": "c2f32f96c8607fc0a9edb1ad3726210f4bfa2efe8e0edbdd3b8b1cd7f42a178d"
+      "sha256": "d78dcf79994639dd53aacdcd9e68fb28e4c7fb24199e3255de765042dcedaa78"
     },
     {
       "path": "scripts/native-cold-lifecycle/mirror_protocol.py",
@@ -4332,7 +4424,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "7611f5c67f6499d5add4a56d1333242802e36420530ad6dda132d9da49adb01e"
+      "sha256": "3a5c4124a54ffe06afa0b0e2240dcb07d349059e116e08b1c536c07359a10aa5"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4353,6 +4445,18 @@
     {
       "path": "scripts/native-proposal-lifecycle-fixtures.ts",
       "sha256": "e2ab6c375e45cf41b88212ecc446df8b7f0a47e45c216514a237182cee5437d2"
+    },
+    {
+      "path": "scripts/native-publication-authority-seam.ts",
+      "sha256": "3820649ab5c50d17fc13ad039c50f44b602a944539085759cd004e57b674e61b"
+    },
+    {
+      "path": "scripts/native-publication-automation-seam.ts",
+      "sha256": "d7d63243438928dfbd87d31159a542dbdde76bef9f6914e470fd314983eec3ed"
+    },
+    {
+      "path": "scripts/native-publication-manual-claim-seam.ts",
+      "sha256": "fad393c3a63da67ed0b5d3b48196fd8ba6846adb5bff8c5f857be1450c679744"
     },
     {
       "path": "scripts/native-reference-archive-seam.ts",
@@ -4540,7 +4644,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "a96017fc9f1a28c9149dd194d72a94a316c53002978f9011ee57c8ecb0df2b36"
+      "sha256": "b6ab3e196f004bbd0d06bb8a2ad4f6e8da97adfd10ebdaa5c2c95d67098b6519"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",
@@ -4565,6 +4669,10 @@
     {
       "path": "scripts/read-path-write-reachability.ts",
       "sha256": "63ec76f1bc6eab236020e9985b9ef9646ac27683fd048e531aec4d27c555be92"
+    },
+    {
+      "path": "scripts/scheduled-queue-page-fixtures.ts",
+      "sha256": "6a44f368d2ca5a640fac6d623c84961deeace95c42229408d4da9dbf6e850901"
     },
     {
       "path": "scripts/shopify-offline-token-migrate.ts",

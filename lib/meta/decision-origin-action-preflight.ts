@@ -6,8 +6,13 @@ import {
   type DecisionOriginAdExecutionRequest,
 } from "@/lib/creative-decision-engine/execution-safety";
 import {
+  nativePublicationActionGateEnabled,
+  type NativePublicationActionRefusal,
+} from "@/lib/creative-decision-engine/jobs/native-publication-authority";
+import {
   findDecisionOriginActionByIdempotency,
   readDecisionOriginSourceDecision,
+  verifyDecisionOriginActionPublication,
 } from "@/lib/meta/ads-action-log";
 import { getMetaWriteBlockState } from "@/lib/meta/automation-control-plane";
 import {
@@ -113,6 +118,14 @@ export async function runServerDecisionOriginAdActionPreflight(input: {
   }
 
   const now = input.now ?? new Date();
+  const requirePublication = nativePublicationActionGateEnabled();
+  const sourceDecisionPromise = readDecisionOriginSourceDecision({
+    snapshotId: input.request.snapshotId,
+    evaluationId: input.request.evaluationId,
+  }).catch((error: unknown) => {
+    if (!requirePublication) throw error;
+    return null;
+  });
   const pipelineEvidencePromise = Promise.all([
     readMetaDecisionPipelineOperationalHealth({
       businessId: input.request.businessId,
@@ -138,15 +151,18 @@ export async function runServerDecisionOriginAdActionPreflight(input: {
       };
     })
     .catch(() => ({ verified: false, executionReady: false }));
-  const [writeBlock, currentAd, sourceDecision, pipeline] = await Promise.all([
+  const [writeBlock, currentAd, source, pipeline] = await Promise.all([
     getMetaWriteBlockState({ businessId: input.request.businessId }),
     readMetaAdExecutionState(input.ctx, input.request.adId),
-    readDecisionOriginSourceDecision({
-      snapshotId: input.request.snapshotId,
-      evaluationId: input.request.evaluationId,
-    }),
+    sourceDecisionPromise,
     pipelineEvidencePromise,
   ]);
+  const publication = requirePublication && source
+    ? await verifyDecisionOriginActionPublication({ request: input.request, sourceDecision: source })
+    : null;
+  const publicationActionRefusal: NativePublicationActionRefusal | undefined = requirePublication
+    ? publication?.refusal ?? (publication?.scope ? undefined : "native_publication_unavailable")
+    : undefined;
   const killSwitchVerified = writeBlock.reason !== "control_state_unavailable";
   const contextMatches =
     input.ctx.businessId === input.request.businessId &&
@@ -203,13 +219,17 @@ export async function runServerDecisionOriginAdActionPreflight(input: {
           observedAt: null,
           readBlocker: currentAd.preflightBlocker,
         },
-    sourceDecision,
+    sourceDecision: source ?? unavailableEvidence(null).sourceDecision,
+    ...(publicationActionRefusal ? { publicationActionRefusal } : {}),
     idempotencyReceipt: null,
   };
 
-  return runDecisionOriginAdExecutionPreflight({
+  const result = await runDecisionOriginAdExecutionPreflight({
     request: input.request,
     rereadEvidence: async () => evidence,
     now,
   });
+  return result.shouldMutate && publication?.scope
+    ? { ...result, publicationActionScope: publication.scope }
+    : result;
 }

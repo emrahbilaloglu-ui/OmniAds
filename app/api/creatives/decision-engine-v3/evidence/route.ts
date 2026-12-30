@@ -17,6 +17,11 @@ import {
   type MetaNativeDecisionGeneration,
 } from "@/lib/meta/decisions-workspace-read-model";
 import { readNativeHistoricalAdEvidence, type NativeHistoricalEvidenceReadResult } from "@/lib/creative-decision-engine/native-historical-archive-reader";
+import {
+  nativePublicationReadGateEnabled,
+  verifyNativePublicationRead,
+  type NativePublicationReadRefusal,
+} from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 
 export const dynamic = "force-dynamic";
 
@@ -121,9 +126,40 @@ export interface NativeAdDecisionEvidenceDisabledResponse {
   flags: EngineV3Flags;
 }
 
+export interface NativeAdDecisionEvidenceClick {
+  jobRunId: string;
+  snapshotId: string;
+  evaluationId: string;
+  providerAccountRefId: string;
+  inputHash: string;
+  decisionHash: string;
+}
+
+interface NativeAdDecisionEvidenceCurrentRefusal {
+  status: "unavailable";
+  reason:
+    | "native_clicked_lineage_required"
+    | "native_clicked_lineage_invalid"
+    | "native_clicked_lineage_mismatch"
+    | NativePublicationReadRefusal;
+  businessId: string;
+  providerAccountId: string;
+  adId: string;
+}
+
+const CLICKED_LINEAGE_PARAMS = [
+  "clickedJobRunId",
+  "clickedSnapshotId",
+  "clickedEvaluationId",
+  "clickedProviderAccountRefId",
+  "clickedInputHash",
+  "clickedDecisionHash",
+] as const;
+
 export type DecisionEngineV3EvidenceResponse =
   | NativeAdDecisionEvidenceResponse
   | NativeAdDecisionEvidenceDisabledResponse
+  | NativeAdDecisionEvidenceCurrentRefusal
   | NativeHistoricalEvidenceReadResult;
 
 function nonEmpty(value: string | null | undefined): string | null {
@@ -133,6 +169,30 @@ function nonEmpty(value: string | null | undefined): string | null {
 
 function isSha256(value: string | null | undefined): value is string {
   return Boolean(value && /^[0-9a-f]{64}$/.test(value));
+}
+
+function isUuid(value: string | null | undefined): value is string {
+  return Boolean(value && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value));
+}
+
+function readClickedLineage(params: URLSearchParams): NativeAdDecisionEvidenceClick | null {
+  const [jobRunId, snapshotId, evaluationId, providerAccountRefId, inputHash, decisionHash] =
+    CLICKED_LINEAGE_PARAMS.map((param) => {
+      const values = params.getAll(param);
+      return values.length === 1 ? values[0] : null;
+    });
+  if (!isUuid(jobRunId) || !isUuid(snapshotId) || !isUuid(evaluationId) ||
+    !isUuid(providerAccountRefId) || !isSha256(inputHash) || !isSha256(decisionHash)) return null;
+  return { jobRunId, snapshotId, evaluationId, providerAccountRefId, inputHash, decisionHash };
+}
+
+function clickedLineageMatches(
+  clicked: NativeAdDecisionEvidenceClick,
+  authority: NonNullable<MetaCanonicalDecision["sourceAuthority"]>,
+): boolean {
+  return authority.jobRunId === clicked.jobRunId && authority.snapshotId === clicked.snapshotId &&
+    authority.evaluationId === clicked.evaluationId && authority.providerAccountRefId === clicked.providerAccountRefId &&
+    authority.inputHash === clicked.inputHash && authority.decisionHash === clicked.decisionHash;
 }
 
 function canonicalJsonObject(value: unknown): value is CanonicalJsonObject {
@@ -533,12 +593,16 @@ async function readEvidence(
   const archiveJobRunId = nonEmpty(url.searchParams.get("archiveJobRunId"));
   const evaluationId = nonEmpty(url.searchParams.get("evaluationId"));
   const historicalEngineVersion = nonEmpty(url.searchParams.get("engineVersion"));
+  const hasClickedLineage = CLICKED_LINEAGE_PARAMS.some((param) => url.searchParams.has(param));
 
   if (view !== null && !historical || !historical && url.searchParams.has("archiveJobRunId")) {
     return NextResponse.json({ error: "explicit historical view required" }, { status: 400 });
   }
   if (historical && (!archiveJobRunId || !evaluationId || !historicalEngineVersion || !asOf)) {
     return NextResponse.json({ error: "historical job, evaluation, engineVersion and asOf required" }, { status: 400 });
+  }
+  if (historical && hasClickedLineage) {
+    return NextResponse.json({ error: "current clicked lineage is unavailable in historical view" }, { status: 400 });
   }
 
   if (!businessId) {
@@ -582,6 +646,16 @@ async function readEvidence(
       headers: { "Cache-Control": "private, no-store", ...(result.status === "limited" ? { "Retry-After": "60" } : {}) } });
   }
 
+  const publicationGate = nativePublicationReadGateEnabled();
+  const clicked = hasClickedLineage ? readClickedLineage(url.searchParams) : null;
+  const refuseCurrentEvidence = (reason: NativeAdDecisionEvidenceCurrentRefusal["reason"]) => NextResponse.json(
+    { status: "unavailable", reason, businessId: resolvedBusinessId, providerAccountId, adId } satisfies NativeAdDecisionEvidenceCurrentRefusal,
+    { status: 409 },
+  );
+  if ((publicationGate || hasClickedLineage) && !clicked) {
+    return refuseCurrentEvidence(hasClickedLineage ? "native_clicked_lineage_invalid" : "native_clicked_lineage_required");
+  }
+
   const inventory = await timedEvidenceRead(timings, "inventory", () => readMetaNativeCanonicalDecisionInventory({
     businessId: resolvedBusinessId,
     providerAccountId,
@@ -610,6 +684,7 @@ async function readEvidence(
     (decision) => decision.parentChain.ad?.id === adId,
   );
   if (matches.length === 0) {
+    if (clicked) return refuseCurrentEvidence("native_clicked_lineage_mismatch");
     return NextResponse.json(
       { error: "native exact Ad decision not found" },
       { status: 404 },
@@ -636,6 +711,9 @@ async function readEvidence(
     );
   }
   const decision = matches[0]!;
+  if (clicked && !clickedLineageMatches(clicked, decision.sourceAuthority!)) {
+    return refuseCurrentEvidence("native_clicked_lineage_mismatch");
+  }
 
   let rows: NativeDecisionEvidenceDbRow[];
   try {
@@ -692,6 +770,17 @@ async function readEvidence(
       },
       { status: 409 },
     );
+  }
+
+  if (publicationGate) {
+    const refusal = await timedEvidenceRead(timings, "source_publication", () => verifyNativePublicationRead(getDb(), {
+      businessId: resolvedBusinessId,
+      providerAccountRefId: row.provider_account_ref_id,
+      providerAccountId,
+      asOfDate: row.as_of_date,
+      jobRunId: row.job_run_id,
+    }));
+    if (refusal) return refuseCurrentEvidence(refusal);
   }
 
   const response: NativeAdDecisionEvidenceResponse = {

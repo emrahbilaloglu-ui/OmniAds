@@ -258,6 +258,42 @@ describe("CreativeEngineV3EvidenceSection", () => {
     expect(url.searchParams.has("campaignId")).toBe(false);
   });
 
+  it("keys current detail by the exact clicked lineage and never displays a substituted response", async () => {
+    const current = payload();
+    const clicked = {
+      jobRunId: current.lineage.jobRunId,
+      snapshotId: current.lineage.snapshot.id,
+      evaluationId: current.lineage.evaluation.id,
+      providerAccountRefId: current.lineage.providerAccountRefId,
+      inputHash: current.lineage.snapshot.inputHash,
+      decisionHash: current.lineage.snapshot.decisionHash,
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => current,
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("window", { location: { origin: "https://app.example" } });
+    renderEvidence({ clicked });
+    await expect(observedQueryFn!()).resolves.toEqual(current);
+    expect(observedQuery.queryKey).toEqual([
+      "engine-v3-native-ad-evidence", "biz-1", "act_1", "ad-1",
+      "clicked", clicked.jobRunId, clicked.snapshotId, clicked.evaluationId,
+      clicked.providerAccountRefId, clicked.inputHash, clicked.decisionHash,
+    ]);
+    const query = new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams;
+    expect(query.get("clickedJobRunId")).toBe(clicked.jobRunId);
+    expect(query.get("clickedSnapshotId")).toBe(clicked.snapshotId);
+    expect(query.get("clickedEvaluationId")).toBe(clicked.evaluationId);
+    expect(query.get("clickedProviderAccountRefId")).toBe(clicked.providerAccountRefId);
+    expect(query.get("clickedInputHash")).toBe(clicked.inputHash);
+    expect(query.get("clickedDecisionHash")).toBe(clicked.decisionHash);
+
+    renderEvidence({ clicked: { ...clicked, snapshotId: "another-snapshot" } });
+    expect(observedQuery.queryKey).toContain("another-snapshot");
+    await expect(observedQueryFn!()).rejects.toThrow(/lineage differs from the selected decision/);
+  });
+
   it("renders only server-supplied persisted decision and lineage evidence", () => {
     queryState = { ...queryState, data: payload() };
 

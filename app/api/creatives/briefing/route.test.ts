@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBusinessAccess } from "@/lib/access";
 import { isDemoBusiness } from "@/lib/business-mode.server";
 import { resolveEngineV3Flags } from "@/lib/creative-decision-engine/feature-flags";
+import * as nativePublication from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import {
   DEMO_BUSINESS_ID,
   getDemoMetaCreatives,
@@ -11,6 +12,7 @@ import { getMetaCreativesApiPayload } from "@/lib/meta/creatives-api";
 import {
   applyMetaExecutionGovernanceToCanonicalDecisions,
   readMetaNativeCanonicalDecisionInventory,
+  recheckMetaNativeCanonicalInventoryPublication,
 } from "@/lib/meta/decisions-workspace-read-model";
 import { readEffectiveMetaWriteGovernance } from "@/lib/meta/automation-control-plane";
 import {
@@ -49,6 +51,7 @@ vi.mock("@/lib/creative-decision-engine/feature-flags", () => ({
 vi.mock("@/lib/meta/decisions-workspace-read-model", () => ({
   applyMetaExecutionGovernanceToCanonicalDecisions: vi.fn(),
   readMetaNativeCanonicalDecisionInventory: vi.fn(),
+  recheckMetaNativeCanonicalInventoryPublication: vi.fn(),
 }));
 
 vi.mock("@/lib/meta/automation-control-plane", () => ({
@@ -1516,6 +1519,9 @@ describe("GET /api/creatives/briefing retained generation after a failed latest 
     vi.mocked(readMetaNativeCanonicalDecisionInventory).mockImplementation(
       actual.readMetaNativeCanonicalDecisionInventory,
     );
+    vi.mocked(recheckMetaNativeCanonicalInventoryPublication).mockImplementation(
+      actual.recheckMetaNativeCanonicalInventoryPublication,
+    );
     vi.mocked(
       applyMetaExecutionGovernanceToCanonicalDecisions,
     ).mockImplementation(
@@ -1560,6 +1566,38 @@ describe("GET /api/creatives/briefing retained generation after a failed latest 
         action: "pause",
       }),
     ).not.toThrow();
+  });
+
+  it("serves a successful run as review only when Meta data changes before the final Briefing check", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", "true");
+    const verify = vi.spyOn(nativePublication, "verifyNativePublicationRead")
+      .mockResolvedValueOnce(null).mockResolvedValue("native_publication_changed");
+    try {
+      mockNativeDb([generationRow()]);
+
+      const { response, payload } = await briefing();
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(verify).toHaveBeenCalledTimes(2);
+      expect(payload.source.canonicalDecisionInventory).toMatchObject({
+        status: "degraded", unavailableReason: "native_publication_changed", itemCount: 2,
+        publicationReadGateEnabled: true,
+        degradation: { latestTerminalRun: { jobRunId: RETAINED_RUN_ID, status: "success" } },
+      });
+      expect(payload.trackingDetail).toContain("The selected Meta data changed");
+      expect(payload.actionNow).toEqual([]);
+      expect(buildMetaDecisionPipelineHealthFromCanonicalInventory).not.toHaveBeenCalled();
+      const cards = allCards(payload);
+      expect(cards).toHaveLength(2);
+      for (const card of cards) {
+        expect(card.canonicalDecision?.classification).toMatchObject({ decisionState: "blocked", buyerAction: null });
+        expect(card).toMatchObject({ sourceDecisionActionEligible: false, sourceDecisionAuthorizedAction: null });
+      }
+    } finally {
+      verify.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("serves the retained generation as degraded and read-only, with nothing in Action Now", async () => {

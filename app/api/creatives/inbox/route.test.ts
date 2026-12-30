@@ -5,6 +5,7 @@ import { clearCreativeInboxBriefingCacheForTests } from "./route-state";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   clearCreativeInboxBriefingCacheForTests();
 });
@@ -203,6 +204,39 @@ describe("GET /api/creatives/inbox", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(fetchSpy.mock.calls[1][0].searchParams.get("asOf")).toBe("2026-05-26");
+  });
+
+  it("rechecks briefing publication when an enforced inbox read has warm actionable cards", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", undefined);
+    const fetchSpy = vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        actionNow: [{ id: "decision-1", actionEligible: true }],
+      }))
+      .mockResolvedValueOnce(Response.json({
+        watching: [{ id: "decision-1", actionEligible: false }],
+      }))
+      .mockResolvedValueOnce(Response.json({ error: "briefing_unavailable" }, { status: 503 }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const request = new NextRequest(
+      "http://localhost/api/creatives/inbox?businessIds=biz_1&asOf=2026-05-25",
+      { headers: { cookie: "sid=test" } },
+    );
+
+    expect((await (await GET(request)).json()).inbox).toMatchObject([{ actionEligible: true }]);
+    expect((await (await GET(request)).json()).cache.hits).toBe(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", "true");
+    const verifiedResponse = await GET(request);
+    expect(verifiedResponse.headers.get("cache-control")).toBe("no-store");
+    const verifiedPayload = await verifiedResponse.json();
+    expect(verifiedPayload.inbox).toMatchObject([{ id: "decision-1", actionEligible: false }]);
+    expect(verifiedPayload.cache).toMatchObject({ hits: 0, entries: 0 });
+
+    const unavailable = await (await GET(request)).json();
+    expect(unavailable.inbox).toEqual([]);
+    expect(unavailable.errors).toMatchObject([{ status: 503, error: "briefing_unavailable" }]);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 
   it("reports an unavailable briefing dependency without turning the inbox into HTTP 500", async () => {

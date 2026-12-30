@@ -21,6 +21,7 @@ import { hashAdDecisionIdentityManifest } from "@/lib/creative-decision-engine/d
 import { AD_DECISION_EVALUATION_CONTRACT_VERSION } from "@/lib/creative-decision-engine/evaluation-store";
 import { nativeReuseCompletionReadSql, nativeGenerationReuseSlotStartSql,
   NATIVE_AD_DECISION_REUSE_ATTEMPT_JOB_NAME } from "@/lib/creative-decision-engine/jobs/native-decision-reuse";
+import { nativePublicationReadGateEnabled, verifyNativePublicationRead } from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import {
   evaluateDecisionOriginAdDecisionFreshness,
 } from "@/lib/creative-decision-engine/execution-safety";
@@ -48,6 +49,7 @@ import {
   parseConfigReceiptWindowManifest,
 } from "@/lib/meta/config-field-evidence-ref";
 import {
+  isMetaDecisionPublicationRefusal,
   META_DECISION_SOURCE_DEGRADED_REASON,
   META_DECISIONS_AD_CANDIDATE_LANE_RESERVE,
   META_DECISIONS_AD_CANDIDATE_MAX_LIMIT,
@@ -76,6 +78,7 @@ import {
   type MetaDecisionQueueSection,
   type MetaDecisionQueueSectionKey,
   type MetaDecisionSourceDegradation,
+  type MetaDecisionSourceDegradedReason,
   type MetaDecisionSuppressionReason,
   type MetaDecisionsReadModelUnavailableCode,
   type MetaDecisionsWorkspaceReadModel,
@@ -3724,10 +3727,22 @@ function markNativeReadModelSourceDegraded(
 ): MetaDecisionsWorkspaceReadModel {
   model.source.status = "unavailable";
   model.source.fallbackReason = degradation.reason;
+  const decisions = collectMetaCanonicalDecisions(model);
+  const preCap = isMetaDecisionPublicationRefusal(degradation.reason) ? readMetaPreCapAdCandidates(model) : null;
+  for (const decision of preCap ?? []) decisions.add(decision);
   model.source.degraded = stripNativeSourceDegradedDecisionAuthority(
-    collectMetaCanonicalDecisions(model),
+    decisions,
     degradation,
   );
+  const candidates = model.queue.adCandidates;
+  if (preCap && candidates) {
+    for (const state of ["act", "blocked", "monitor"] as const) {
+      candidates.stateCounts[state] = {
+        preCapCount: preCap.filter((decision) => decision.classification.decisionState === state).length,
+        selectedCount: candidates.items.filter((decision) => decision.classification.decisionState === state).length,
+      };
+    }
+  }
   return model;
 }
 
@@ -3744,6 +3759,7 @@ function stripNativeSourceDegradedDecisionAuthority(
   decisions: Iterable<MetaCanonicalDecision>,
   degradation: MetaNativeDecisionSourceDegradation,
 ): MetaDecisionSourceDegradation {
+  const publicationRefused = isMetaDecisionPublicationRefusal(degradation.reason);
   for (const decision of decisions) {
     // The proof remains in its immutable evaluation; a retained generation
     // cannot offer a fresh manual invitation on any surface.
@@ -3753,18 +3769,36 @@ function stripNativeSourceDegradedDecisionAuthority(
         code: "proof_unverified",
         detail: "A current verified generation is unavailable. This retained recommendation is historical evidence; wait for a fresh verified decision before acting.",
       };
-      if (decision.classification.resolution?.code === "apply_purchase_cut_manually") {
+      if (!publicationRefused && decision.classification.resolution?.code === "apply_purchase_cut_manually") {
         decision.classification.resolution = {
           code: "refresh_decision_data", category: "data", owner: "integration",
           label: "Refresh Decision", nextStep: decision.manualCutRefusal.detail,
         };
       }
     }
+    const classification = decision.classification;
+    if (publicationRefused && (classification.decisionState === "act" || classification.executionAction != null ||
+      classification.resolution?.code === "apply_cut_manually" ||
+      classification.resolution?.code === "apply_purchase_cut_manually")) {
+      const verdict = classification.buyerAction;
+      decision.classification = {
+        ...classification,
+        decisionState: "blocked",
+        heldAction: classification.heldAction ?? (verdict === "scale" || verdict === "cut" || verdict === "refresh" ? verdict : null),
+        buyerAction: null,
+        buyerLabel: "Review decision",
+        executionAction: null,
+        resolution: {
+          code: "refresh_decision_data", category: "data", owner: "integration",
+          label: "Refresh Decision", nextStep: "Verify the selected Meta data before acting on this decision.",
+        },
+      };
+    }
 
-    decision.sourceDecision.confidence = Math.min(
-      decision.sourceDecision.confidence,
-      STALE_CONFIDENCE_CAP,
-    );
+    // Process-local pre-cap projections carry posture and no confidence value.
+    if (Number.isFinite(decision.sourceDecision.confidence)) {
+      decision.sourceDecision.confidence = Math.min(decision.sourceDecision.confidence, STALE_CONFIDENCE_CAP);
+    }
     if (decision.sourceDecision.confidenceBand === "high") {
       decision.sourceDecision.confidenceBand = "medium";
     }
@@ -4318,7 +4352,7 @@ export const READ_NATIVE_DECISION_GENERATION_QUERY = `
  * consumer can name both halves of a degraded window without inferring either.
  */
 export interface MetaNativeDecisionSourceDegradation {
-  reason: typeof NATIVE_DECISION_LAST_SUCCESS_FALLBACK_REASON | typeof NATIVE_ENGINE_UPDATE_REASON | typeof NATIVE_DECISION_INCOMPLETE_FALLBACK_REASON;
+  reason: MetaDecisionSourceDegradedReason;
   generation: MetaNativeDecisionGeneration;
   latestTerminalJobRunId: string;
   latestTerminalJobStatus: string;
@@ -5269,7 +5303,64 @@ function reportNativeGenerationReadFailure(error: unknown) {
   console.error("[meta] native decision generation read failed", { message });
 }
 
-export async function readValidatedMetaNativeDecisionGenerationBundle(
+async function readNativePublicationDegradation(input: {
+  businessId: string;
+  providerAccountId: string;
+  generation: Readonly<MetaNativeDecisionGeneration>;
+}): Promise<MetaNativeDecisionSourceDegradation | null> {
+  if (!nativePublicationReadGateEnabled()) return null;
+  const { businessId, providerAccountId, generation } = input;
+  let reason: Awaited<ReturnType<typeof verifyNativePublicationRead>>;
+  try {
+    // Recheck after projecting stored evidence. A source pointer can move
+    // between generation selection and snapshot reads.
+    reason = await verifyNativePublicationRead(getDbWithTimeout(NATIVE_DECISION_READ_TIMEOUT_MS), {
+      businessId,
+      providerAccountId,
+      providerAccountRefId: generation.providerAccountRefId,
+      jobRunId: generation.jobRunId,
+      asOfDate: generation.asOfDate,
+    });
+  } catch (error) {
+    reportNativeGenerationReadFailure(error);
+    reason = "native_publication_unavailable";
+  }
+  return reason === null ? null : {
+    reason,
+    generation,
+    latestTerminalJobRunId: generation.jobRunId,
+    latestTerminalJobStatus: "success",
+    latestTerminalAsOfDate: generation.asOfDate,
+  };
+}
+
+export async function recheckMetaDecisionsWorkspacePublication(
+  model: MetaDecisionsWorkspaceReadModel,
+): Promise<MetaDecisionsWorkspaceReadModel> {
+  if (!nativePublicationReadGateEnabled() || model.status === "unavailable" ||
+    model.source.authority !== "native_ad" || model.source.status === "unavailable" || model.source.degraded) return model;
+  const { businessId, providerAccountId } = model.scope;
+  const { generation, snapshotAsOf } = model.source;
+  if (!generation || !snapshotAsOf || !providerAccountId) {
+    const unavailable = buildUnavailableMetaDecisionsWorkspaceReadModel({
+      businessId, providerAccountId, generatedAt: model.generatedAt,
+      code: "snapshot_unavailable", message: "The selected Meta data for this decision could not be verified.",
+    });
+    unavailable.source.fallbackReason = "native_publication_unverified";
+    return unavailable;
+  }
+  const degradation = await readNativePublicationDegradation({
+    businessId, providerAccountId, generation: { ...generation, asOfDate: snapshotAsOf },
+  });
+  if (!degradation) return model;
+  const reviewed = structuredClone(model);
+  carryCanonicalAdUniverse(model, reviewed);
+  const preCap = readMetaPreCapAdCandidates(model);
+  if (preCap) attachPreCapAdCandidates(reviewed, structuredClone(preCap));
+  return markNativeReadModelSourceDegraded(reviewed, degradation);
+}
+
+async function readValidatedMetaNativeDecisionGenerationBundleCore(
   input: ReadValidatedMetaNativeDecisionGenerationBundleInput,
 ): Promise<MetaValidatedNativeDecisionGenerationBundle> {
   try {
@@ -5325,6 +5416,19 @@ export async function readValidatedMetaNativeDecisionGenerationBundle(
       reason: "native_schema_or_generation_read_failed",
     });
   }
+}
+
+export async function readValidatedMetaNativeDecisionGenerationBundle(
+  input: ReadValidatedMetaNativeDecisionGenerationBundleInput,
+): Promise<MetaValidatedNativeDecisionGenerationBundle> {
+  const bundle = await readValidatedMetaNativeDecisionGenerationBundleCore(input);
+  if (bundle.status === "unavailable" || bundle.sourceDegradation) return bundle;
+  const sourceDegradation = await readNativePublicationDegradation({
+    businessId: input.businessId,
+    providerAccountId: input.providerAccountId,
+    generation: bundle.generation,
+  });
+  return sourceDegradation ? { ...bundle, sourceDegradation } : bundle;
 }
 
 async function readNativeEventRows(input: {
@@ -5587,6 +5691,25 @@ async function readNativeDecisionAncillaryRows(input: {
   };
 }
 
+export async function recheckMetaNativeCanonicalInventoryPublication(input: {
+  businessId: string;
+  providerAccountId: string;
+  inventory: MetaNativeCanonicalDecisionInventory;
+}): Promise<MetaNativeCanonicalDecisionInventory> {
+  const { inventory } = input;
+  if (inventory.status === "unavailable" || inventory.sourceDegradation) return inventory;
+  const degradation = await readNativePublicationDegradation({
+    businessId: input.businessId,
+    providerAccountId: input.providerAccountId,
+    generation: inventory.generation,
+  });
+  if (!degradation) return inventory;
+  return {
+    ...inventory,
+    sourceDegradation: stripNativeSourceDegradedDecisionAuthority(inventory.items, degradation),
+  };
+}
+
 export async function readMetaNativeCanonicalDecisionInventory(
   input: ReadValidatedMetaNativeDecisionGenerationBundleInput,
 ): Promise<MetaNativeCanonicalDecisionInventory> {
@@ -5623,11 +5746,15 @@ export async function readMetaNativeCanonicalDecisionInventory(
             subsetRead.sourceDegradation,
           )
         : null;
-      return {
-        ...subset,
-        generation: subsetRead.fullGeneration,
-        ...(sourceDegradation ? { sourceDegradation } : {}),
-      };
+      return recheckMetaNativeCanonicalInventoryPublication({
+        businessId: input.businessId,
+        providerAccountId: input.providerAccountId,
+        inventory: {
+          ...subset,
+          generation: subsetRead.fullGeneration,
+          ...(sourceDegradation ? { sourceDegradation } : {}),
+        },
+      });
     } catch {
       return {
         status: "unavailable",
@@ -5637,7 +5764,7 @@ export async function readMetaNativeCanonicalDecisionInventory(
       };
     }
   }
-  const bundle = await readValidatedMetaNativeDecisionGenerationBundle(input);
+  const bundle = await readValidatedMetaNativeDecisionGenerationBundleCore(input);
   if (bundle.status === "unavailable") {
     return {
       status: "unavailable",
@@ -5661,7 +5788,11 @@ export async function readMetaNativeCanonicalDecisionInventory(
       generatedAt: input.generatedAt,
     });
     if (inventory.status === "unavailable" || !bundle.sourceDegradation) {
-      return inventory;
+      return recheckMetaNativeCanonicalInventoryPublication({
+        businessId: input.businessId,
+        providerAccountId: input.providerAccountId,
+        inventory,
+      });
     }
     return {
       ...inventory,
@@ -6533,6 +6664,11 @@ export async function readMetaDecisionsWorkspaceReadModel(input: {
         bundle: subsetRead.bundle,
       }),
     );
+    const sourceDegradation = subsetRead.sourceDegradation ?? await readNativePublicationDegradation({
+      businessId: input.businessId,
+      providerAccountId: input.providerAccountId,
+      generation: subsetRead.fullGeneration,
+    });
     const model = await observeNativeDecisionRead(
       input.onReadTiming,
       "native_model",
@@ -6541,7 +6677,7 @@ export async function readMetaDecisionsWorkspaceReadModel(input: {
         providerAccountId: input.providerAccountId,
         generation: subsetRead.bundle.generation,
         snapshotRows: [...subsetRead.bundle.snapshotRows],
-        sourceDegradation: subsetRead.sourceDegradation,
+        sourceDegradation,
         ...ancillary,
         generatedAt: input.generatedAt,
         sectionLimit: input.sectionLimit,
@@ -6560,7 +6696,7 @@ export async function readMetaDecisionsWorkspaceReadModel(input: {
     return model;
   }
   const nativeBundle =
-    await readValidatedMetaNativeDecisionGenerationBundle(nativeReadInput);
+    await readValidatedMetaNativeDecisionGenerationBundleCore(nativeReadInput);
   if (nativeBundle.status === "available") {
     try {
       const ancillary = await observeNativeDecisionRead(
@@ -6573,6 +6709,11 @@ export async function readMetaDecisionsWorkspaceReadModel(input: {
           bundle: nativeBundle,
         }),
       );
+      const sourceDegradation = nativeBundle.sourceDegradation ?? await readNativePublicationDegradation({
+        businessId: input.businessId,
+        providerAccountId: input.providerAccountId,
+        generation: nativeBundle.generation,
+      });
       return await observeNativeDecisionRead(
         input.onReadTiming,
         "native_model",
@@ -6581,7 +6722,7 @@ export async function readMetaDecisionsWorkspaceReadModel(input: {
           providerAccountId: input.providerAccountId,
           generation: nativeBundle.generation,
           snapshotRows: nativeBundle.snapshotRows,
-          sourceDegradation: nativeBundle.sourceDegradation,
+          sourceDegradation,
           ...ancillary,
           generatedAt: input.generatedAt,
           sectionLimit: input.sectionLimit,

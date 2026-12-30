@@ -213,7 +213,9 @@ interface DecisionRetryBackoffRow extends Record<string, unknown> {
 
 function calibrationReuseReceiptSql(checkPublication: boolean) {
   const receiptSource = "receipt.details->'source_publication'";
-  const checkedReuse = checkPublication ? `, publication_checked_reuse AS (
+  // Both response columns use the same decision. Materialize it so PostgreSQL
+  // does not inline the proof once for the verdict and again for its reason.
+  const checkedReuse = checkPublication ? `, publication_checked_reuse AS MATERIALIZED (
   SELECT CASE
     WHEN candidate.reason <> 'reusable' THEN candidate.reason
     WHEN (SELECT id FROM latest_successful_calibration) IS DISTINCT FROM $6::uuid

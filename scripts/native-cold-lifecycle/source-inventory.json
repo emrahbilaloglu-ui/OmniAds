@@ -723,8 +723,8 @@
     },
     {
       "path": "scripts/native-publication-authority-seam.ts",
-      "sha256": "ccef6e05cc7d7fade562d5bde4958a2d3987d315d91bab0889dff605c7af5da6",
-      "bytes": 44561
+      "sha256": "3eec7eadbd9866f7f9dd9f67c837757ed8c6243eab8f2964da12241d1b66d421",
+      "bytes": 45294
     },
     {
       "path": "scripts/native-publication-automation-seam.ts",
@@ -872,5 +872,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "8766a786377af116668e785f6bcb71a053a16f740fac78f82dfa02014aca1fa5"
+  "sourceInventorySha256": "fc6cafdd26c1ff7b649ece459975e80feebc71fff2aea494b88ebc2bb6c3bf4d"
 }

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "fac776f4244b9f853480d75ffb3c1bcca5c1853a6c6abee51d32fba112a450fa",
+  "manifestHash": "675a10421a4b0e74baaeb851a89bdd8d4850cb82e162553e7cf394cf64ad653f",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1224,7 +1224,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "6ef2e360bb8c91a9729922ded203f8783df8b8773582bc802d3c93b3feb7883f"
+      "sha256": "ff84b9b050fae6dcf53cb813127ed993ef5995008eaa020aad26fde4bb0fd028"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -2092,7 +2092,7 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-ad-scheduled.ts",
-      "sha256": "44fc532a46c9e3e622833cc01a84a802cd15f373c0a8c580a1429f55657c0997"
+      "sha256": "0a33cca4b8119a27d30906a4517a7c4f931ca88c07fafcbc6cfd7a381adc7e1c"
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-decision-reuse.ts",
@@ -4372,7 +4372,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "abc995a9af33fe8de7055f026bc54e884ba823e190ee783c3cfd835ef8172b78"
+      "sha256": "9f98640f096740d0214471ff897f6e5c61bce116754502b85220fa6211c467ab"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4396,7 +4396,7 @@
     },
     {
       "path": "scripts/native-publication-authority-seam.ts",
-      "sha256": "ccef6e05cc7d7fade562d5bde4958a2d3987d315d91bab0889dff605c7af5da6"
+      "sha256": "3eec7eadbd9866f7f9dd9f67c837757ed8c6243eab8f2964da12241d1b66d421"
     },
     {
       "path": "scripts/native-publication-automation-seam.ts",
@@ -4596,7 +4596,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "94978fdf6b45b51ea7e3aabd4035101f0288615457c9bb1a6cc88099626add37"
+      "sha256": "ab3ebfa3839d3f73593beee5a9e442435c075a1be705ec61bccb2c94a53ed8b3"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

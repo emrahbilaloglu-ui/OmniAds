@@ -195,6 +195,18 @@ async function verifyCalibrationReceipt(client: Client, peer: Client) {
     });
     process.env[reuseGate] = "true";
     assert.deepEqual(await readReuse(), reusable, "matching receipt permits only previously eligible calibration reuse");
+    const planDb = queryClient(client);
+    planDb.query = async <Row extends Record<string, unknown>>(sql: string, args: unknown[] = []) => {
+      const result = await client.query(`EXPLAIN (FORMAT JSON) ${sql}`, args);
+      const plan = JSON.stringify(result.rows[0]);
+      assert.equal((plan.match(/"Subplan Name":"CTE manifest_proofs"/g) ?? []).length, 1,
+        "the scheduler must plan the manifest proof once for both its verdict and reason");
+      return db.query<Row>(sql, args);
+    };
+    assert.deepEqual(await readNativeCalibrationReuseReceipt({
+      businessId: binding.businessId, asOf: clock.as_of, decisionCutoff: new Date().toISOString(),
+      calibrationRunId: verified.jobRunId,
+    }, planDb), reusable);
     assert.equal(await hasScheduledCalibration(), true, "the scheduler binds the latest selected successful run");
     assert.deepEqual(await readReuse(randomUUID()), { reusable: false, reason: "calibration_run_changed" });
     for (const surface of ["campaign_daily", "adset_daily"] as const) {

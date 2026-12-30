@@ -425,7 +425,7 @@
     {
       "path": "scripts/native-publication-authority-seam.ts",
       "role": "owned-fixture",
-      "sha256": "ccef6e05cc7d7fade562d5bde4958a2d3987d315d91bab0889dff605c7af5da6",
+      "sha256": "3eec7eadbd9866f7f9dd9f67c837757ed8c6243eab8f2964da12241d1b66d421",
       "retention": "Migrated owned PostgreSQL fixtures exercise selected snapshot and calibration ownership, complete closed publication coverage and concurrently changed observations. The owned PostgreSQL test exercises concurrent publication, atomic claim/withdraw predicates and the real manual and automation entry points. The owned v2 checks add legacy receipt refusal and scheduled calibration comparison without changing fixture ownership."
     },
     {
@@ -531,5 +531,5 @@
       "retention": "Preserve declared original date/account/job/tenant selections; operator source hash is not proof of live or transitive closure."
     }
   ],
-  "sourceInventorySha256": "219dadbec0dfe0e563b60726e4f531707ce24b1db3844434d17f0c021dc83c2c"
+  "sourceInventorySha256": "a3198b82dd6880ead8b18a7e2124ae719561c406e3867ca14a63e41e9d174164"
 }

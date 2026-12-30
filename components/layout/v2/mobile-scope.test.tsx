@@ -102,6 +102,8 @@ describe("the compact scope opener is purposeful without concealing evidence", (
     await userEvent.keyboard("{Enter}");
     const dialog = screen.getByRole("dialog");
     expect(dialog.querySelectorAll("[data-scope-fact]")).toHaveLength(8);
+    expect(dialog.closest("[data-zero-base-portal-host]")).not.toBeNull();
+    expect(dialog.closest('[data-adc-ui="zero-base"]')).not.toBeNull();
     expect(dialog).toHaveTextContent("USD · proven per row");
     expect(dialog).toHaveTextContent("snapshot 2026-08-26T05:00:00.000Z");
     expect(trigger).toHaveAttribute("aria-expanded", "true");

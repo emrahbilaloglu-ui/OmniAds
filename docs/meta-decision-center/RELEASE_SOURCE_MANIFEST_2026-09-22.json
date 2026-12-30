@@ -1,5 +1,5 @@
 {
-  "manifestHash": "e0bf3383de46a966cef396be338f9934a4d927a67ed5b7cd2a6b3e47e4cd48ba",
+  "manifestHash": "43aa19e1b53f890609bff2c7c80090182c4e00da5f450e8a8d853fce317efecd",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -272,11 +272,11 @@
     },
     {
       "path": "app/api/creatives/decision-engine-v3/evidence/route.db.test.ts",
-      "sha256": "a5f8ff0f06e98f55c05025bd4e50941278a6092114da010987baead662889a83"
+      "sha256": "c163020b1b27bba383204b8f5a479696989523c6d945984067f7303d5791d5af"
     },
     {
       "path": "app/api/creatives/decision-engine-v3/evidence/route.test.ts",
-      "sha256": "c0f242fc8a41aa1ecb69f1d6b7dc19eeb660397ff6303f0eb8bb7c8826fd4cc6"
+      "sha256": "2c611a36514af0dec675ff10da9517fd59307e35e8bdfe3aae74b44bf753b6e5"
     },
     {
       "path": "app/api/creatives/decision-engine-v3/evidence/route.ts",
@@ -1187,6 +1187,10 @@
       "sha256": "6216ce96962c5b6d45abc60d1d91f373b1f9c44b084a21ce569a0b6ae7019f5c"
     },
     {
+      "path": "docs/architecture/native-decision-component-r1b-local.md",
+      "sha256": "7a3ef2f46d8ac67a2b62960ac9b6eca2bb13c11edbfeb1b30f2dab34375f8650"
+    },
+    {
       "path": "docs/architecture/native-decision-publication-observation.md",
       "sha256": "16aa11494e16cd2472e27d616f6c4c0c2f1c271b31d5e78cbba1ee81f2143ffc"
     },
@@ -1223,8 +1227,12 @@
       "sha256": "b15942a60ee0a29ff8384c4aeb009d71ae4c082f63c56c3f460d53c308be8dd7"
     },
     {
+      "path": "docs/architecture/native-legacy-stored-evidence-proof.md",
+      "sha256": "3df297240630aa6ea0383a7a9b64c4a58187587ab95d302971fb72a93a0c2cb6"
+    },
+    {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "14dea87ed0acc3750deeff21fc02a3421d64dbf6f8f5bf776feb93351e0d420d"
+      "sha256": "05b7742a1c99c7b521c68549c3a44da563ff43b137aaff2fbddf6a0e7d2aa2f7"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -1237,6 +1245,10 @@
     {
       "path": "docs/architecture/native-tenant-archive-lifecycle.md",
       "sha256": "8c772098986052c62e7001dc529d5b2e3e9029c49fefbc0a9068f01f379af15d"
+    },
+    {
+      "path": "docs/architecture/native-v2-independent-hold-proof.md",
+      "sha256": "f032b5fd503fe0ca085343927e5ee136a1f229da9c43fd72e8b1a19aade3ea20"
     },
     {
       "path": "docs/architecture/provider-api-version-qualification-2026-12.md",
@@ -1828,7 +1840,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/native-campaign-context-consumer-closure.test.ts",
-      "sha256": "b50c09f8ef527913004beb036599ead0731bcc33aa449630c343058407efbfe4"
+      "sha256": "b4fcdf8f63b05ba866af310571dd59711de8007bebd63572680db28e84aab21c"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/native-campaign-context-storage.test.ts",
@@ -4064,7 +4076,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "56c723acafb562224318aecc9664267df7459874ef0438c34ccdb362e5390264"
+      "sha256": "2fae3c2caf7e2c94444729266ccd95ee78da3692a046be56577f40dd462ad0c5"
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -4117,6 +4129,50 @@
     {
       "path": "scripts/ephemeral-postgres-sync-retention-seam.ts",
       "sha256": "376441151d6a282b501b74487ffab6dcac41a5bf5fba990684f16c4fd114714d"
+    },
+    {
+      "path": "scripts/experiments/fixtures/native-legacy-v11.json",
+      "sha256": "2df8ea4a721410d097eba6fa6510b035a657c3faeb3e9ad64bcb29ee2fd2aebc"
+    },
+    {
+      "path": "scripts/experiments/fixtures/native-legacy-v7-base.json",
+      "sha256": "e18f52cd22513813a8210da20f7bba1acd2832846b9f8da1b5724dd62af68ff1"
+    },
+    {
+      "path": "scripts/experiments/fixtures/native-legacy-v7-shopify.json",
+      "sha256": "9c6efbd0ed99dc0d860e757422139e76a6bd92b27c36fe566a5972c68a2ca52f"
+    },
+    {
+      "path": "scripts/experiments/native-decision-components-codec.ts",
+      "sha256": "33bd94c9b49a742f24bcf0dbab332de971dcd49ab8282fab77a3ed207d942f16"
+    },
+    {
+      "path": "scripts/experiments/native-legacy-shape-proof.test.ts",
+      "sha256": "6e77fad0459f279f0c8dae4040a847cc1a8208d9f68c383667da7c7810307acc"
+    },
+    {
+      "path": "scripts/experiments/native-legacy-shape-proof.ts",
+      "sha256": "17937b90d08272de0c80de8e2c4dab623e3ef69eaf33ed317bf4ee4211e84e67"
+    },
+    {
+      "path": "scripts/experiments/native-legacy-stored-row-pg-seam.ts",
+      "sha256": "e75ce374a418277895d47837d98976453cd21f5a260d36ce56e512f7b7cacb14"
+    },
+    {
+      "path": "scripts/experiments/native-v2-hold-pg-seam.ts",
+      "sha256": "262c58edd43d46bcf888c8587138529a1c8d77fd2e818c7668066f18838e6b20"
+    },
+    {
+      "path": "scripts/experiments/native-v2-independent-proof.test.ts",
+      "sha256": "9d3e65403c10134de3711638bfa7f5555f27003652b9c809fbe38053cd8f1d72"
+    },
+    {
+      "path": "scripts/experiments/native-v2-independent-proof.ts",
+      "sha256": "6cb887e1d697810ee72ff9ab808e8079bb38767c4d69d7010fc8fba2f2974c95"
+    },
+    {
+      "path": "scripts/experiments/run-native-decision-component-r1b-fixture.py",
+      "sha256": "73b914afb11e82b56adcca9217186648466c817bbe2a395b8812fe8a57aaced3"
     },
     {
       "path": "scripts/fixtures/business-archive-erasure.ts",
@@ -4372,7 +4428,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "3a5c4124a54ffe06afa0b0e2240dcb07d349059e116e08b1c536c07359a10aa5"
+      "sha256": "a13d466fa93075f52ba90ea6209b0bf94ffd6e44436bf2e0fc5dd85b2a853e53"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4592,7 +4648,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "b6ab3e196f004bbd0d06bb8a2ad4f6e8da97adfd10ebdaa5c2c95d67098b6519"
+      "sha256": "bc16135d035d1fb3a7ebdbcf163488b644bd0a66a7dc134efdf556e490913877"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

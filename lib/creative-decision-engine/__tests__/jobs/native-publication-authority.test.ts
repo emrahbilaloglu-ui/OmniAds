@@ -51,6 +51,7 @@ describe("native decision publication receipt comparison", () => {
     ["different cell set", [{ ...batch, cell_set_hash: "f".repeat(64) }]],
     ["different source manifest", [{ ...batch, source_manifest_hash: "f".repeat(64) }]],
     ["v1 observation with an equal-looking digest", [{ ...batch, source_publication: { ...observed, contractVersion: "native-selected-publication.v1" } }]],
+    ["v2 pointer-only observation with an equal-looking digest", [{ ...batch, source_publication: { ...observed, contractVersion: "native-selected-publication.v2" } }]],
     ["unknown contract", [{ ...batch, source_publication: { ...observed, contractVersion: "unknown" } }]],
     ["missing surface proof", [{ ...batch, source_publication: { ...observed, surfaces: observed.surfaces.slice(1) } }]],
   ])("does not certify %s", (_, stored) => {

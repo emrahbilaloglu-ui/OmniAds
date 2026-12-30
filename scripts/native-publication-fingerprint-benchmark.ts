@@ -12,11 +12,17 @@ const DATABASE = "adsecute_migrations_from_zero";
 const AS_OF = "2026-10-15";
 const CUTOFF = `${AS_OF}T12:00:00Z`;
 const RUNS = 15;
-const BASE = "464b137b492788cb4a9123e10303225127612fba";
+const BASE = "26611a2b3f729b3497b5884fa54405ad70624bbc";
 const SQL_PATH = "lib/creative-decision-engine/jobs/native-publication-authority.ts";
+const DAILY_FACTS = [
+  { table: "meta_campaign_daily", idColumns: "campaign_id", ids: "'campaign_' || item.number" },
+  { table: "meta_adset_daily", idColumns: "campaign_id, adset_id", ids: "'campaign_' || item.number, 'adset_' || item.number" },
+  { table: "meta_ad_daily", idColumns: "campaign_id, adset_id, ad_id", ids: "'campaign_' || item.number, 'adset_' || item.number, 'ad_' || item.number" },
+] as const;
 type Observation = { complete_closed_coverage: boolean; fingerprint: string | null; surfaces: unknown };
 type ExplainPlan = {
-  Plans?: ExplainPlan[]; "Subplan Name"?: string; "Actual Rows": number; "Actual Loops": number;
+  Plans?: ExplainPlan[]; "Subplan Name"?: string; "Relation Name"?: string;
+  "Actual Rows": number; "Actual Loops": number;
   "Shared Hit Blocks": number; "Temp Written Blocks": number;
 };
 
@@ -25,7 +31,7 @@ function baselineSql() {
   const template = source.match(/export const READ_NATIVE_PUBLICATION_OBSERVATION_SQL = `([^`]+)`;/)?.[1];
   assert(template, "cannot locate the pinned baseline observation query");
   assert.deepEqual(template.match(/\$\{[^}]+\}/g), ["${NATIVE_PUBLICATION_OBSERVATION_CONTRACT}"]);
-  return template.replace("${NATIVE_PUBLICATION_OBSERVATION_CONTRACT}", "native-selected-publication.v1");
+  return template.replace("${NATIVE_PUBLICATION_OBSERVATION_CONTRACT}", "native-selected-publication.v2");
 }
 
 async function seedAccount(client: Client, bytes: number, rowsPerSlice: number) {
@@ -45,16 +51,16 @@ async function seedAccount(client: Client, bytes: number, rowsPerSlice: number) 
   const { rows: [size] } = await client.query<{ bytes: number }>(`
     WITH manifests AS (
       INSERT INTO meta_authoritative_source_manifests (business_id,business_ref_id,provider_account_ref_id,provider_account_id,
-        day,surface,account_timezone,source_kind,source_window_kind,run_id,fetch_status,meta_json,completed_at,created_at,updated_at)
+        day,surface,account_timezone,source_kind,source_window_kind,run_id,fetch_status,meta_json,source_spend,completed_at,created_at,updated_at)
       SELECT $1::text,$1::uuid,$2::uuid,$3,$4::date-n,'account_daily','UTC','finalize_day','historical',gen_random_uuid()::text,
-        'completed',$6::jsonb,published_at,published_at,published_at FROM generate_series(1,89) n
+        'completed',$6::jsonb,$7::int,published_at,published_at,published_at FROM generate_series(1,89) n
       CROSS JOIN LATERAL (SELECT (($4::date-n+1)::timestamp AT TIME ZONE 'UTC') + interval '3 hours' AS published_at) timing
       RETURNING *
     ), slices AS (
       INSERT INTO meta_authoritative_slice_versions (business_id,business_ref_id,provider_account_ref_id,provider_account_id,
-        day,surface,manifest_id,candidate_version,state,truth_state,validation_status,status,staged_row_count,source_run_id,published_at,created_at,updated_at)
+        day,surface,manifest_id,candidate_version,state,truth_state,validation_status,status,staged_row_count,aggregated_spend,source_run_id,published_at,created_at,updated_at)
       SELECT business_id,business_ref_id,provider_account_ref_id,provider_account_id,day,g.surface,id,
-        1,'finalized_verified','finalized','passed','published',$7,run_id,completed_at,completed_at,completed_at
+        1,'finalized_verified','finalized','passed','published',$7,$7::int,run_id,completed_at,completed_at,completed_at
       FROM manifests CROSS JOIN unnest($5::text[]) g(surface) RETURNING *
     ), pointers AS (
       INSERT INTO meta_authoritative_publication_pointers (business_id,business_ref_id,provider_account_ref_id,provider_account_id,
@@ -63,6 +69,18 @@ async function seedAccount(client: Client, bytes: number, rowsPerSlice: number) 
         'authoritative_finalize',published_at,created_at,updated_at FROM slices RETURNING id
     ) SELECT max(octet_length(meta_json::text)) AS bytes FROM manifests`, params);
   assert(size);
+  for (const { table, idColumns, ids } of DAILY_FACTS) {
+    const written = await client.query(`
+      INSERT INTO ${table} (business_id,business_ref_id,provider_account_ref_id,provider_account_id,date,
+        ${idColumns},account_timezone,account_currency,spend,truth_state,validation_status,source_run_id,finalized_at,created_at,updated_at)
+      SELECT m.business_id,m.business_ref_id,m.provider_account_ref_id,m.provider_account_id,m.day,
+        ${ids},m.account_timezone,'USD',1,'finalized','passed',m.run_id,
+        m.completed_at - interval '1 minute',m.completed_at - interval '1 minute',m.completed_at - interval '1 minute'
+      FROM meta_authoritative_source_manifests m
+      CROSS JOIN generate_series(1,$2::int) item(number)
+      WHERE m.business_ref_id=$1::uuid AND m.surface='account_daily'`, [business, rowsPerSlice]);
+    assert.equal(written.rowCount, 89 * rowsPerSlice);
+  }
   return { args: [business, reference, account, AS_OF, CUTOFF], bytes: size.bytes, rowsPerSlice };
 }
 
@@ -71,23 +89,38 @@ function percentiles(samples: number[]) {
   return { p50Ms: sorted[Math.ceil(sorted.length * 0.5) - 1], p95Ms: sorted[Math.ceil(sorted.length * 0.95) - 1] };
 }
 
+function planNodes(plan: ExplainPlan): ExplainPlan[] {
+  return [plan, ...(plan.Plans ?? []).flatMap(planNodes)];
+}
+
 async function explain(client: Client, sql: string, args: string[]) {
   type ExplainRow = { "QUERY PLAN": { Plan: ExplainPlan; "Execution Time": number }[] };
   const { rows: [row] } = await client.query<ExplainRow>(`EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ${sql}`, args);
   const report = row?.["QUERY PLAN"][0];
   assert(report);
   const plan = report.Plan;
-  const manifests = plan.Plans?.find((child) => child["Subplan Name"] === "CTE manifest_proofs");
+  const nodes = planNodes(plan);
+  const stats = (node: ExplainPlan) => ({ rows: node["Actual Rows"], loops: node["Actual Loops"] });
+  const manifestProofs = nodes.filter((child) => child["Subplan Name"] === "CTE manifest_proofs").map(stats);
+  const factOwnership = nodes.filter((child) => child["Subplan Name"] === "CTE fact_ownership").map(stats);
+  const factScans = nodes.filter((node) => DAILY_FACTS.some(({ table }) => table === node["Relation Name"]))
+    .map((node) => ({ relation: node["Relation Name"], ...stats(node) }));
   return { executionMs: report["Execution Time"], sharedHits: plan["Shared Hit Blocks"], tempWrites: plan["Temp Written Blocks"],
-    manifestProofs: manifests && { rows: manifests["Actual Rows"], loops: manifests["Actual Loops"] } };
+    manifestProofs, factOwnership, factScans };
 }
 
 async function benchmark(client: Client, peer: Client) {
-  assert.equal(NATIVE_PUBLICATION_OBSERVATION_CONTRACT, "native-selected-publication.v2");
+  assert.equal(NATIVE_PUBLICATION_OBSERVATION_CONTRACT, "native-selected-publication.v3");
   const sql = [baselineSql(), READ_NATIVE_PUBLICATION_OBSERVATION_SQL];
-  const scopes = [await seedAccount(client, 512, 40), await seedAccount(client, 8192, 800), await seedAccount(client, 61440, 25_000)];
+  const scopes = [await seedAccount(client, 512, 10), await seedAccount(client, 8192, 120), await seedAccount(client, 61440, 500)];
+  const zeroScope = await seedAccount(client, 512, 0);
+  for (const { table } of DAILY_FACTS) await client.query(`ANALYZE ${table}`);
   const observe = async (version: number, args: string[]) => (await client.query<Observation>(sql[version]!, args)).rows[0];
   const observations = async (args: string[]) => [await observe(0, args), await observe(1, args)] as const;
+  const [zeroV2, zeroV3] = await observations(zeroScope.args);
+  assert(zeroV2?.fingerprint && zeroV3?.fingerprint && zeroV2.complete_closed_coverage && zeroV3.complete_closed_coverage,
+    "published zero-row days are complete");
+  assert.deepEqual(zeroV2.surfaces, zeroV3.surfaces);
   const percentileReports = [];
   for (const { args, bytes, rowsPerSlice } of scopes) {
     const [before, after] = await observations(args);
@@ -106,8 +139,9 @@ async function benchmark(client: Client, peer: Client) {
     }
     const baseline = await explain(client, sql[0]!, args);
     const candidate = await explain(client, sql[1]!, args);
-    assert.deepEqual(candidate.manifestProofs, { rows: 89, loops: 1 });
-    percentileReports.push({ manifestBytes: bytes, declaredRowsPerSlice: rowsPerSlice, samplesPerVersion: RUNS,
+    assert.deepEqual(candidate.manifestProofs, [{ rows: 89, loops: 1 }]);
+    assert.deepEqual(candidate.factOwnership.map(({ loops }) => loops), [1], "scope fact proof executes once");
+    percentileReports.push({ manifestBytes: bytes, rowsPerSlice, factRows: 89 * DAILY_FACTS.length * rowsPerSlice, samplesPerVersion: RUNS,
       baseline: { ...percentiles(timings[0]), explain: baseline }, candidate: { ...percentiles(timings[1]), explain: candidate } });
   }
 
@@ -117,10 +151,12 @@ async function benchmark(client: Client, peer: Client) {
   const [business, reference, account] = large.args;
   assert(business && reference && account && small.args[0]);
   assert.deepEqual(await observations([small.args[0], reference, account, AS_OF, CUTOFF]), [undefined, undefined]);
-  const [earlyV1, earlyV2] = await observations([business, reference, account, AS_OF, `${AS_OF}T02:00:00Z`]);
-  assert.deepEqual(earlyV1, earlyV2);
-  assert.equal(earlyV2?.complete_closed_coverage, false);
-  assert.equal(earlyV2.fingerprint, null);
+  const early = await observations([business, reference, account, AS_OF, `${AS_OF}T02:00:00Z`]);
+  assert.deepEqual(early[0]?.surfaces, early[1]?.surfaces);
+  for (const result of early) {
+    assert.equal(result?.complete_closed_coverage, false);
+    assert.equal(result.fingerprint, null);
+  }
   await client.query(`UPDATE meta_authoritative_source_manifests SET meta_json=jsonb_build_object(
     'syntheticSamples',meta_json->'syntheticSamples','zeroSpendFinalizedDay',meta_json->'zeroSpendFinalizedDay',
     'rowsFetchedTotal',meta_json->'rowsFetchedTotal') WHERE business_ref_id=$1 AND day=$2::date-1`, [business, AS_OF]);
@@ -144,7 +180,18 @@ async function benchmark(client: Client, peer: Client) {
     assert(changed[version]?.fingerprint && changed[version].fingerprint !== stable[version]?.fingerprint);
     assert.deepEqual(changed[version].surfaces, stable[version]?.surfaces);
   }
-  console.log("[native-publication-fingerprint-benchmark] PASS scope/cutoff, unchanged republish and concurrent semantic change");
+  await client.query("BEGIN");
+  try {
+    await client.query(`UPDATE meta_ad_daily SET source_run_id=$3
+      WHERE business_ref_id=$1 AND date=$2::date-1`, [business, AS_OF, randomUUID()]);
+    const [before, after] = await observations(large.args);
+    assert.deepEqual(before, changed[0], "metadata remains unchanged after a fact replacement");
+    assert.equal(after?.fingerprint, null, "an unpublished fact run cannot earn a v3 receipt");
+    assert.equal(after.complete_closed_coverage, false);
+  } finally {
+    await client.query("ROLLBACK");
+  }
+  console.log("[native-publication-fingerprint-benchmark] PASS zero-row proof, scope/cutoff, unchanged republish, concurrent semantic change, and mismatched facts");
   console.log(JSON.stringify({ baselineRevision: BASE, provider: "owned PostgreSQL 16", percentileReports }));
 }
 

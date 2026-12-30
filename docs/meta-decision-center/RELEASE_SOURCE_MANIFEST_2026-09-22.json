@@ -1,5 +1,5 @@
 {
-  "manifestHash": "ba04d858a7207ddf64e209bf0388698343d3b741ff3e5a115a68ba4758503f8d",
+  "manifestHash": "c723b20c1a664eb9dcf6231aaa25f4a56b9abc4836c056c2c9b8350e7ed4ee05",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1196,7 +1196,7 @@
     },
     {
       "path": "docs/architecture/native-v2-independent-hold-proof.md",
-      "sha256": "bc299e1ea462c0270105c387db3947e22eda672f22a7f4ee439db1c2b395f211"
+      "sha256": "f032b5fd503fe0ca085343927e5ee136a1f229da9c43fd72e8b1a19aade3ea20"
     },
     {
       "path": "docs/architecture/provider-api-version-qualification-2026-12.md",
@@ -4032,11 +4032,15 @@
     },
     {
       "path": "scripts/experiments/native-v2-hold-pg-seam.ts",
-      "sha256": "5ee77c42525a9f1bc92226ba7bb0c4816981928b45a0bbee6852d53b6d713ea5"
+      "sha256": "262c58edd43d46bcf888c8587138529a1c8d77fd2e818c7668066f18838e6b20"
+    },
+    {
+      "path": "scripts/experiments/native-v2-independent-proof.test.ts",
+      "sha256": "9d3e65403c10134de3711638bfa7f5555f27003652b9c809fbe38053cd8f1d72"
     },
     {
       "path": "scripts/experiments/native-v2-independent-proof.ts",
-      "sha256": "2cf73264cb1a0a0196a506732c9c73df4ff43dbb7c1418d014e941d25b7c21db"
+      "sha256": "6cb887e1d697810ee72ff9ab808e8079bb38767c4d69d7010fc8fba2f2974c95"
     },
     {
       "path": "scripts/fixtures/business-archive-erasure.ts",

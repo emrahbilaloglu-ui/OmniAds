@@ -1,7 +1,7 @@
 /** Synthetic owned PostgreSQL fixture only, never source/runtime operation. */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtemp,mkdir,rm,writeFile,readFile,readdir,chmod } from "node:fs/promises";
+import { mkdtemp,mkdir,rm,writeFile,readFile,readdir,chmod,link,unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Client } from "pg";
@@ -44,10 +44,10 @@ async function main(){
   await persistColdPrivateOriginal(primary,sealed,frozen.config);await persistColdPrivateOriginal(recovery,sealed,frozen.config);
   const recollected=await collectWholeOriginal(db,input);
   assert.equal(recollected.proofSha256,frozen.proofSha256);
-  const proof=await independentlyVerifyColdCopies(primary,recovery,key,recollected.config,frozen.proofSha256);
+  const proof=await independentlyVerifyColdCopies(primary,recovery,key,url.toString(),input,frozen.proofSha256);
   assert.equal(proof.primaryCopyProofSha256,proof.recoveryCopyProofSha256);
-  await assert.rejects(independentlyVerifyColdCopies(primary,primary,key,recollected.config,frozen.proofSha256));
-  await assert.rejects(independentlyVerifyColdCopies(primary,recovery,randomBytes(32),recollected.config,frozen.proofSha256));
+  await assert.rejects(independentlyVerifyColdCopies(primary,primary,key,url.toString(),input,frozen.proofSha256));
+  await assert.rejects(independentlyVerifyColdCopies(primary,recovery,randomBytes(32),url.toString(),input,frozen.proofSha256));
   const expired=new Date(Date.now()-60_000).toISOString(),failureAt=new Date(Date.now()-120_000).toISOString(),ackAt=new Date(Date.now()-180_000).toISOString();
   const intent={...generation,purpose:"a".repeat(12),sourceBuildId:input.sourceRevision,sourceInventorySha256:input.consumerInventorySha256};
   const files=await Promise.all((await readdir(primary)).sort().map(async name=>{const bytes=await readFile(join(primary,name));return {name,sha256:archiveDigest(bytes),bytes:bytes.length};}));
@@ -63,8 +63,14 @@ async function main(){
       replicaVolume:{observedAt:ackAt,availableBytes:17*1024**3,minimumFreeBytes:16*1024**3,device:"1",host:"87.99.149.56",scope:"db-root"}}} as unknown as ColdUnitState;
   const global={contract:"native-cold-controller.v1",cursor:{asOfDate:d,jobRunId:g.jobRunId},active:{businessId:t.business,jobRunId:g.jobRunId,purpose:intent.purpose},nextEligibleAt:null,archivedOriginals:10,vetoes:[],lastSuccess:{evaluations:99},lastFailure:{...intent,code:previous.failure!.code,retryable:false},reads:[],observations:[]} as ColdControllerState;
   const before=Buffer.from(archiveCanonical(previous));
-  const restart={generation,intent,originalController:global,currentController:global,originalUnitBytes:before,currentUnit:previous,predecessorBytes:null as Buffer|null,preparedFileAbsent:true,preparedPendingAbsent:true,sessionAbsent:true,retirementAbsent:true,outbox:"exact_completed" as "exact_completed"|"absent"|"unknown"};
+  const restart={generation,intent,originalController:global,currentController:global,originalUnitBytes:before,currentUnit:previous,predecessorBytes:null as Buffer|null,preparedFileAbsent:true,preparedPendingAbsent:true,sessionAbsent:true,retirementAbsent:true,ownerMembershipCount:0,workspaceVisible:true,outbox:"exact_completed" as "exact_completed"|"absent"|"unknown"};
   assert.equal(classifyV2HoldRestart(restart),"original_status");
+  for(const change of [{phase:"captured"},{failure:{...previous.failure!,code:"ACTUAL_HTTP_NO_STORE_REQUIRED"}},{deadlineAt:new Date(Date.now()+60000).toISOString()}]){
+    const altered={...previous,...change} as ColdUnitState;
+    assert.throws(()=>classifyV2HoldRestart({...restart,originalUnitBytes:Buffer.from(archiveCanonical(altered)),currentUnit:altered}));
+  }
+  assert.throws(()=>classifyV2HoldRestart({...restart,ownerMembershipCount:1}));
+  assert.throws(()=>classifyV2HoldRestart({...restart,workspaceVisible:false}));
   const planned=prepareOwnerMembershipHold({global,unitBytes:before,intent,observedAt:new Date().toISOString(),...proof,
     preparedFileAbsent:true,temporarySessionAbsent:true,retirementDispatched:false,ownerMembershipCount:0,publicationRootSha256:previous.publication!.rootSha256});
   assert.equal(planned.capacityCreditBytes,0);assert.equal(planned.archiveSuccess,false);assert.equal(planned.retirementAuthorized,false);
@@ -91,10 +97,23 @@ async function main(){
   assert.equal((await collectWholeOriginal(db,input)).proofSha256,frozen.proofSha256);
   // Corrupt only owned fixture ciphertext, verify independent copy refusal.
   const part=files.find(f=>f.name.endsWith(".bin"))!;const good=await readFile(join(recovery,part.name));
+  // Two separate directories containing a hard-linked part are not independent copies.
+  await unlink(join(recovery,part.name));await link(join(primary,part.name),join(recovery,part.name));
+  await assert.rejects(independentlyVerifyColdCopies(primary,recovery,key,url.toString(),input,frozen.proofSha256),/DISTINCT_OWNED_COPY_FILE/);
+  await unlink(join(recovery,part.name));await writeFile(join(recovery,part.name),good,{mode:0o400});
   const corrupted=Buffer.from(good);corrupted[0]^=1;await chmod(join(recovery,part.name),0o600);await writeFile(join(recovery,part.name),corrupted);await chmod(join(recovery,part.name),0o400);
-  await assert.rejects(independentlyVerifyColdCopies(primary,recovery,key,recollected.config,frozen.proofSha256));
+  await assert.rejects(independentlyVerifyColdCopies(primary,recovery,key,url.toString(),input,frozen.proofSha256));
   await chmod(join(recovery,part.name),0o600);await writeFile(join(recovery,part.name),good);await chmod(join(recovery,part.name),0o400);
-  assert.equal((await independentlyVerifyColdCopies(primary,recovery,key,recollected.config,frozen.proofSha256)).recoveryCopyProofSha256,frozen.proofSha256);
+  assert.equal((await independentlyVerifyColdCopies(primary,recovery,key,url.toString(),input,frozen.proofSha256)).recoveryCopyProofSha256,frozen.proofSha256);
+  await assert.rejects(independentlyVerifyColdCopies(primary,recovery,key,url.toString(),input,"0".repeat(64)),/FROZEN_SOURCE_PROOF_MISMATCH/);
+  // Change only the isolated producer receipt after the original frozen proof.
+  // The proof helper must independently query the changed source, not accept
+  // matching archive config from a caller or report historical parity.
+  const priorError=(await db.query("SELECT error_message FROM engine_v3_job_runs WHERE id=$1",[g.jobRunId])).rows[0].error_message;
+  await db.query("UPDATE engine_v3_job_runs SET error_message='owned fixture drift' WHERE id=$1",[g.jobRunId]);
+  await assert.rejects(independentlyVerifyColdCopies(primary,recovery,key,url.toString(),input,frozen.proofSha256),/FROZEN_SOURCE_PROOF_MISMATCH/);
+  await db.query("UPDATE engine_v3_job_runs SET error_message=$2 WHERE id=$1",[g.jobRunId,priorError]);
+  assert.equal((await independentlyVerifyColdCopies(primary,recovery,key,url.toString(),input,frozen.proofSha256)).sourceRecollectedProofSha256,frozen.proofSha256);
   assert.equal(await readColdHttpOwnerId(db,t.business),null);
   console.log("PASS migrated actual producer, two independent decrypt/reassemblies, frozen source repeat equality, V2 hold restart receipts, zero retirement/credit");
  }finally{key.fill(0);await db.end();await rm(dir,{recursive:true,force:true});}

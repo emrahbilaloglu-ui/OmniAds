@@ -22,6 +22,7 @@ const ledger = [
   ["scripts/native-archive-production-schema-seam.ts", "fixture", 1],
   ["scripts/native-calibration-parent-archive-seam.ts", "fixture", 1],
   ["scripts/native-campaign-context-storage-seam.ts", "fixture", 5],
+  ["scripts/native-publication-authority-seam.ts", "fixture", 1],
   ["lib/creative-decision-engine/native-campaign-context-writer.ts", "immutable-object-writer-ddl", 16],
   ["scripts/native-campaign-context-writer-seam.ts", "fixture", 3],
   ["lib/creative-decision-engine/native-campaign-context-archive.ts", "historical-original-storage-validator", 2],

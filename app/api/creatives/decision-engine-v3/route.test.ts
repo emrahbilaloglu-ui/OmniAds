@@ -255,6 +255,29 @@ describe("GET /api/creatives/decision-engine-v3", () => {
     expect(payload.compatibility.omittedAmbiguousCreativeCount).toBe(1);
   });
 
+  it("ships the typed publication refusal with the read-only Creative Decisions inventory", async () => {
+    const decision = canonicalDecision({ adId: "ad-1" });
+    decision.sourceAuthority!.actionEligible = false;
+    decision.sourceAuthority!.authorizedAction = null;
+    const current = inventory([decision]);
+    const { jobRunId, asOfDate } = current.generation;
+    const sourceDegradation = {
+      reason: "native_publication_unverified" as const,
+      servedGeneration: { jobRunId, asOfDate },
+      latestTerminalRun: { jobRunId, asOfDate, status: "success" },
+    };
+    vi.mocked(readMetaNativeCanonicalDecisionInventory).mockResolvedValue({ ...current, sourceDegradation });
+    const response = await GET(new NextRequest(
+      "http://localhost/api/creatives/decision-engine-v3?businessId=biz-1&providerAccountId=act_1",
+    ));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      sourceDegradation,
+      inventory: { items: [{ sourceAuthority: { actionEligible: false, authorizedAction: null } }] },
+    });
+  });
+
   it("omits a creative review projection when required metrics are non-finite", async () => {
     const decision = canonicalDecision({ adId: "ad-1" });
     decision.metrics = { ...decision.metrics, spend: null };

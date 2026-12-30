@@ -12,6 +12,7 @@ import { logRuntimeWarn } from "@/lib/runtime-logging";
 import type { MetaCanonicalDecision } from "@/lib/meta/decisions-workspace-contract";
 import { readMetaNativeCanonicalDecisionInventory } from "@/lib/meta/decisions-workspace-read-model";
 import { readNativeHistoricalAdEvidence } from "@/lib/creative-decision-engine/native-historical-archive-reader";
+import { nativePublicationReadGateEnabled, verifyNativePublicationRead } from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import { GET } from "./route";
 
 vi.mock("@/lib/access", () => ({ requireBusinessAccess: vi.fn() }));
@@ -24,6 +25,10 @@ vi.mock("@/lib/meta/decisions-workspace-read-model", () => ({
   readMetaNativeCanonicalDecisionInventory: vi.fn(),
 }));
 vi.mock("@/lib/creative-decision-engine/native-historical-archive-reader", () => ({ readNativeHistoricalAdEvidence: vi.fn() }));
+vi.mock("@/lib/creative-decision-engine/jobs/native-publication-authority", () => ({
+  nativePublicationReadGateEnabled: vi.fn(),
+  verifyNativePublicationRead: vi.fn(),
+}));
 
 const BUSINESS_ID = "00000000-0000-4000-8000-000000000001";
 const PROVIDER_REF_ID = "00000000-0000-4000-8000-000000000002";
@@ -303,6 +308,8 @@ beforeEach(() => {
   );
   query.mockResolvedValue([evidenceRow()]);
   vi.mocked(getDb).mockReturnValue({ query } as never);
+  vi.mocked(nativePublicationReadGateEnabled).mockReturnValue(false);
+  vi.mocked(verifyNativePublicationRead).mockResolvedValue(null);
 });
 
 describe("GET /api/creatives/decision-engine-v3/evidence", () => {
@@ -338,6 +345,7 @@ describe("GET /api/creatives/decision-engine-v3/evidence", () => {
     const payload = await response.json();
 
     expect(response.status).toBe(200);
+    expect(verifyNativePublicationRead).not.toHaveBeenCalled();
     expect(payload).toMatchObject({
       status: "available",
       contractVersion: "decision-engine-v3-native-ad-evidence.v1",
@@ -658,6 +666,89 @@ describe("GET /api/creatives/decision-engine-v3/evidence", () => {
   });
 });
 
+describe("clicked current native lineage", () => {
+  const click = {
+    clickedJobRunId: JOB_RUN_ID,
+    clickedSnapshotId: SNAPSHOT_ID,
+    clickedEvaluationId: EVALUATION_ID,
+    clickedProviderAccountRefId: PROVIDER_REF_ID,
+    clickedInputHash: INPUT_HASH,
+    clickedDecisionHash: DECISION_HASH,
+  };
+  const otherUuid = "00000000-0000-4000-8000-000000000099";
+  const otherHash = "f".repeat(64);
+  const request = (params: Record<string, string> = {}) => {
+    const url = new URL("http://localhost/api/creatives/decision-engine-v3/evidence");
+    url.search = new URLSearchParams({ businessId: BUSINESS_ID, providerAccountId: "act_1", adId: "ad-1", ...params }).toString();
+    return url;
+  };
+
+  beforeEach(() => {
+    vi.mocked(nativePublicationReadGateEnabled).mockReturnValue(true);
+  });
+
+  it("requires the entire click and rejects duplicated or malformed identifiers before loading inventory", async () => {
+    const duplicated = request(click);
+    duplicated.searchParams.append("clickedSnapshotId", SNAPSHOT_ID);
+    for (const [url, reason] of [
+      [request(), "native_clicked_lineage_required"],
+      [request({ clickedSnapshotId: SNAPSHOT_ID }), "native_clicked_lineage_invalid"],
+      [request({ ...click, clickedEvaluationId: "incorrect" }), "native_clicked_lineage_invalid"],
+      [request({ ...click, clickedDecisionHash: "incorrect" }), "native_clicked_lineage_invalid"],
+      [duplicated, "native_clicked_lineage_invalid"],
+    ] as const) {
+      const response = await GET(new NextRequest(url));
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ status: "unavailable", reason });
+    }
+    expect(readMetaNativeCanonicalDecisionInventory).not.toHaveBeenCalled();
+    expect(verifyNativePublicationRead).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["clickedJobRunId", otherUuid],
+    ["clickedSnapshotId", otherUuid],
+    ["clickedEvaluationId", otherUuid],
+    ["clickedProviderAccountRefId", otherUuid],
+    ["clickedInputHash", otherHash],
+    ["clickedDecisionHash", otherHash],
+  ])("refuses a mismatched %s without substituting the latest Ad", async (field, value) => {
+    const response = await GET(new NextRequest(request({ ...click, [field]: value })));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ status: "unavailable", reason: "native_clicked_lineage_mismatch" });
+    expect(query).not.toHaveBeenCalled();
+    expect(readNativeHistoricalAdEvidence).not.toHaveBeenCalled();
+  });
+
+  it("reads the exact clicked evidence and verifies the selected publication using persisted scope", async () => {
+    const response = await GET(new NextRequest(request(click)));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(await response.json()).toMatchObject({ status: "available", lineage: { jobRunId: JOB_RUN_ID } });
+    expect(verifyNativePublicationRead).toHaveBeenCalledWith(expect.objectContaining({ query }), {
+      businessId: BUSINESS_ID,
+      providerAccountRefId: PROVIDER_REF_ID,
+      providerAccountId: "act_1",
+      asOfDate: "2026-07-16",
+      jobRunId: JOB_RUN_ID,
+    });
+    expect(query.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(verifyNativePublicationRead).mock.invocationCallOrder[0]!);
+  });
+
+  it.each(["native_publication_unavailable", "native_publication_unverified", "native_publication_changed"] as const)(
+    "refuses %s discovered after loading a valid clicked decision",
+    async (reason) => {
+      vi.mocked(verifyNativePublicationRead).mockResolvedValue(reason);
+      const response = await GET(new NextRequest(request(click)));
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({
+        status: "unavailable", reason, businessId: BUSINESS_ID, providerAccountId: "act_1", adId: "ad-1",
+      });
+      expect(readNativeHistoricalAdEvidence).not.toHaveBeenCalled();
+    },
+  );
+});
+
 
 describe("explicit historical archive evidence route",()=>{
   const base=`http://localhost/api/creatives/decision-engine-v3/evidence?businessId=${BUSINESS_ID}&providerAccountId=act_1&adId=ad-1`;
@@ -675,6 +766,7 @@ describe("explicit historical archive evidence route",()=>{
     expect(requireBusinessAccess).toHaveBeenCalledWith(expect.objectContaining({ minRole: "collaborator" }));
   });
   it("passes the exact explicit historical identity and returns a separate authority-free contract",async()=>{
+    vi.mocked(nativePublicationReadGateEnabled).mockReturnValue(true);
     const result={status:"historical_available" as const,contractVersion:"decision-engine-v3-native-ad-historical-evidence.v1" as const,
       authority:"historical_read_only" as const,providerAuthority:false as const,currentDecisionEligible:false as const,reclaimEligible:false as const,
       generation:{businessId:BUSINESS_ID,jobRunId:JOB_RUN_ID,asOfDate:"2026-07-16",engineVersion:"native-old"},
@@ -686,6 +778,7 @@ describe("explicit historical archive evidence route",()=>{
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(readNativeHistoricalAdEvidence).toHaveBeenCalledWith({generation:result.generation,providerAccountId:"act_1",adId:"ad-1",evaluationId:EVALUATION_ID});
     expect(readMetaNativeCanonicalDecisionInventory).not.toHaveBeenCalled();expect(query).not.toHaveBeenCalled();
+    expect(verifyNativePublicationRead).not.toHaveBeenCalled();
   });
   it.each(["disabled","unavailable"] as const)("does not replace %s historical evidence with current data",async status=>{
     vi.mocked(readNativeHistoricalAdEvidence).mockResolvedValue(status==="disabled"?

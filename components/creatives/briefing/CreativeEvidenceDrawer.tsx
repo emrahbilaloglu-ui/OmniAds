@@ -46,6 +46,7 @@ interface CreativeEvidenceDrawerProps {
   businessId?: string | null;
   deferred?: boolean;
   cutPending?: boolean;
+  cutAvailable?: boolean;
   onClose: () => void;
   onCut: (card: BriefingCreativeCard) => void;
   onDefer: (id: string) => void;
@@ -684,6 +685,7 @@ export function CreativeEvidenceDrawer({
   businessId,
   deferred = false,
   cutPending = false,
+  cutAvailable = true,
   onClose,
   onCut,
   onDefer,
@@ -698,6 +700,7 @@ export function CreativeEvidenceDrawer({
       businessId={businessId}
       deferred={deferred}
       cutPending={cutPending}
+      cutAvailable={cutAvailable}
       onClose={onClose}
       onCut={onCut}
       onDefer={onDefer}
@@ -712,6 +715,7 @@ function CreativeEvidenceDrawerContent({
   businessId,
   deferred = false,
   cutPending = false,
+  cutAvailable = true,
   onClose,
   onCut,
   onDefer,
@@ -822,7 +826,8 @@ function CreativeEvidenceDrawerContent({
   const evidenceItems = buildEvidenceItems(card);
   const decisionCenterRow = card.decisionCenterRow ?? null;
   const primaryMode = mapBriefingPrimaryToLaunchpadMode(card);
-  const canExecuteCut = hasBriefingCanonicalNativeActionAuthority(card, "cut");
+  const cardCutEligible = hasBriefingCanonicalNativeActionAuthority(card, "cut");
+  const canExecuteCut = cutAvailable && cardCutEligible;
   const canAddToExisting = canOpenBriefingCardInLaunchpad(
     card,
     "add_existing",
@@ -1299,6 +1304,9 @@ function CreativeEvidenceDrawerContent({
             </section>
 
             <div className="creative-evidence-footer">
+              {cardCutEligible && !cutAvailable ? (
+                <span role="status">Review only. Reopen the current decision to cut.</span>
+              ) : null}
               {hasPrimaryAction ? (
                 <button
                   type="button"

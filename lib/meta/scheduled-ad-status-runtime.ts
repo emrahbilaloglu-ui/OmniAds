@@ -26,6 +26,7 @@ import {
   completeDecisionOriginMetaAdsActionLog,
   createDecisionOriginMetaAdsActionLog,
   decisionOriginIdempotencyReceiptFromLog,
+  isDecisionOriginPublicationClaimError,
   markDecisionOriginActionReconciliationRequired,
   resolveExactMetaAdActionTarget,
   type MetaAdsActionLogRow,
@@ -36,12 +37,8 @@ import {
   type MetaAdsWriteContext,
   type MetaAdsWriteFailure,
 } from "@/lib/meta/ads-write";
-import {
-  createDecisionOriginAdActionIdempotencyKey,
-  DECISION_ORIGIN_AD_EXECUTION_CONTRACT_VERSION,
-  validateDecisionOriginAdExecutionRequest,
-  type DecisionOriginAdExecutionRequest,
-} from "@/lib/creative-decision-engine/execution-safety";
+import { decisionOriginRequestForProposal, expectedNativePublicationForProposal }
+  from "@/lib/meta/decision-origin-ad-proposal";
 import { runServerDecisionOriginAdActionPreflight }
   from "@/lib/meta/decision-origin-action-preflight";
 import { reconciliationOutcomeForProviderWriteFailure }
@@ -56,6 +53,13 @@ import {
   type ScheduledAuthorityGates,
 } from "@/lib/meta/scheduled-action-execution";
 import { readMetaWritePosture } from "@/lib/meta/automation-write-guard";
+import {
+  isNativePublicationActionRefusal,
+  nativePublicationActionGateEnabled,
+  type NativePublicationActionRefusal,
+} from "@/lib/creative-decision-engine/jobs/native-publication-authority";
+
+export { decisionOriginRequestForProposal } from "@/lib/meta/decision-origin-ad-proposal";
 
 export interface ScheduledAdStatusRuntimeInput {
   proposal: MetaAutomationProposal;
@@ -80,46 +84,6 @@ export interface ScheduledAdStatusRuntimeDeps {
     proposal: MetaAutomationProposal;
   }) => Promise<"manual" | "semi_auto" | "auto" | null>;
   now?: () => Date;
-}
-
-/**
- * The decision this row came from, rebuilt from what the projection stored.
- *
- * Every field is read, none is defaulted. The validator then has the last word:
- * a request it rejects produces no claim and no call, which is the difference
- * between "we could not prove the decision" and "we wrote anyway".
- */
-export function decisionOriginRequestForProposal(
-  proposal: MetaAutomationProposal,
-): DecisionOriginAdExecutionRequest | null {
-  const action = proposal.proposedAction;
-  if (action !== "pause" && action !== "resume") return null;
-  const evidence = proposal.evidenceRef ?? {};
-  const read = (key: string): string => {
-    const value = evidence[key];
-    return typeof value === "string" ? value.trim() : "";
-  };
-  const base = {
-    contractVersion: DECISION_ORIGIN_AD_EXECUTION_CONTRACT_VERSION,
-    businessId: proposal.businessId,
-    providerAccountId: proposal.providerAccountId,
-    adId: proposal.scopeId,
-    snapshotId: read("snapshotId"),
-    evaluationId: read("evaluationId") || proposal.recId?.trim() || "",
-    engineVersion: read("engineVersion"),
-    decisionHash: read("decisionHash"),
-    action,
-    creativeId: read("creativeId"),
-  };
-  const request: DecisionOriginAdExecutionRequest = {
-    ...base,
-    // Deterministic, so a re-claim of the same decision is the same key and
-    // the durable idempotency check can recognise it rather than writing twice.
-    idempotencyKey: createDecisionOriginAdActionIdempotencyKey(base),
-  };
-  return validateDecisionOriginAdExecutionRequest(request).length === 0
-    ? request
-    : null;
 }
 
 function ensureRecord(value: unknown): Record<string, unknown> | null {
@@ -153,6 +117,16 @@ export function createScheduledAdStatusRuntime(
       rollbackRequested: false,
       journalId: null,
     });
+    const publicationWithheld = (code: NativePublicationActionRefusal, journalId: string | null = null) => {
+      const result = withheld("composition_blocked");
+      return {
+        ...result,
+        journalId,
+        receipt: { ...result.receipt, httpStatus: code === "native_publication_unavailable" ? 503 : 409,
+          response: { error: { code, message: "The selected Meta publication no longer authorizes this decision." },
+            providerWriteAttempted: false, retryAllowed: false } },
+      };
+    };
 
     if (proposal.scopeType !== "ad") return withheld("composition_blocked");
     if (proposal.proposedAction !== "pause" && proposal.proposedAction !== "resume") {
@@ -199,8 +173,11 @@ export function createScheduledAdStatusRuntime(
       other kind of unattended ad write. Filling a gap with a plausible value
       would be this runtime inventing the decision it claims to be executing.
     */
-    const request = decisionOriginRequestForProposal(proposal);
-    if (!request) return withheld("decision_lineage_absent");
+    const dryRun = rehearsing;
+    const effectiveRequest = decisionOriginRequestForProposal(proposal, dryRun);
+    if (!effectiveRequest) return proposal.origin === "engine_decision" && nativePublicationActionGateEnabled()
+      ? publicationWithheld("native_publication_unverified")
+      : withheld("decision_lineage_absent");
 
     /*
       The exact target, from the retained dimension.
@@ -217,23 +194,12 @@ export function createScheduledAdStatusRuntime(
     if (!target || !target.ok) return withheld("composition_blocked");
     if (
       !target.target.creativeId
-      || target.target.creativeId !== request.creativeId
+      || target.target.creativeId !== effectiveRequest.creativeId
     ) {
       // The ad now carries a different creative. The decision was about the
       // old one, so it is not a decision about this ad any more.
       return withheld("creative_identity_mismatch");
     }
-
-    const dryRun = rehearsing;
-    const effectiveRequest: DecisionOriginAdExecutionRequest = dryRun
-      ? {
-        ...request,
-        dryRun: true,
-        idempotencyKey: createDecisionOriginAdActionIdempotencyKey({
-          ...request, dryRun: true,
-        }),
-      }
-      : request;
 
     let log: MetaAdsActionLogRow;
     try {
@@ -257,7 +223,10 @@ export function createScheduledAdStatusRuntime(
           claim_token: claimToken,
         },
       });
-    } catch {
+    } catch (error) {
+      if (nativePublicationActionGateEnabled() && isDecisionOriginPublicationClaimError(error)) {
+        return publicationWithheld(error.code);
+      }
       return withheld("dispatch_marker_unavailable");
     }
 
@@ -344,7 +313,9 @@ export function createScheduledAdStatusRuntime(
           journalId: log.id,
         };
       }
-      return { ...withheld("composition_blocked"), journalId: log.id };
+      return isNativePublicationActionRefusal(errorCode)
+        ? publicationWithheld(errorCode, log.id)
+        : { ...withheld("composition_blocked"), journalId: log.id };
     }
 
     /*
@@ -377,7 +348,15 @@ export function createScheduledAdStatusRuntime(
     };
 
     const startedAt = Date.now();
-    const options = dryRun ? { dryRun: true } : { beforeMutationAttempt };
+    const expected = proposal.origin === "engine_decision" ? expectedNativePublicationForProposal(proposal) : null;
+    const options = dryRun ? { dryRun: true } : {
+      beforeMutationAttempt,
+      ...(nativePublicationActionGateEnabled() ? { nativePublication: {
+        request: effectiveRequest,
+        scope: "publicationActionScope" in preflight ? preflight.publicationActionScope : undefined,
+        ...(expected ? { expected } : {}),
+      } } : {}),
+    };
     const result = proposal.proposedAction === "pause"
       ? await pauseAd(deps.ctx, proposal.scopeId, options)
       : await resumeAd(deps.ctx, proposal.scopeId, options);
@@ -441,11 +420,18 @@ export function createScheduledAdStatusRuntime(
           durationMs: Date.now() - startedAt,
         }).catch(() => null);
       }
+      const publicationRefusal = failure.providerMutationAttempted === false &&
+        isNativePublicationActionRefusal(failure.error.code);
       return {
         ok: false,
         receipt: {
           httpStatus: failure.httpStatus ?? 502,
-          response: failure.responsePayload ?? null,
+          response: publicationRefusal ? {
+            ...ensureRecord(failure.responsePayload),
+            error: failure.error,
+            providerWriteAttempted: false,
+            retryAllowed: false,
+          } : failure.responsePayload ?? null,
           dryRun,
           dispatchedAt: dispatchedAt(),
           endpoint: `/${proposal.scopeId}`,

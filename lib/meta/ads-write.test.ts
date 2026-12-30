@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DECISION_ORIGIN_AD_EXECUTION_CONTRACT_VERSION } from "@/lib/creative-decision-engine/execution-safety";
+import { verifyNativePublicationAction } from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import {
   duplicateAd,
   META_ADS_PROVIDER_FETCH_TIMEOUT_MS,
@@ -11,8 +13,19 @@ import {
   resumeCampaign,
   scanMetaAdDuplicatesByMarker,
   updateAdsetBidAmount,
+  type MetaAdStatusWriteOptions,
   type MetaAdsWriteContext,
 } from "@/lib/meta/ads-write";
+
+vi.mock("@/lib/db", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/db")>(),
+  getDbWithTimeout: vi.fn(() => vi.fn()),
+}));
+
+vi.mock("@/lib/creative-decision-engine/jobs/native-publication-authority", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/creative-decision-engine/jobs/native-publication-authority")>(),
+  verifyNativePublicationAction: vi.fn(),
+}));
 
 vi.mock("@/lib/meta/automation-control-plane", () => ({
   getMetaWriteBlockState: vi.fn(),
@@ -49,6 +62,36 @@ const ctx: MetaAdsWriteContext = {
   providerAccountId: "act_123",
   accessToken: "secret-token",
   connectionGeneration: "1:connected",
+};
+
+const publicationScope = {
+  businessId: ctx.businessId,
+  providerAccountRefId: "a16386de-dc67-451f-9588-b412ea5170d2",
+  providerAccountId: ctx.providerAccountId,
+  asOfDate: "2026-12-29",
+  jobRunId: "30efe900-e62f-4ce7-9ed0-35080959448c",
+  snapshotId: "4d3e707a-417e-4871-b1c2-f37ad4bd7cff",
+  evaluationId: "273acbdb-2e35-402f-b7f7-a85245bcc098",
+  adId: "ad_1",
+  inputHash: "a".repeat(64),
+  decisionHash: "b".repeat(64),
+};
+
+const nativePublication: NonNullable<MetaAdStatusWriteOptions["nativePublication"]> = {
+  scope: publicationScope,
+  request: {
+    contractVersion: DECISION_ORIGIN_AD_EXECUTION_CONTRACT_VERSION,
+    businessId: publicationScope.businessId,
+    providerAccountId: publicationScope.providerAccountId,
+    snapshotId: publicationScope.snapshotId,
+    evaluationId: publicationScope.evaluationId,
+    adId: publicationScope.adId,
+    decisionHash: publicationScope.decisionHash,
+    engineVersion: "v3-native",
+    idempotencyKey: "fixture-request-key",
+    creativeId: "creative_1",
+    action: "pause",
+  },
 };
 
 function jsonResponse(payload: unknown, init?: ResponseInit) {
@@ -110,7 +153,81 @@ describe("Meta ads write client", () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.stubGlobal("fetch", vi.fn());
+    vi.mocked(verifyNativePublicationAction).mockReset();
     vi.mocked(controlPlane.getMetaWriteBlockState).mockResolvedValue({ blocked: false, reason: null, message: null, rehearsal: false });
+  });
+
+  it("checks the latest publication after the awaited dispatch marker and refuses without a POST on drift", async () => {
+    const fetchMock = vi.mocked(fetch).mockResolvedValueOnce(exactAdExecutionResponse());
+    let currentDecisionHash = publicationScope.decisionHash;
+    const beforeMutationAttempt = vi.fn(async () => {
+      await Promise.resolve();
+      currentDecisionHash = "c".repeat(64);
+    });
+    vi.mocked(verifyNativePublicationAction).mockImplementation(async (_db, scope) =>
+      scope.decisionHash === currentDecisionHash ? null : "native_publication_changed",
+    );
+
+    const result = await pauseAd(ctx, "ad_1", { beforeMutationAttempt, nativePublication });
+
+    expect(verifyNativePublicationAction).toHaveBeenCalledWith(expect.any(Function), publicationScope);
+    expect(beforeMutationAttempt).toHaveBeenCalledBefore(vi.mocked(verifyNativePublicationAction));
+    expect(result).toMatchObject({
+      ok: false,
+      httpStatus: 409,
+      error: { code: "native_publication_changed" },
+      providerMutationAttempted: false,
+      responsePayload: { native_publication_pre_provider_abort: {
+        code: "native_publication_changed", provider_mutation_attempted: false,
+      } },
+    });
+    expect(result.mutationAttempt).toBeUndefined();
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
+  });
+
+  it("starts exactly one POST after the final publication verdict resolves", async () => {
+    const fetchMock = vi.mocked(fetch)
+      .mockResolvedValueOnce(exactAdExecutionResponse())
+      .mockResolvedValueOnce(jsonResponse({ success: true }))
+      .mockResolvedValueOnce(exactAdExecutionResponse({ status: "PAUSED" }));
+    const beforeMutationAttempt = vi.fn(async () => {});
+    vi.mocked(verifyNativePublicationAction).mockImplementation(async () => {
+      await Promise.resolve();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      return null;
+    });
+
+    const result = await pauseAd(ctx, "ad_1", { beforeMutationAttempt, nativePublication });
+
+    expect(beforeMutationAttempt).toHaveBeenCalledBefore(vi.mocked(verifyNativePublicationAction));
+    expect(result).toMatchObject({ ok: true, mutationAttempt: { method: "POST", attemptCount: 1 } });
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "POST", "GET"]);
+  });
+
+  it("refuses to POST when the final proof no longer covers the complete closed range", async () => {
+    const fetchMock = vi.mocked(fetch).mockResolvedValueOnce(exactAdExecutionResponse());
+    vi.mocked(verifyNativePublicationAction).mockResolvedValueOnce("native_publication_unavailable");
+
+    const result = await pauseAd(ctx, "ad_1", { nativePublication });
+
+    expect(result).toMatchObject({
+      ok: false, error: { code: "native_publication_unavailable" }, providerMutationAttempted: false,
+    });
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
+  });
+
+  it.each([
+    { scope: undefined, code: "native_publication_unverified" },
+    { scope: { ...publicationScope, businessId: "different-business" }, code: "native_publication_lineage_mismatch" },
+    { scope: { ...publicationScope, providerAccountId: "act_987" }, code: "native_publication_lineage_mismatch" },
+  ])("refuses a missing or cross-scope final binding without a POST ($code)", async ({ scope, code }) => {
+    const fetchMock = vi.mocked(fetch).mockResolvedValueOnce(exactAdExecutionResponse());
+
+    const result = await pauseAd(ctx, "ad_1", { nativePublication: { ...nativePublication, scope } });
+
+    expect(result).toMatchObject({ ok: false, error: { code }, providerMutationAttempted: false });
+    expect(verifyNativePublicationAction).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
   });
 
   it("pauseAd returns verified live success with its exact POST attempt receipt", async () => {

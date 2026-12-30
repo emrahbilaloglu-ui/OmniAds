@@ -233,6 +233,8 @@ export interface BriefingCanonicalInventorySource {
    */
   status: "available" | "degraded" | "unavailable";
   unavailableReason: string | null;
+  /** Server-side enforcement used for this native inventory read. */
+  publicationReadGateEnabled?: boolean;
   generation: {
     jobRunId: string;
     asOfDate: string;

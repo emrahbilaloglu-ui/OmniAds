@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDecisionOriginAdActionIdempotencyKey,
   type DecisionOriginAdExecutionRequest,
@@ -8,6 +8,7 @@ import { NATIVE_AD_ENGINE_VERSION } from "@/lib/creative-decision-engine/types";
 vi.mock("@/lib/meta/ads-action-log", () => ({
   findDecisionOriginActionByIdempotency: vi.fn(),
   readDecisionOriginSourceDecision: vi.fn(),
+  verifyDecisionOriginActionPublication: vi.fn(),
 }));
 
 vi.mock("@/lib/meta/automation-control-plane", () => ({
@@ -39,6 +40,7 @@ const { runServerDecisionOriginAdActionPreflight } =
 
 const NOW = new Date("2026-07-12T10:00:00.000Z");
 const DECISION_HASH = "d".repeat(64);
+const ACTION_GATE = "ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED";
 
 function request(
   overrides: Partial<DecisionOriginAdExecutionRequest> = {},
@@ -65,6 +67,8 @@ function request(
 }
 
 describe("server decision-origin action preflight", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(
@@ -174,6 +178,58 @@ describe("server decision-origin action preflight", () => {
       errorCode: "source_pipeline_unready",
     });
     expect(result.blockers).toContain("source_pipeline_unready");
+  });
+
+  it("returns the server-verified scope for the exact click through the publication gate", async () => {
+    vi.stubEnv(ACTION_GATE, "true");
+    const clicked = request();
+    const scope = {
+      businessId: clicked.businessId,
+      providerAccountId: clicked.providerAccountId,
+      providerAccountRefId: "00000000-0000-4000-8000-000000000011",
+      jobRunId: "00000000-0000-4000-8000-000000000022",
+      asOfDate: "2026-07-12",
+      adId: clicked.adId,
+      snapshotId: clicked.snapshotId,
+      evaluationId: clicked.evaluationId,
+      inputHash: "c".repeat(64),
+      decisionHash: clicked.decisionHash,
+    };
+    vi.mocked(actionLog.verifyDecisionOriginActionPublication).mockResolvedValue({ refusal: null, scope });
+
+    const result = await runServerDecisionOriginAdActionPreflight({
+      request: clicked,
+      ctx: { businessId: clicked.businessId, providerAccountId: clicked.providerAccountId,
+        accessToken: "test-token", connectionGeneration: "1:connected" },
+      now: NOW,
+    });
+
+    expect(result).toMatchObject({ shouldMutate: true, publicationActionScope: scope });
+    expect(actionLog.verifyDecisionOriginActionPublication).toHaveBeenCalledWith({
+      request: clicked,
+      sourceDecision: expect.objectContaining({ snapshotId: clicked.snapshotId, evaluationId: clicked.evaluationId }),
+    });
+  });
+
+  it("returns a typed source refusal ahead of aggregate pipeline readiness and exposes no scope", async () => {
+    vi.stubEnv(ACTION_GATE, "true");
+    vi.mocked(pipelineHealth.buildMetaDecisionPipelineHealth).mockReturnValue({
+      overall: "blocked",
+      executionReady: false,
+    } as never);
+    vi.mocked(actionLog.verifyDecisionOriginActionPublication).mockResolvedValue({ refusal: "native_publication_changed" });
+    const clicked = request();
+
+    const result = await runServerDecisionOriginAdActionPreflight({
+      request: clicked,
+      ctx: { businessId: clicked.businessId, providerAccountId: clicked.providerAccountId,
+        accessToken: "test-token", connectionGeneration: "1:connected" },
+      now: NOW,
+    });
+
+    expect(result).toMatchObject({ shouldMutate: false, errorCode: "native_publication_changed" });
+    expect(result.blockers).toEqual(expect.arrayContaining(["native_publication_changed", "source_pipeline_unready"]));
+    expect(result).not.toHaveProperty("publicationActionScope");
   });
 
   it("rejects a cached healthy Cut tuple when the fresh read finds a failed latest native run", async () => {
@@ -640,6 +696,7 @@ describe("server decision-origin action preflight", () => {
   });
 
   it("returns an existing receipt without another provider state read", async () => {
+    vi.stubEnv(ACTION_GATE, "true");
     vi.mocked(
       actionLog.findDecisionOriginActionByIdempotency,
     ).mockResolvedValue({
@@ -680,6 +737,7 @@ describe("server decision-origin action preflight", () => {
     });
     expect(adsWrite.readMetaAdExecutionState).not.toHaveBeenCalled();
     expect(actionLog.readDecisionOriginSourceDecision).not.toHaveBeenCalled();
+    expect(actionLog.verifyDecisionOriginActionPublication).not.toHaveBeenCalled();
     expect(controlPlane.getMetaWriteBlockState).not.toHaveBeenCalled();
   });
 });

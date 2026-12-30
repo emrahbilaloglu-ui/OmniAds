@@ -50,6 +50,13 @@ import { resolveEffectiveMetaModes } from "@/lib/meta/automation-control-plane";
 import { getDb, runDbTransaction } from "@/lib/db";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import { ENGINE_V3_JOB_TRANSACTION_TIMEOUT_MS } from "@/lib/creative-decision-engine/jobs/job-runtime";
+import {
+  isNativePublicationActionRefusal,
+  nativePublicationActionGateEnabled,
+  nativePublicationActionRefusalSql,
+  nativePublicationGenerationAllowedSql,
+  type NativePublicationActionRefusal,
+} from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import { NATIVE_AD_ENGINE_VERSION } from "@/lib/creative-decision-engine/types";
 import { nativeConfigActionAuthoritySql } from "@/lib/meta/native-config-action-authority";
 import { readMetaAutomationProposalRoasFloor } from "@/lib/meta/automation-guardrail-policy";
@@ -301,6 +308,86 @@ export function metaEngineProjectionReofferablePredicate(alias: string): string 
     OR (${metaEngineProjectionWithdrawalPredicate(alias)}))`;
 }
 
+const NATIVE_PROPOSAL_PUBLICATION_IDENTITY = [
+  "snapshotId", "evaluationId", "jobRunId", "providerAccountRefId", "inputHash", "decisionHash",
+] as const;
+
+function engineAdStatusProposalSql(alias: string): string {
+  return `(${alias}.origin = 'engine_decision' AND ${alias}.scope_type = 'ad'
+    AND ${alias}.proposed_action IN ('pause', 'resume'))`;
+}
+
+function nativeCutAutomationProposalSql(alias: string): string {
+  return `(${engineAdStatusProposalSql(alias)} AND ${alias}.proposed_action = 'pause'
+    AND ${alias}.rec_type IS NOT DISTINCT FROM 'native_ad_cut'
+    AND ${alias}.decision_label IS NOT DISTINCT FROM 'cut')`;
+}
+
+function publicationScope(alias: string) {
+  return {
+    businessId: `${alias}.business_ref_id`,
+    providerAccountRefId: `${alias}.provider_account_ref_id`,
+    providerAccountId: `${alias}.provider_account_id`,
+    asOfDate: `${alias}.as_of_date`,
+    jobRunId: `${alias}.job_run_id`,
+  };
+}
+
+function nativeProposalSourceBindingSql(proposal: string, snapshot: string): string {
+  return `${snapshot}.business_ref_id = ${proposal}.business_id
+    AND ${snapshot}.business_id = ${proposal}.business_id::text
+    AND ${snapshot}.provider_account_id = ${proposal}.provider_account_id
+    AND ${snapshot}.scope_type = 'account' AND ${snapshot}.scope_id = ${proposal}.provider_account_id
+    AND ${snapshot}.ad_id = ${proposal}.scope_id AND ${snapshot}.decision_entity_type = 'ad'
+    AND ${snapshot}.decision_entity_id = ${snapshot}.ad_id
+    AND ${snapshot}.calibration_row_id IS NOT NULL
+    AND ${snapshot}.as_of_date = ${proposal}.snapshot_date
+    AND ${snapshot}.id = CASE
+      WHEN ${proposal}.evidence_ref ->> 'snapshotId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      THEN (${proposal}.evidence_ref ->> 'snapshotId')::uuid END
+    AND ${snapshot}.evaluation_id::text = ${proposal}.evidence_ref ->> 'evaluationId'
+    AND ${snapshot}.evaluation_id::text = ${proposal}.rec_id
+    AND ${snapshot}.job_run_id::text = ${proposal}.evidence_ref ->> 'jobRunId'
+    AND ${snapshot}.provider_account_ref_id::text = ${proposal}.evidence_ref ->> 'providerAccountRefId'
+    AND ${snapshot}.input_hash = ${proposal}.evidence_ref ->> 'inputHash'
+    AND ${snapshot}.decision_hash = ${proposal}.evidence_ref ->> 'decisionHash'`;
+}
+
+function nativePublicationScopeExistsSql(snapshot: string): string {
+  return `EXISTS (SELECT 1 FROM verified_native_proposal_scopes publication
+    WHERE publication.business_ref_id = ${snapshot}.business_ref_id
+      AND publication.provider_account_ref_id = ${snapshot}.provider_account_ref_id
+      AND publication.provider_account_id = ${snapshot}.provider_account_id
+      AND publication.as_of_date = ${snapshot}.as_of_date AND publication.job_run_id = ${snapshot}.job_run_id)`;
+}
+
+/** A human queue and a scheduled queue both bind $1/$2 to business/account. */
+function nativeProposalQueuePublicationWithSql(): string {
+  return `WITH native_proposal_scopes AS MATERIALIZED (
+    SELECT DISTINCT d.business_ref_id, d.provider_account_ref_id, d.provider_account_id, d.as_of_date, d.job_run_id
+    FROM meta_automation_proposals pending
+    JOIN engine_v3_ad_decision_snapshots_daily d ON ${nativeProposalSourceBindingSql("pending", "d")}
+    WHERE pending.business_id = $1::uuid AND pending.provider_account_id = $2
+      AND pending.status = 'pending' AND ${nativeCutAutomationProposalSql("pending")}
+  ), verified_native_proposal_scopes AS MATERIALIZED (
+    SELECT scope.* FROM native_proposal_scopes scope
+    WHERE ${nativePublicationGenerationAllowedSql(publicationScope("scope"))}
+  )`;
+}
+
+/** Re-prove native decisions before pending rows can occupy scheduler slots. */
+export function scheduledMetaAutomationPublicationQueueSql(): { prefix: string; predicate: string } {
+  if (!nativePublicationActionGateEnabled()) return { prefix: "", predicate: "" };
+  const alias = "meta_automation_proposals";
+  return {
+    prefix: nativeProposalQueuePublicationWithSql(),
+    predicate: `AND (NOT ${engineAdStatusProposalSql(alias)} OR (${nativeCutAutomationProposalSql(alias)}
+      AND ${currentNativeAdDecisionSourcePredicate(alias, true, "scoped")}))`,
+  };
+}
+
+type NativeProposalPublicationProof = "disabled" | "inline" | "scoped";
+
 /**
  * Prove that an ad-grain pause still names the latest native decision row.
  *
@@ -312,6 +399,7 @@ export function metaEngineProjectionReofferablePredicate(alias: string): string 
 export function currentNativeAdDecisionSourcePredicate(
   alias: string,
   strictEnvelopes: boolean,
+  publication: NativeProposalPublicationProof = nativePublicationActionGateEnabled() ? "inline" : "disabled",
 ): string {
   const envelope = strictEnvelopes
     ? `AND jsonb_typeof(${alias}.evidence_ref) = 'object'
@@ -464,6 +552,9 @@ export function currentNativeAdDecisionSourcePredicate(
           LIMIT 1
        )
        ${envelope}
+       ${publication === "disabled" ? "" : `AND ${nativeProposalSourceBindingSql(alias, "native_decision")}
+       AND ${publication === "scoped" ? nativePublicationScopeExistsSql("native_decision")
+         : nativePublicationGenerationAllowedSql(publicationScope("native_decision"))}`}
   )`;
 }
 
@@ -479,6 +570,7 @@ export function currentNativeAdDecisionSourcePredicate(
 function currentEngineDecisionSourcePredicate(
   alias: string,
   strictEnvelopes: boolean,
+  publication: NativeProposalPublicationProof = nativePublicationActionGateEnabled() ? "inline" : "disabled",
 ): string {
   const budgetEnvelope = strictEnvelopes
     ? `AND jsonb_typeof(${alias}.budget_envelope_json) = 'object'
@@ -519,8 +611,9 @@ function currentEngineDecisionSourcePredicate(
       AND ${alias}.proposed_action = 'pause'
       AND ${alias}.rec_type = 'native_ad_cut'
       AND ${alias}.decision_label = 'cut'
-      AND ${currentNativeAdDecisionSourcePredicate(alias, strictEnvelopes)})
-    OR ${alias}.proposed_action NOT IN ('pause', 'budget', 'bid')
+      AND ${currentNativeAdDecisionSourcePredicate(alias, strictEnvelopes, publication)})
+    OR (${alias}.proposed_action NOT IN ('pause', 'budget', 'bid')${publication === "disabled" ? "" : `
+      AND NOT ${engineAdStatusProposalSql(alias)}`})
     OR (${alias}.scope_type IN ('campaign', 'adset') AND EXISTS (
       SELECT 1
         FROM meta_decision_snapshots_daily d
@@ -1173,11 +1266,12 @@ async function selectProposalRows(
   where: string,
   params: unknown[],
   legacyWhere: string = where,
+  modernPrefix = "",
 ): Promise<ProposalDbRow[]> {
   return withClaimColumnFallback(
     async () =>
       (await getDb().query<ProposalDbRow>(
-        `SELECT ${PROPOSAL_COLUMNS} FROM meta_automation_proposals ${where}`,
+        `${modernPrefix ? `${modernPrefix}\n` : ""}SELECT ${PROPOSAL_COLUMNS} FROM meta_automation_proposals ${where}`,
         params,
       )) as ProposalDbRow[],
     async () =>
@@ -1894,7 +1988,16 @@ function nativeProjectionReofferablePredicate(alias: string) {
 }
 
 /** One atomic statement: the source read, withdrawal and re-offer share a snapshot. */
-export const NATIVE_AD_PAUSE_PROJECTION_SQL = `
+export function nativeAdPauseProjectionSql(requirePublication: boolean): string {
+  const scopedPublication = requirePublication ? `, native_proposal_scopes AS MATERIALIZED (
+    SELECT DISTINCT d.business_ref_id, d.provider_account_ref_id, d.provider_account_id, d.as_of_date, d.job_run_id
+      FROM latest_decisions d
+     WHERE d.label = 'cut' AND d.authorized_action = 'cut' AND d.engine_version = '${NATIVE_AD_ENGINE_VERSION}'
+  ), verified_native_proposal_scopes AS MATERIALIZED (
+    SELECT scope.* FROM native_proposal_scopes scope
+    WHERE ${nativePublicationGenerationAllowedSql(publicationScope("scope"))}
+  )` : "";
+  return `
       WITH latest_decisions AS MATERIALIZED (
         SELECT DISTINCT ON (d.provider_account_id, d.ad_id) d.*
           FROM engine_v3_ad_decision_snapshots_daily d
@@ -1904,7 +2007,7 @@ export const NATIVE_AD_PAUSE_PROJECTION_SQL = `
            AND ($5::text IS NULL OR d.provider_account_id = $5)
          -- Choose the current verdict before asking whether it remains a cut.
          ORDER BY d.provider_account_id, d.ad_id, d.computed_at DESC, d.id DESC
-      ), decisions AS MATERIALIZED (
+      )${scopedPublication}, decisions AS MATERIALIZED (
         SELECT d.ad_id,
                /*
                  The snapshot row's own id, carried so the unattended executor
@@ -1921,6 +2024,7 @@ export const NATIVE_AD_PAUSE_PROJECTION_SQL = `
                d.engine_version,
                d.reason,
                d.decision_hash,
+               ${requirePublication ? "d.job_run_id::text AS job_run_id, d.provider_account_ref_id::text AS provider_account_ref_id, d.input_hash," : ""}
                d.roas,
                d.spend,
                d.effective_target_roas,
@@ -1934,6 +2038,7 @@ export const NATIVE_AD_PAUSE_PROJECTION_SQL = `
            AND d.authorized_action = 'cut'
            AND d.engine_version = '${NATIVE_AD_ENGINE_VERSION}'
            AND ${nativeConfigActionAuthoritySql("d")}
+           ${requirePublication ? `AND d.calibration_row_id IS NOT NULL AND ${nativePublicationScopeExistsSql("d")}` : ""}
            -- The identity the ad write must present. Without it the dispatch
            -- builder withholds, so a row that could never execute is never
            -- offered.
@@ -2018,6 +2123,7 @@ export const NATIVE_AD_PAUSE_PROJECTION_SQL = `
                  'decisionHash', d.decision_hash,
                  'snapshotId', d.snapshot_id,
                  'evaluationId', d.rec_id,
+                 ${requirePublication ? "'jobRunId', d.job_run_id, 'providerAccountRefId', d.provider_account_ref_id, 'inputHash', d.input_hash," : ""}
                  'evidence', jsonb_build_object(
                    'roas', d.roas,
                    'spend', d.spend,
@@ -2079,6 +2185,7 @@ export const NATIVE_AD_PAUSE_PROJECTION_SQL = `
                -- The decision-origin lineage an unattended write must present.
                'snapshotId', snapshot_id,
                'evaluationId', rec_id,
+               ${requirePublication ? "'jobRunId', job_run_id, 'providerAccountRefId', provider_account_ref_id, 'inputHash', input_hash," : ""}
                'evidence', jsonb_build_object(
                  'roas', roas,
                  'spend', spend,
@@ -2106,6 +2213,10 @@ export const NATIVE_AD_PAUSE_PROJECTION_SQL = `
       UNION ALL
       SELECT id FROM inserted
     `;
+}
+
+/** Unarmed statement retained for existing SQL consumers and fixtures. */
+export const NATIVE_AD_PAUSE_PROJECTION_SQL = nativeAdPauseProjectionSql(false);
 
 async function projectNativeAdPauseProposals(input: {
   businessId: string;
@@ -2115,7 +2226,7 @@ async function projectNativeAdPauseProposals(input: {
 }): Promise<number> {
   const rows = await runPauseProjectionBatch<{ id: string }>(
     () => getDb().query<{ id: string }>(
-      NATIVE_AD_PAUSE_PROJECTION_SQL,
+      nativePublicationActionGateEnabled() ? nativeAdPauseProjectionSql(true) : NATIVE_AD_PAUSE_PROJECTION_SQL,
       [
         input.businessId,
         input.snapshotDate,
@@ -2160,6 +2271,7 @@ export async function readMetaAutomationProposalQueue(input: {
     businessId: input.businessId,
     now,
   }).catch(() => null);
+  const requirePublication = nativePublicationActionGateEnabled();
   const rows = await selectProposalRows(
     `
       WHERE business_id = $1::uuid
@@ -2169,6 +2281,7 @@ export async function readMetaAutomationProposalQueue(input: {
         AND ${currentEngineDecisionSourcePredicate(
           "meta_automation_proposals",
           true,
+          requirePublication ? "scoped" : "disabled",
         )}
       ORDER BY expires_at ASC, created_at ASC
     `,
@@ -2181,9 +2294,11 @@ export async function readMetaAutomationProposalQueue(input: {
         AND ${currentEngineDecisionSourcePredicate(
           "meta_automation_proposals",
           false,
+          requirePublication ? "inline" : "disabled",
         )}
       ORDER BY expires_at ASC, created_at ASC
     `,
+    requirePublication ? nativeProposalQueuePublicationWithSql() : "",
   );
   return { readCompleteness: "complete", proposals: rows.map(mapProposalRow) };
 }
@@ -2267,6 +2382,37 @@ export async function readMetaAutomationProposal(input: {
   return rows[0] ? mapProposalRow(rows[0]) : null;
 }
 
+/** Scoped refusal for a pending engine Ad proposal withheld from the queue. */
+export async function readMetaAutomationProposalPublicationRefusal(input: {
+  businessId: string;
+  providerAccountId: string;
+  proposalId: string;
+  now?: Date;
+}): Promise<NativePublicationActionRefusal | null> {
+  if (!nativePublicationActionGateEnabled()) return null;
+  try {
+    const rows = await getDb().query<{ refusal: unknown }>(`
+      SELECT CASE WHEN proof.bound IS TRUE THEN proof.refusal ELSE 'native_publication_unverified' END AS refusal
+      FROM meta_automation_proposals pending
+      LEFT JOIN LATERAL (
+        SELECT TRUE AS bound, ${nativePublicationActionRefusalSql({ ...publicationScope("d"),
+          snapshotId: "d.id", evaluationId: "d.evaluation_id", adId: "d.ad_id",
+          inputHash: "d.input_hash", decisionHash: "d.decision_hash",
+        })} AS refusal
+        FROM engine_v3_ad_decision_snapshots_daily d
+        WHERE ${nativeProposalSourceBindingSql("pending", "d")} AND ${nativeCutAutomationProposalSql("pending")}
+      ) proof ON TRUE
+      WHERE pending.business_id = $1::uuid AND pending.provider_account_id = $2 AND pending.id = $3::uuid
+        AND pending.status = 'pending' AND pending.expires_at > $4::timestamptz
+        AND ${engineAdStatusProposalSql("pending")}
+    `, [input.businessId, input.providerAccountId, input.proposalId, (input.now ?? new Date()).toISOString()]);
+    const refusal = rows.length === 1 ? rows[0]?.refusal : null;
+    return isNativePublicationActionRefusal(refusal) ? refusal : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The result of trying to take the execution claim.
  *
@@ -2281,7 +2427,11 @@ export type ClaimMetaAutomationProposalResult =
       /** Also the receipt key. Unique per attempt. */
       claimToken: string;
     }
-  | { status: "conflict"; current: MetaAutomationProposal | null }
+  | {
+      status: "conflict";
+      current: MetaAutomationProposal | null;
+      reason?: NativePublicationActionRefusal | "native_proposal_lineage_changed";
+    }
   | { status: "migration_required" }
   | { status: "unavailable" };
 
@@ -2424,10 +2574,17 @@ export async function claimMetaAutomationProposal(input: {
   providerAccountId: string;
   proposalId: string;
   claimedBy: string;
+  /** Native status lineage from the approval request's scoped proposal read. */
+  expectedNativeEvidenceRef?: Record<string, unknown>;
   now?: Date;
 }): Promise<ClaimMetaAutomationProposalResult> {
   if (!(await proposalsReady())) return { status: "unavailable" };
   const now = (input.now ?? new Date()).toISOString();
+  const requirePublication = nativePublicationActionGateEnabled();
+  const suppliedEvidence = requirePublication ? input.expectedNativeEvidenceRef : undefined;
+  const compareExpectedEvidence = suppliedEvidence !== undefined;
+  const expectedEvidence = compareExpectedEvidence ? nativeProposalPublicationIdentity(suppliedEvidence) : null;
+  const alias = "meta_automation_proposals";
   let rows: ProposalDbRow[];
   try {
     rows = (await getDb().query<ProposalDbRow>(
@@ -2445,9 +2602,12 @@ export async function claimMetaAutomationProposal(input: {
           AND status = 'pending'
           AND expires_at > $5::timestamptz
           AND ${currentEngineDecisionSourcePredicate(
-            "meta_automation_proposals",
+            alias,
             true,
+            requirePublication ? "inline" : "disabled",
           )}
+          ${compareExpectedEvidence ? `AND (NOT ${engineAdStatusProposalSql(alias)}
+            OR ($6::jsonb IS NOT NULL AND evidence_ref @> $6::jsonb))` : ""}
         RETURNING ${PROPOSAL_COLUMNS}
       `,
       [
@@ -2456,6 +2616,7 @@ export async function claimMetaAutomationProposal(input: {
         input.proposalId,
         input.claimedBy,
         now,
+        ...(compareExpectedEvidence ? [expectedEvidence === null ? null : JSON.stringify(expectedEvidence)] : []),
       ],
     )) as ProposalDbRow[];
   } catch (error) {
@@ -2480,7 +2641,28 @@ export async function claimMetaAutomationProposal(input: {
     providerAccountId: input.providerAccountId,
     proposalId: input.proposalId,
   }).catch(() => null);
+  if (compareExpectedEvidence && current?.status === "pending" && current.origin === "engine_decision" &&
+    current.scopeType === "ad" && (current.proposedAction === "pause" || current.proposedAction === "resume") &&
+    (expectedEvidence === null || NATIVE_PROPOSAL_PUBLICATION_IDENTITY.some(
+      (key) => current.evidenceRef[key] !== expectedEvidence[key],
+    ))) {
+    return { status: "conflict", current, reason: "native_proposal_lineage_changed" };
+  }
+  if (requirePublication && !current) {
+    const reason = await readMetaAutomationProposalPublicationRefusal(input);
+    if (reason) return { status: "conflict", current, reason };
+  }
   return { status: "conflict", current };
+}
+
+function nativeProposalPublicationIdentity(evidence: Record<string, unknown>): Record<string, string> | null {
+  const identity: Record<string, string> = {};
+  for (const key of NATIVE_PROPOSAL_PUBLICATION_IDENTITY) {
+    const value = evidence[key];
+    if (typeof value !== "string" || !value) return null;
+    identity[key] = value;
+  }
+  return identity;
 }
 
 /**

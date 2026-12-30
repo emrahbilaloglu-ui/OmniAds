@@ -34,6 +34,7 @@ const duplicateStore = await import(
 );
 const {
   CREATE_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY,
+  CREATE_PUBLICATION_GUARDED_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY,
   INSERT_IMMUTABLE_AD_OPERATOR_ACTION_RECEIPT_QUERY,
   LOCK_DECISION_ORIGIN_ACTION_FOR_FINALIZATION_QUERY,
   LOCK_DECISION_ORIGIN_AD_ACTION_CLAIM_QUERY,
@@ -240,6 +241,7 @@ function queryableSqlMock(...responses: unknown[][]) {
 
 function decisionOriginCreateSqlMock(input: {
   insertedRows: unknown[];
+  publicationClaim?: { log: unknown; publication_refusal: string | null };
   existingRows?: unknown[];
   pendingRows?: unknown[];
 }) {
@@ -247,6 +249,9 @@ function decisionOriginCreateSqlMock(input: {
     if (queryText === LOCK_DECISION_ORIGIN_AD_ACTION_CLAIM_QUERY) return [];
     if (queryText === CREATE_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY) {
       return input.insertedRows;
+    }
+    if (queryText === CREATE_PUBLICATION_GUARDED_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY) {
+      return input.publicationClaim ? [input.publicationClaim] : [];
     }
     throw new Error(`Unexpected query: ${queryText}`);
   });
@@ -1511,6 +1516,55 @@ describe("resolveMetaAdActionTarget", () => {
       idempotency_key: CANONICAL_DECISION_KEY,
       dry_run: false,
     });
+  });
+
+  it("claims only through the atomic publication proof while the action gate is armed", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED", "true");
+    try {
+      const { sql, query } = decisionOriginCreateSqlMock({
+        insertedRows: [],
+        publicationClaim: { log: null, publication_refusal: "native_publication_changed" },
+      });
+      vi.mocked(db.getDb).mockReturnValue(sql as never);
+
+      await expect(createDecisionOriginMetaAdsActionLog({ request: decisionRequest() })).rejects.toMatchObject({
+        name: "DecisionOriginPublicationClaimError",
+        code: "native_publication_changed",
+      });
+      expect(query.mock.calls.map(([statement]) => statement)).toEqual([
+        LOCK_DECISION_ORIGIN_AD_ACTION_CLAIM_QUERY,
+        CREATE_PUBLICATION_GUARDED_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY,
+      ]);
+      expect(query.mock.calls[1]?.[1]?.at(-1)).toBe(decisionRequest().creativeId);
+      expect(CREATE_PUBLICATION_GUARDED_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY).toContain("evaluation.job_run_id = snapshot.job_run_id");
+      expect(CREATE_PUBLICATION_GUARDED_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY).toContain("WHERE publication_claim_check.refusal IS NULL");
+      expect(CREATE_PUBLICATION_GUARDED_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY).toContain("'source_input_hash', source_lineage.input_hash::text");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("preserves immutable idempotent replays after an armed claim loses publication authority", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED", "true");
+    try {
+      const { sql, query } = decisionOriginCreateSqlMock({
+        insertedRows: [],
+        publicationClaim: { log: null, publication_refusal: "native_publication_changed" },
+        existingRows: [decisionLogRow()],
+      });
+      vi.mocked(db.getDb).mockReturnValue(sql as never);
+
+      await expect(createDecisionOriginMetaAdsActionLog({ request: decisionRequest() })).resolves.toMatchObject({
+        idempotentReplay: true,
+        status: "success",
+      });
+      expect(query.mock.calls.map(([statement]) => statement)).toEqual([
+        LOCK_DECISION_ORIGIN_AD_ACTION_CLAIM_QUERY,
+        CREATE_PUBLICATION_GUARDED_DECISION_ORIGIN_META_ADS_ACTION_LOG_QUERY,
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("returns the exact existing log when the idempotency insert races", async () => {

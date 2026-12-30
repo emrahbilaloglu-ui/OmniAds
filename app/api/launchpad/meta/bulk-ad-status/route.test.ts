@@ -2321,6 +2321,35 @@ describe("POST /api/launchpad/meta/bulk-ad-status", () => {
     },
   );
 
+  it("returns the final publication conflict for an armed native item and halts the remaining batch", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED", "true");
+    const body = decisionBody();
+    vi.mocked(adsWrite.pauseAd).mockImplementationOnce(async (_ctx, adId, options) => {
+      expect(adId).toBe(NATIVE_AD_ID_1);
+      expect(options?.nativePublication?.request).toMatchObject({
+        snapshotId: body.ads[0]!.snapshotId, evaluationId: body.ads[0]!.evaluationId,
+      });
+      return { ok: false, httpStatus: 409, providerMutationAttempted: false,
+        responsePayload: { native_publication_pre_provider_abort: { provider_mutation_attempted: false } },
+        error: { code: "native_publication_changed", message: "Selected publication changed." },
+      };
+    });
+
+    try {
+      const response = await POST(request(body));
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ ok: false, halted: true, omittedCount: 1,
+        haltedReason: { code: "native_publication_changed", providerWriteAttempted: false, retryAllowed: false },
+        results: [{ inputAdId: NATIVE_AD_ID_1, ok: false, providerWriteAttempted: false }],
+      });
+      expect(adsWrite.pauseAd).toHaveBeenCalledTimes(1);
+      expect(simulatedProviderPostIds).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("halts the native batch when durable completion rejects the verified lineage", async () => {
     vi.mocked(
       actionLog.completeDecisionOriginMetaAdsActionLog,

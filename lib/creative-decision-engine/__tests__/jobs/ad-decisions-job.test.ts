@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { DbClient } from "@/lib/db";
 import { NATIVE_AD_DB_BATCH_SIZE } from "../../batching";
+import * as campaignContextSource from "../../campaign-context/source";
 import type { CampaignContextLabelMap } from "../../campaign-context/source";
 import {
   adsetRoleKey,
@@ -22,6 +23,7 @@ import {
   type AdDecisionHydrationReceipt,
 } from "../../data-source";
 import { READ_PREVIOUS_PUBLISHED_AD_LABELS_QUERY } from "../../decision-stability";
+import * as evaluationStore from "../../evaluation-store";
 import {
   INSERT_NATIVE_AD_DECISION_CHANGE_EVENTS_QUERY,
   PRUNE_STALE_NATIVE_AD_DECISION_SNAPSHOTS_QUERY,
@@ -36,6 +38,7 @@ import {
   pruneStaleNativeAdSnapshots,
   reconcileNativeAdDecisionChangeEvents,
   resolveNativeAdDecisionProfileGroups,
+  runAdDecisionsJob,
   toNativeSnapshotPayload,
   upsertNativeAdDecisionSnapshots,
   type AdDecisionComputation,
@@ -55,6 +58,11 @@ import {
   type NativeAdTargetAuthorityInput,
 } from "../../jobs/ad-calibration-job";
 import type { EngineV3Flags } from "../../feature-flags";
+import {
+  NATIVE_PUBLICATION_OBSERVATION_CONTRACT,
+  NATIVE_PUBLICATION_SURFACES,
+  READ_NATIVE_PUBLICATION_OBSERVATION_SQL,
+} from "../../jobs/native-publication-authority";
 import {
   META_NATIVE_MANUAL_CUT_ADVISORY_CONTRACT,
   parseNativeManualCutAdvisoryProof,
@@ -1720,6 +1728,121 @@ function fakeDb(rows: Record<string, unknown>[]): DbClient {
 }
 
 describe("native ad producer persistence contract", () => {
+  it("records the selected calibration publication in the terminal decision receipt without changing snapshots", async () => {
+    const cell = readyNativeCalibrationCell();
+    const jobRunId = "00000000-0000-4000-8000-000000000751";
+    const calibrationRunId = "00000000-0000-4000-8000-000000000752";
+    const evaluationId = "00000000-0000-4000-8000-000000000753";
+    const cutoff = `${AS_OF}T03:10:00.000Z`;
+    const sourcePublication = {
+      contractVersion: NATIVE_PUBLICATION_OBSERVATION_CONTRACT,
+      status: "observed",
+      fingerprint: "a".repeat(64),
+      surfaces: NATIVE_PUBLICATION_SURFACES.map((surface) => ({
+        surface, finalized: 14, absent: 75, provisional: 1, invalid: 0,
+      })),
+    };
+    const calibrationReceipt = {
+      provider_account_ref_id: cell.key.providerAccountRefId,
+      provider_account_id: cell.key.providerAccountId,
+      batch_id: cell.batchId,
+      input_manifest_hash: cell.batchInputManifestHash,
+      source_manifest_hash: cell.sourceManifestHash,
+      cell_set_hash: cell.batchCellSetHash,
+      generation_content_hash: "f".repeat(64),
+      source_publication: sourcePublication,
+    };
+    const ad = adInput({ adId: "publication-receipt-ad", campaignId: "campaign-a" });
+    const hydration = hydrationReceipt({ adIds: [ad.adId] });
+    const schema = vi.spyOn(evaluationStore, "inspectEvaluationStoreSchemaCapability")
+      .mockResolvedValue({ ready: true, missing: [] });
+    const ready = vi.spyOn(evaluationStore, "assertEvaluationStoreSchemaReady").mockResolvedValue(undefined);
+    const persistEvaluations = vi.spyOn(evaluationStore, "persistAdDecisionEvaluations")
+      .mockImplementation(async ({ evaluations }) => new Map(evaluations.map(({ identity, inputHash, decisionHash }) => [
+        evaluationStore.adDecisionEvaluationIdentityKey(identity), { ...identity, evaluationId, inputHash, decisionHash },
+      ])));
+    const campaign = vi.spyOn(campaignContextSource, "readCampaignContextMap").mockResolvedValue(new Map());
+    const adset = vi.spyOn(campaignContextSource, "readAdsetRoleMap").mockResolvedValue(new Map());
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(cutoff));
+
+    async function run(enabled: boolean, calibrationFingerprint = sourcePublication.fingerprint) {
+      vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_RECEIPTS_ENABLED", enabled ? "true" : undefined);
+      let insideTransaction = false;
+      let metadata: Record<string, unknown> | undefined;
+      let snapshots: NativeSnapshotPayloadRow[] = [];
+      const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+        if (sql.includes("INSERT INTO engine_v3_job_runs") || sql.includes("SELECT id FROM engine_v3_job_runs")) return [{ id: jobRunId }];
+        if (sql.includes("pg_try_advisory_xact_lock")) return [{ acquired: true }];
+        if (sql.includes("ORDER BY finished_at DESC NULLS LAST, started_at DESC")) return [{ id: calibrationRunId }];
+        if (sql.includes("'batches' AS batches")) {
+          expect(insideTransaction).toBe(true);
+          expect(params.slice(0, 4)).toEqual([calibrationRunId, BUSINESS_ID, AS_OF, NATIVE_AD_ENGINE_VERSION]);
+          return [{ batches: [{ ...calibrationReceipt, source_publication: { ...sourcePublication, fingerprint: calibrationFingerprint } }] }];
+        }
+        if (sql === READ_NATIVE_PUBLICATION_OBSERVATION_SQL) {
+          expect(insideTransaction).toBe(true);
+          expect(params).toEqual([BUSINESS_ID, PROVIDER_ACCOUNT_REF_ID, ad.providerAccountId, AS_OF, cutoff]);
+          return [{ fingerprint: sourcePublication.fingerprint, surfaces: sourcePublication.surfaces }];
+        }
+        if (sql === UPSERT_NATIVE_AD_DECISION_SNAPSHOTS_QUERY) {
+          snapshots = JSON.parse(String(params[0]));
+          return snapshots.map((row) => ({ ...row, id: jobRunId }));
+        }
+        if (sql.includes("SET status = 'success'")) {
+          expect(insideTransaction).toBe(true);
+          metadata = JSON.parse(String(params[2])).metadata;
+        }
+        return [];
+      });
+      const hydrateAdDecisionInputs = vi.fn(async () => ({ inputs: [ad], receipts: [hydration], accountCoverageComplete: true }));
+      const result = await runAdDecisionsJob({ businessId: BUSINESS_ID, asOf: AS_OF }, {
+        db: { query } as unknown as DbClient,
+        transaction: async (work) => {
+          insideTransaction = true;
+          try { return await work(); } finally { insideTransaction = false; }
+        },
+        businessGuard: async () => null,
+        resolveFlags: async () => nativeFlags(),
+        inspectProfileSchema: async () => ({ ready: true, missing: [] }),
+        dataSource: { hydrateAdDecisionInputs },
+        profileDataSource: {
+          getNativeAdCalibrationCell: async () => cell,
+          getNativeTargetAuthorityAsOf: async () => TARGET_AUTHORITY,
+          getNativeCalibrationRowId: async () => NATIVE_CALIBRATION_ROW_ID,
+        },
+      });
+      expect(result, result.errorMessage).toMatchObject({ status: "success", snapshotsWritten: 1 });
+      expect(hydrateAdDecisionInputs).toHaveBeenCalledWith({ businessId: BUSINESS_ID, asOf: AS_OF, decisionCutoff: cutoff });
+      expect(snapshots[0]?.calibration_row_id).toBe(NATIVE_CALIBRATION_ROW_ID);
+      expect(query.mock.calls[1]?.[0]).toBe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      return { metadata, snapshots, calls: query.mock.calls };
+    }
+
+    try {
+      const disabled = await run(false);
+      const matched = await run(true);
+      const changed = await run(true, "b".repeat(64));
+      expect(disabled.calls.some(([sql]) => sql === READ_NATIVE_PUBLICATION_OBSERVATION_SQL)).toBe(false);
+      expect(disabled.metadata).not.toHaveProperty("source_publication_receipts");
+      expect(matched.metadata?.source_publication_receipts).toEqual([{
+        provider_account_ref_id: PROVIDER_ACCOUNT_REF_ID,
+        provider_account_id: ad.providerAccountId,
+        calibration_run_id: calibrationRunId,
+        calibration_batch_id: cell.batchId,
+        status: "matched",
+        source_publication: sourcePublication,
+      }]);
+      expect(changed.metadata?.source_publication_receipts).toMatchObject([{ status: "publication_changed" }]);
+      expect(matched.metadata?.hydration_receipts).toEqual(disabled.metadata?.hydration_receipts);
+      expect(matched.snapshots).toEqual(disabled.snapshots);
+      expect(changed.snapshots).toEqual(disabled.snapshots);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      for (const spy of [schema, ready, persistEvaluations, campaign, adset]) spy.mockRestore();
+    }
+  });
   it("persists the full hydration authority receipt needed for independent replay", () => {
     const receipt = hydrationReceipt({ adIds: ["ad-b", "ad-a"] });
 

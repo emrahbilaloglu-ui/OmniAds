@@ -39,6 +39,7 @@ import {
   claimScheduledMetaAutomationProposal,
   forceMetaAutomationProposalReconcile,
   markMetaAutomationProposalDispatchStarted,
+  scheduledMetaAutomationPublicationQueueSql,
   settleMetaAutomationProposal,
   sweepStaleMetaAutomationProposalClaims,
   type MetaAutomationProposal,
@@ -72,6 +73,95 @@ export const BUDGET_SWEEP_ACTOR = "meta_budget_automation_sweep" as const;
  * itself there. The ledger's `created_by` is a user FK and takes `null`.
  */
 export const BUDGET_SWEEP_ACTOR_USER = BUDGET_SWEEP_ACTOR;
+
+/** The bounded pending page read before the scheduler claims any proposal. */
+export function scheduledMetaAutomationPendingPageSql(): string {
+  const publicationQueue = scheduledMetaAutomationPublicationQueueSql();
+  return `${publicationQueue.prefix ? `${publicationQueue.prefix}\n` : ""}SELECT id::text AS id
+   FROM meta_automation_proposals
+  WHERE business_id = $1::uuid
+    AND provider_account_id = $2
+    AND proposed_action = ANY($4::text[])
+    -- The shared resume verb has two separately armed families.
+    AND (
+      proposed_action <> 'resume'
+      OR (launch_intent_id IS NULL AND $5::boolean)
+      OR (launch_intent_id IS NOT NULL AND $6::boolean)
+    )
+    -- A failed current native refresh must not consume an older cut.
+    -- Other action families and unaffected businesses remain eligible.
+    AND NOT (
+      $7::boolean
+      AND origin = 'engine_decision'
+      AND rec_type IS NOT DISTINCT FROM 'native_ad_cut'
+      AND scope_type = 'ad'
+      AND proposed_action = 'pause'
+    )
+    /*
+      Ad rows are in scope now, and they run a different lifecycle.
+
+      They used to be excluded because an ad write is a decision-origin
+      write -- its claim, post-claim preflight, reconciliation markers
+      and terminal receipt are not the ones a campaign or ad-set status
+      write uses -- and this sweep could not drive that. It can now:
+      scheduled-ad-status-runtime.ts runs exactly that lifecycle under
+      scheduled authority, so excluding the grain would leave thousands
+      of authorized native decisions a day with no unattended path.
+    */
+    AND scope_type IN ('campaign', 'adset', 'ad')
+    /*
+      An intent-lineage row is unattended-eligible only once somebody has
+      stored an activation approval for that intent.
+
+      A cheap pre-filter, and deliberately only that: the approval
+      validator at dispatch is the binding authority and re-checks the
+      fingerprint, the scope, the expiry and the revocation. What this
+      buys is that an operator-only activation -- which is every intent's
+      default, since the column starts NULL -- never enters the page at
+      all. If it did, the runtime would claim it and then withhold it,
+      and a withheld outcome settles the row as failed: the queue would
+      destroy, tick by tick, exactly the rows an operator still meant to
+      approve by hand.
+    */
+    AND (
+      launch_intent_id IS NULL
+      OR proposed_action <> 'resume'
+      OR EXISTS (
+        SELECT 1 FROM meta_launch_intents i
+         WHERE i.id = meta_automation_proposals.launch_intent_id
+           AND i.business_id = meta_automation_proposals.business_id
+           AND i.activation_approval_json IS NOT NULL
+           /*
+             ...and not WITHDRAWN. A revocation is now a durable
+             non-authorizing document rather than a NULL, because a NULL
+             moved no version and let a stale approval overwrite it. That
+             fix makes IS NOT NULL true for a revoked intent, which
+             would defeat the very purpose of this pre-filter stated
+             above: the runtime would claim the row, withhold it
+             activation_approval_revoked before any provider contact,
+             settle it failed with no dispatch stamp — and the producer
+             would re-raise it on the next snapshot, because a
+             non-dispatched failure is deliberately non-consuming. An
+             indefinite flap, occupying a slot of this page ahead of live
+             rows by created_at.
+
+             Never a safety hole — the validator refuses it on every pass
+             — but it would silently churn away a manual offer the
+             operator may still want, which is what this filter exists to
+             protect.
+
+             No backticks in this comment on purpose: it sits inside a
+             tagged template literal, where one would end the SQL string.
+           */
+           AND i.activation_approval_json->>'revokedAt' IS NULL
+      )
+    )
+    AND status = 'pending'
+    AND expires_at > now()
+    ${publicationQueue.predicate}
+  ORDER BY created_at
+  LIMIT $3`;
+}
 
 /**
  * Run the sweep for every business whose controls permit it.
@@ -416,89 +506,7 @@ export async function runMetaBudgetAutomationSweepIfDue(
       into a hundred attempted money-changing actions in one sweep.
     */
     const pending = (await getDb().query(
-      `SELECT id::text AS id
-         FROM meta_automation_proposals
-        WHERE business_id = $1::uuid
-          AND provider_account_id = $2
-          AND proposed_action = ANY($4::text[])
-          -- The shared resume verb has two separately armed families.
-          AND (
-            proposed_action <> 'resume'
-            OR (launch_intent_id IS NULL AND $5::boolean)
-            OR (launch_intent_id IS NOT NULL AND $6::boolean)
-          )
-          -- A failed current native refresh must not consume an older cut.
-          -- Other action families and unaffected businesses remain eligible.
-          AND NOT (
-            $7::boolean
-            AND origin = 'engine_decision'
-            AND rec_type IS NOT DISTINCT FROM 'native_ad_cut'
-            AND scope_type = 'ad'
-            AND proposed_action = 'pause'
-          )
-          /*
-            Ad rows are in scope now, and they run a different lifecycle.
-
-            They used to be excluded because an ad write is a decision-origin
-            write -- its claim, post-claim preflight, reconciliation markers
-            and terminal receipt are not the ones a campaign or ad-set status
-            write uses -- and this sweep could not drive that. It can now:
-            scheduled-ad-status-runtime.ts runs exactly that lifecycle under
-            scheduled authority, so excluding the grain would leave thousands
-            of authorized native decisions a day with no unattended path.
-          */
-          AND scope_type IN ('campaign', 'adset', 'ad')
-          /*
-            An intent-lineage row is unattended-eligible only once somebody has
-            stored an activation approval for that intent.
-
-            A cheap pre-filter, and deliberately only that: the approval
-            validator at dispatch is the binding authority and re-checks the
-            fingerprint, the scope, the expiry and the revocation. What this
-            buys is that an operator-only activation -- which is every intent's
-            default, since the column starts NULL -- never enters the page at
-            all. If it did, the runtime would claim it and then withhold it,
-            and a withheld outcome settles the row as failed: the queue would
-            destroy, tick by tick, exactly the rows an operator still meant to
-            approve by hand.
-          */
-          AND (
-            launch_intent_id IS NULL
-            OR proposed_action <> 'resume'
-            OR EXISTS (
-              SELECT 1 FROM meta_launch_intents i
-               WHERE i.id = meta_automation_proposals.launch_intent_id
-                 AND i.business_id = meta_automation_proposals.business_id
-                 AND i.activation_approval_json IS NOT NULL
-                 /*
-                   ...and not WITHDRAWN. A revocation is now a durable
-                   non-authorizing document rather than a NULL, because a NULL
-                   moved no version and let a stale approval overwrite it. That
-                   fix makes IS NOT NULL true for a revoked intent, which
-                   would defeat the very purpose of this pre-filter stated
-                   above: the runtime would claim the row, withhold it
-                   activation_approval_revoked before any provider contact,
-                   settle it failed with no dispatch stamp — and the producer
-                   would re-raise it on the next snapshot, because a
-                   non-dispatched failure is deliberately non-consuming. An
-                   indefinite flap, occupying a slot of this page ahead of live
-                   rows by created_at.
-
-                   Never a safety hole — the validator refuses it on every pass
-                   — but it would silently churn away a manual offer the
-                   operator may still want, which is what this filter exists to
-                   protect.
-
-                   No backticks in this comment on purpose: it sits inside a
-                   tagged template literal, where one would end the SQL string.
-                 */
-                 AND i.activation_approval_json->>'revokedAt' IS NULL
-            )
-          )
-          AND status = 'pending'
-          AND expires_at > now()
-        ORDER BY created_at
-        LIMIT $3`,
+      scheduledMetaAutomationPendingPageSql(),
       [row.business_id, providerAccountId, remaining, autoActions,
         modes.pause === "auto",
         modes.creative === "auto" && launchpadActivationOpen,

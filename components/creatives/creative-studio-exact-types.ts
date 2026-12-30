@@ -1,4 +1,4 @@
-import type { MetaDecisionSourceDegradedReason } from "@/lib/meta/decisions-workspace-contract";
+import { isMetaDecisionPublicationRefusal, type MetaDecisionSourceDegradedReason } from "@/lib/meta/decisions-workspace-contract";
 
 export const CREATIVE_STUDIO_TABS = [
   "assets",
@@ -289,7 +289,8 @@ export function retainedDecisionGenerationFromInventory(
   const reason = inventory.degradation?.reason;
   const latestStatusValid = latest?.status === "failed" || (latest?.status === "success" &&
     (reason === "native_engine_update_reconfirmation_pending" ||
-     reason === "native_latest_account_manifest_incomplete_serving_last_successful_generation"));
+     reason === "native_latest_account_manifest_incomplete_serving_last_successful_generation" ||
+     isMetaDecisionPublicationRefusal(reason)));
   if (
     !servedAsOfDate ||
     !failedRunAsOfDate ||

@@ -39,6 +39,7 @@ import {
 import type { MetaRecommendation } from "@/lib/meta/recommendations";
 import type { MetaAutomationReadinessBlocker } from "@/lib/meta/automation-readiness";
 import {
+  isMetaDecisionPublicationRefusal,
   type MetaCanonicalDecision,
   type MetaDecisionsWorkspaceReadModel,
 } from "@/lib/meta/decisions-workspace-contract";
@@ -4116,6 +4117,12 @@ function retainedGenerationNotice(
 ): string | null {
   const degraded = workspace.decisionReadModel?.source?.degraded;
   if (!degraded) return null;
+  if (isMetaDecisionPublicationRefusal(degraded.reason)) {
+    const statement = degraded.reason === "native_publication_changed"
+      ? "The selected Meta data changed after these decisions were computed."
+      : "The selected Meta data used by these decisions could not be verified.";
+    return `${statement} Decisions from ${degraded.servedGeneration.asOfDate} are available for review only.`;
+  }
   if (degraded.reason === "native_engine_update_reconfirmation_pending") return `Engine update: showing the ${degraded.servedGeneration.asOfDate} prior-engine decisions for review. Hard actions and manual advice require fresh confirmation under the new engine; a same-day retry does not count as another observation.`;
   if (degraded.reason === "native_latest_account_manifest_incomplete_serving_last_successful_generation") return `Showing ${workspace.decisionReadModel?.source.engineVersion && workspace.decisionReadModel.source.engineVersion !== NATIVE_AD_ENGINE_VERSION ? "prior-engine " : ""}decisions from the ${degraded.servedGeneration.asOfDate} run for review. The latest run (${degraded.latestTerminalRun.asOfDate}) did not verify a complete generation for this account. Hard actions and manual advice remain unavailable until a current complete generation is verified.`;
   const served = nonBlank(degraded.servedGeneration?.asOfDate);

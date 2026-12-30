@@ -48,6 +48,7 @@ import {
 import { providerLocalCalendarDate } from "@/lib/meta/provider-local-day";
 import { resolveMinorUnitExponent } from "@/lib/currency/iso-4217-minor-units";
 import { getDb, runDbTransaction, type DbClient } from "@/lib/db";
+import { nativePublicationReceiptsEnabled, readNativePublicationObservation, type NativePublicationObservation } from "./native-publication-authority";
 import { canonicalSha256 } from "../canonical-evaluation";
 import {
   MIN_ACCOUNT_SCALE_CALIBRATION_SAMPLE,
@@ -5282,7 +5283,9 @@ export async function runAdCalibrationJob(
       const completed: Array<{
         batch: NativeAdCalibrationBatch;
         replacement: NativeAdCalibrationReplacementResult;
+        publication?: NativePublicationObservation;
       }> = [];
+      const capturePublication = nativePublicationReceiptsEnabled();
       // The provider-receipt resolution contains several independent sorts.
       // The production default is 4MB; at 9,078 rows it spilled temporary
       // blocks and approached the statement limit. 16MB is session-local and
@@ -5291,6 +5294,11 @@ export async function runAdCalibrationJob(
       // 5.1s respectively. No server-wide setting changes.
       await db.query("SET LOCAL work_mem = '16MB'");
       for (const binding of bindings) {
+        const publication = capturePublication ? await readNativePublicationObservation(db, {
+          businessId: input.businessId, asOfDate: requestedDate.asOfDate,
+          providerAccountRefId: binding.providerAccountRefId,
+          providerAccountId: binding.providerAccountId, cutoff: computationCutoff,
+        }) : undefined;
         const sourceRows = await readNativeAdCalibrationSourceRows(db, {
           businessId: input.businessId, asOf: requestedDate.asOfDate,
           providerAccountRefId: binding.providerAccountRefId,
@@ -5342,7 +5350,7 @@ export async function runAdCalibrationJob(
           { batch, jobRunId },
           { db, transaction: async (fn) => fn() },
         );
-        completed.push({ batch, replacement });
+        completed.push({ batch, replacement, publication });
       }
       const durationMs = Date.now() - startedAt;
       await markAdCalibrationJobSuccess(
@@ -5450,6 +5458,7 @@ async function markAdCalibrationJobSuccess(
     completed: Array<{
       batch: NativeAdCalibrationBatch;
       replacement: NativeAdCalibrationReplacementResult;
+      publication?: NativePublicationObservation;
     }>;
   },
   db: DbClient,
@@ -5492,7 +5501,7 @@ async function markAdCalibrationJobSuccess(
             input.completed.every(
               ({ replacement }) => replacement.idempotentReplay,
             ),
-          batches: input.completed.map(({ batch, replacement }) => ({
+          batches: input.completed.map(({ batch, replacement, publication }) => ({
             provider_account_ref_id: batch.providerAccountRefId,
             provider_account_id: batch.providerAccountId,
             batch_id: replacement.batchId,
@@ -5502,6 +5511,7 @@ async function markAdCalibrationJobSuccess(
             cell_set_hash: replacement.cellSetHash,
             currency_admission: batch.sourceProvenance.currencyAdmission,
             timezone_admission: batch.sourceProvenance.timezoneAdmission,
+            ...(publication ? { source_publication: publication } : {}),
           })),
         },
       }),

@@ -29,6 +29,7 @@ import type {
 import styles from "./CreativeStudioExact.module.css";
 
 import { creativeWindowCoverageText } from "@/lib/meta/creative-membership-coverage";
+import { isMetaDecisionPublicationRefusal } from "@/lib/meta/decisions-workspace-contract";
 
 const EM_DASH = "—";
 /**
@@ -489,6 +490,12 @@ function retainedDecisionGenerationSentence(
 ): string {
   if (generation.reason === "native_engine_update_reconfirmation_pending") return `Showing the prior-engine ${noun}s from ${generation.servedAsOfDate} for review. Hard actions and manual advice require fresh confirmation under the new engine.`;
   if (generation.reason === "native_latest_account_manifest_incomplete_serving_last_successful_generation") return `The latest ${noun} run (${generation.failedRunAsOfDate}) did not verify a complete generation for this account. Showing ${generation.priorEngineVersion ? "prior-engine decisions from " : ""}${generation.servedAsOfDate} for review only; hard actions and manual advice remain unavailable.`;
+  if (isMetaDecisionPublicationRefusal(generation.reason)) {
+    const statement = generation.reason === "native_publication_changed"
+      ? "The selected Meta data changed after these decisions were computed."
+      : "The selected Meta data used by these decisions could not be verified.";
+    return `${statement} Decisions from ${generation.servedAsOfDate} are available for review only.`;
+  }
   return (
     `The latest ${noun} run (as of ${generation.failedRunAsOfDate}) failed. ` +
     `These ${noun}s are from the last successful run (as of ` +

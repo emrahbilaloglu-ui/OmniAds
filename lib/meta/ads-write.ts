@@ -3,7 +3,14 @@ import { assertProviderWriteAuthorityUnchanged } from "@/lib/provider-write-auth
 import { createHash } from "node:crypto";
 import { getMetaWriteBlockState } from "@/lib/meta/automation-control-plane";
 import { recordAutomationGuardBlock } from "@/lib/meta/automation-rules-store";
-import type { DecisionOriginAdExecutionBlocker } from "@/lib/creative-decision-engine/execution-safety";
+import type { DecisionOriginAdExecutionBlocker, DecisionOriginAdExecutionRequest } from "@/lib/creative-decision-engine/execution-safety";
+import { getDbWithTimeout } from "@/lib/db";
+import {
+  isNativePublicationActionRefusal,
+  verifyNativePublicationAction,
+  type NativePublicationActionRefusal,
+  type NativePublicationActionScope,
+} from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import {
   BUDGET_MUTATION_BODY_KEYS,
   BUDGET_READBACK_FIELDS,
@@ -61,12 +68,17 @@ export interface MetaAdStatusMutationBaseline {
 
 export interface MetaAdStatusWriteOptions extends MetaAdsWriteOptions {
   /**
-   * Runs only after all adapter-side read/precondition/write-block checks pass,
-   * immediately before the single provider POST begins.
+   * Runs after adapter-side reads and write-block checks, before the last
+   * provider-boundary proof and the single POST.
    */
   beforeMutationAttempt?: (
     baseline: MetaAdStatusMutationBaseline,
   ) => Promise<void>;
+  nativePublication?: {
+    request: Readonly<DecisionOriginAdExecutionRequest>;
+    scope: Readonly<NativePublicationActionScope> | undefined;
+    expected?: Readonly<Pick<NativePublicationActionScope, "providerAccountRefId" | "jobRunId" | "inputHash">>;
+  };
 }
 
 export interface MetaAdsWriteError {
@@ -434,7 +446,8 @@ export async function getMetaAdsWriteBlockFailure(
 }
 
 function metaWriteErrorStatus(error: MetaAdsWriteError) {
-  return error.code === "kill_switch_engaged" ? 503 : 502;
+  if (error.code === "kill_switch_engaged" || error.code === "native_publication_unavailable") return 503;
+  return isNativePublicationActionRefusal(error.code) ? 409 : 502;
 }
 
 export function isMetaProviderOutcomeAmbiguous(
@@ -1156,7 +1169,9 @@ function buildWriteTransportFailure(input: {
     ...(input.sourceIdentity === undefined
       ? {}
       : { sourceIdentity: input.sourceIdentity }),
-    responsePayload: input.payload,
+    responsePayload: !input.mutationAttempt && isNativePublicationActionRefusal(input.error.code)
+      ? { native_publication_pre_provider_abort: { code: input.error.code, provider_mutation_attempted: false } }
+      : input.payload,
   };
 }
 
@@ -2607,6 +2622,41 @@ async function updateAdStatus(
     campaignId: beforeGeometry.geometry.campaignId,
     adsetId: beforeGeometry.geometry.adsetId,
   };
+  const nativePublication = options.nativePublication;
+  const beforeProviderMutation = nativePublication
+    ? async () => {
+        const { request, scope, expected } = nativePublication;
+        if (!scope) {
+          throw Object.assign(new Error("The clicked decision has no verified publication scope."),
+            { code: "native_publication_unverified" });
+        }
+        const expectedAction = status === "PAUSED" ? "pause" : "resume";
+        if (request.businessId !== mutationBaseline.businessId ||
+          request.providerAccountId !== mutationBaseline.providerAccountId ||
+          request.adId !== mutationBaseline.adId || request.creativeId !== mutationBaseline.creativeId ||
+          request.action !== expectedAction || scope.businessId !== request.businessId ||
+          scope.providerAccountId !== request.providerAccountId || scope.adId !== request.adId ||
+          scope.snapshotId !== request.snapshotId || scope.evaluationId !== request.evaluationId ||
+          scope.decisionHash !== request.decisionHash ||
+          (expected && (expected.providerAccountRefId !== scope.providerAccountRefId ||
+            expected.jobRunId !== scope.jobRunId || expected.inputHash !== scope.inputHash))) {
+          throw Object.assign(new Error("The clicked decision no longer binds this provider target."),
+            { code: "native_publication_lineage_mismatch" });
+        }
+        // This uncached database read runs after the durable dispatch intent.
+        // A publication committing after it can still race the remote POST.
+        let refusal: NativePublicationActionRefusal | null;
+        try {
+          refusal = await verifyNativePublicationAction(getDbWithTimeout(5_000), scope);
+        } catch {
+          refusal = "native_publication_unavailable";
+        }
+        if (refusal) {
+          throw Object.assign(new Error("The selected Meta publication is no longer verified for this decision."),
+            { code: refusal });
+        }
+      }
+    : undefined;
   const write = await metaFetchWriteOnce({
     ctx,
     path: adId,
@@ -2615,6 +2665,7 @@ async function updateAdStatus(
     beforeMutationAttempt: options.beforeMutationAttempt
       ? () => options.beforeMutationAttempt!(mutationBaseline)
       : undefined,
+    beforeProviderMutation,
   });
   if (write.error) {
     return buildWriteTransportFailure({

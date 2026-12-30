@@ -1,5 +1,5 @@
 {
-  "manifestHash": "b806560c200148d98f91469d034638222750f35a0cad9f6217bf92748f095922",
+  "manifestHash": "86672302efe6e69c2472d501a0db283521a9d16292abc4a51deb88975b7fa835",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1260,7 +1260,7 @@
     },
     {
       "path": "docs/architecture/native-decision-publication-observation.md",
-      "sha256": "8edb43b4dd65ef94dcdbd228f2eec7ae75d4ba1f55ae9709c139e4e5ea8bfc05"
+      "sha256": "d500254a37977777fb22cfbbaee3d77e4b5e0efc88c428c9645c01e608bcfb4f"
     },
     {
       "path": "docs/architecture/native-evidence-archive-contract.md",
@@ -1296,7 +1296,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "ff84b9b050fae6dcf53cb813127ed993ef5995008eaa020aad26fde4bb0fd028"
+      "sha256": "afe8e095d47b5ba1ad27b50ba68e70f78f66d041fd4e60794b9c008dc784362f"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -1848,7 +1848,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/native-publication-authority.test.ts",
-      "sha256": "fff76a26075cef078046c2c6873a52883ee609c153f59b39baf61d916c30f633"
+      "sha256": "914654ade64b65c002686b7a0a7f79ef1d9b6b82bdec985f66285e95f9f2a42f"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/native-refresh-evidence-contract.test.ts",
@@ -2172,7 +2172,7 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
-      "sha256": "10fbb671d03ddf562a8a1dad9c58f40aff0450ca144cab7aa85c2e627e8a739f"
+      "sha256": "0b74165ffe0cd2508e26d33b7561e9bd909c133cfe880524810266ee96f7112f"
     },
     {
       "path": "lib/creative-decision-engine/jobs/operator-response-job.ts",
@@ -4136,7 +4136,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "147f68028ea24759ca382b1690e986ce945685d645941636ca7497b15f079711"
+      "sha256": "2405b4cbd241de9f6371f0c889cc1fc0e40b9a596ee7d259d5a25e26d5d14220"
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -4444,7 +4444,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "9f98640f096740d0214471ff897f6e5c61bce116754502b85220fa6211c467ab"
+      "sha256": "3eaf7b5690732fd2b6451db0ea36b2912a8677d29738a341b04ae2f3b9185390"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4468,15 +4468,19 @@
     },
     {
       "path": "scripts/native-publication-authority-seam.ts",
-      "sha256": "3eec7eadbd9866f7f9dd9f67c837757ed8c6243eab8f2964da12241d1b66d421"
+      "sha256": "9aacbfb3e96751c085147cd70ccdd2ff93436559bd39c8596fe0fe7d89098137"
     },
     {
       "path": "scripts/native-publication-automation-seam.ts",
       "sha256": "d7d63243438928dfbd87d31159a542dbdde76bef9f6914e470fd314983eec3ed"
     },
     {
+      "path": "scripts/native-publication-fact-producer-seam.ts",
+      "sha256": "41b93d4c353db3c375bfe2ea127430312e6d1de4d4cd93fbc25124c50b2f0352"
+    },
+    {
       "path": "scripts/native-publication-fingerprint-benchmark.ts",
-      "sha256": "05d75a57188075c243c130f33cf0681d22e88e6ff72573c41208cab6bbef469f"
+      "sha256": "90ae2fb9750d8e75788ed5f61f756d8e5d12c7fc8007a0bd4472a0371b73add2"
     },
     {
       "path": "scripts/native-publication-manual-claim-seam.ts",
@@ -4668,7 +4672,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "ab3ebfa3839d3f73593beee5a9e442435c075a1be705ec61bccb2c94a53ed8b3"
+      "sha256": "51c6afe10c462f3d08a551c2356c3db42da78cab107c415c2f4e60f1faa31225"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

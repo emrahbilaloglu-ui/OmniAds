@@ -153,8 +153,8 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
-      "sha256": "10fbb671d03ddf562a8a1dad9c58f40aff0450ca144cab7aa85c2e627e8a739f",
-      "bytes": 30674
+      "sha256": "0b74165ffe0cd2508e26d33b7561e9bd909c133cfe880524810266ee96f7112f",
+      "bytes": 33445
     },
     {
       "path": "lib/creative-decision-engine/jobs/scheduled-write-admission.ts",
@@ -533,8 +533,8 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "147f68028ea24759ca382b1690e986ce945685d645941636ca7497b15f079711",
-      "bytes": 171923
+      "sha256": "2405b4cbd241de9f6371f0c889cc1fc0e40b9a596ee7d259d5a25e26d5d14220",
+      "bytes": 172152
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -723,13 +723,18 @@
     },
     {
       "path": "scripts/native-publication-authority-seam.ts",
-      "sha256": "3eec7eadbd9866f7f9dd9f67c837757ed8c6243eab8f2964da12241d1b66d421",
-      "bytes": 45294
+      "sha256": "9aacbfb3e96751c085147cd70ccdd2ff93436559bd39c8596fe0fe7d89098137",
+      "bytes": 50957
     },
     {
       "path": "scripts/native-publication-automation-seam.ts",
       "sha256": "d7d63243438928dfbd87d31159a542dbdde76bef9f6914e470fd314983eec3ed",
       "bytes": 9544
+    },
+    {
+      "path": "scripts/native-publication-fact-producer-seam.ts",
+      "sha256": "41b93d4c353db3c375bfe2ea127430312e6d1de4d4cd93fbc25124c50b2f0352",
+      "bytes": 25619
     },
     {
       "path": "scripts/native-publication-manual-claim-seam.ts",
@@ -872,5 +877,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "fc6cafdd26c1ff7b649ece459975e80feebc71fff2aea494b88ebc2bb6c3bf4d"
+  "sourceInventorySha256": "65d05cab91cf29dceaea883623ff20180b2fd96b795cc95e0ed775251354b643"
 }

@@ -7,7 +7,7 @@ import {
   nativeReuseCompletionReadSql,
 } from "./native-decision-reuse";
 
-export const NATIVE_PUBLICATION_OBSERVATION_CONTRACT = "native-selected-publication.v2";
+export const NATIVE_PUBLICATION_OBSERVATION_CONTRACT = "native-selected-publication.v3";
 export const NATIVE_PUBLICATION_SURFACES = ["campaign_daily", "adset_daily", "ad_daily"] as const;
 type PublicationSurface = (typeof NATIVE_PUBLICATION_SURFACES)[number];
 
@@ -123,6 +123,29 @@ export function compareNativePublicationWithCalibration(
   return previousFingerprint === currentFingerprint ? "matched" : "publication_changed";
 }
 
+function dailyFactOwnershipSql(surface: PublicationSurface): string {
+  // Decision config reads use text ownership; the calibration Campaign and
+  // AdSet joins use the physical binding. Inspect both routes to those rows.
+  // The account/date bounds apply before aggregating to day and surface.
+  const businessScope = surface === "ad_daily" ? "fact.business_id = metadata.business_id" : `
+      (fact.business_id = metadata.business_id OR (fact.business_ref_id = metadata.business_id::uuid
+        AND fact.provider_account_ref_id = metadata.provider_account_ref_id))`;
+  return `
+    SELECT metadata.surface, metadata.day, stored.fact_count, stored.owns_facts
+    FROM metadata_chain metadata
+    CROSS JOIN LATERAL (
+      SELECT count(*) AS fact_count, bool_and(coalesce(fact.business_id = metadata.business_id
+        AND fact.business_ref_id = metadata.business_id::uuid AND fact.provider_account_ref_id = metadata.provider_account_ref_id
+        AND fact.source_run_id = metadata.source_run_id AND nullif(btrim(fact.account_timezone), '') = metadata.manifest_timezone
+        AND fact.truth_state = 'finalized' AND fact.validation_status = 'passed'
+        AND fact.created_at <= metadata.slice_published_at AND fact.updated_at <= metadata.slice_published_at
+        AND fact.finalized_at <= metadata.slice_published_at, false)) AS owns_facts
+      FROM meta_${surface} fact
+      WHERE fact.provider_account_id = metadata.provider_account_id AND fact.date = metadata.day AND ${businessScope}
+    ) stored
+    WHERE metadata.surface = '${surface}' AND metadata.state <> 'invalid'`;
+}
+
 // Every active pointer in the account range is visible to the classifier,
 // including inconsistent refs. Filtering those before the joins would hide a
 // broken chain as an absent date. The three surfaces use the run's account
@@ -167,7 +190,7 @@ WITH scope AS MATERIALIZED (
     AND m.created_at <= s.cutoff AND m.updated_at <= s.cutoff
 ), timezone_names AS MATERIALIZED (
   SELECT name FROM pg_timezone_names
-), chain AS (
+), metadata_chain AS MATERIALIZED (
   SELECT s.business_id, s.provider_account_ref_id, s.provider_account_id, s.as_of_date, s.cutoff,
     s.assigned_timezone, tz.name AS manifest_timezone,
     g.surface, g.ordinal, (s.as_of_date - offset_days.n)::date AS day,
@@ -193,6 +216,7 @@ WITH scope AS MATERIALIZED (
       ELSE 'invalid'
     END AS state,
     p.id AS pointer_id, v.id AS slice_id, m.id AS manifest_id,
+    v.source_run_id, v.published_at AS slice_published_at, v.staged_row_count,
     jsonb_build_array(v.source_run_id, v.candidate_version, v.state, v.truth_state, v.validation_status,
       v.status, v.staged_row_count, encode(float8send(v.aggregated_spend), 'hex'), v.validation_summary,
       p.publication_reason = 'manifest_rebind_repair', m.manifest_digest) AS proof
@@ -201,6 +225,24 @@ WITH scope AS MATERIALIZED (
   LEFT JOIN active_slices v ON v.id = p.active_slice_version_id
   LEFT JOIN manifest_proofs m ON m.id = v.manifest_id
   LEFT JOIN timezone_names tz ON tz.name = m.account_timezone
+), fact_ownership AS MATERIALIZED (
+  ${NATIVE_PUBLICATION_SURFACES.map(dailyFactOwnershipSql).join("\n    UNION ALL\n")}
+), chain AS MATERIALIZED (
+  SELECT metadata.business_id, metadata.provider_account_ref_id, metadata.provider_account_id,
+    metadata.as_of_date, metadata.cutoff, metadata.assigned_timezone, metadata.manifest_timezone,
+    metadata.surface, metadata.ordinal, metadata.day, metadata.pointer_id, metadata.slice_id, metadata.manifest_id,
+    metadata.proof,
+    CASE
+      WHEN metadata.state = 'finalized' AND (
+        coalesce(facts.fact_count, 0) <> metadata.staged_row_count OR NOT coalesce(facts.owns_facts, true)
+      ) THEN 'invalid'
+      -- Provisional/absent coverage can describe an empty day. Its facts
+      -- cannot lend authority to a finalized calibration or decision.
+      WHEN metadata.state IN ('provisional', 'absent') AND facts.fact_count > 0 THEN 'invalid'
+      ELSE metadata.state
+    END AS state
+  FROM metadata_chain metadata
+  LEFT JOIN fact_ownership facts ON facts.surface = metadata.surface AND facts.day = metadata.day
 ), closed_scope AS (
   SELECT min(as_of_date) AS as_of_date, min(cutoff) AS cutoff,
     min(manifest_timezone) FILTER (WHERE state = 'finalized') AS timezone

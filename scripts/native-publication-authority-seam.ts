@@ -101,6 +101,98 @@ async function withRolledBack(client: Client, test: () => Promise<void>) {
   finally { await client.query("ROLLBACK"); }
 }
 
+async function verifyDailyFactOwnership(client: Client, peer: Client) {
+  const scope = await addBinding(client);
+  const foreign = await addBinding(client);
+  const focal = await publishFixtureDay(client, scope, FOCAL_DAY);
+  const db = queryClient(client);
+  const read = () => readNativePublicationObservation(db, scope);
+  const entityForSurface = { campaign_daily: "campaign_id", adset_daily: "adset_id", ad_daily: "ad_id" } as const;
+  const seed = (surface: (typeof NATIVE_PUBLICATION_SURFACES)[number], businessId: string, day: string) => client.query(`
+    INSERT INTO meta_${surface} (business_id,business_ref_id,provider_account_ref_id,provider_account_id,date,
+      ${entityForSurface[surface]},account_timezone,account_currency,source_run_id,truth_state,validation_status,
+      finalized_at,created_at,updated_at)
+    SELECT $2::text,slice.business_ref_id,slice.provider_account_ref_id,slice.provider_account_id,$3::date,
+      'owned-fact','Europe/Istanbul','USD',slice.source_run_id,'finalized','passed',
+      slice.published_at,slice.published_at,slice.published_at
+    FROM meta_authoritative_slice_versions slice WHERE slice.id=$1::uuid`,
+  [focal.slices.get(surface), businessId, day]);
+  await client.query("UPDATE meta_authoritative_slice_versions SET staged_row_count=1 WHERE id=ANY($1::uuid[])",
+    [[...focal.slices.values()]]);
+  for (const surface of NATIVE_PUBLICATION_SURFACES) await seed(surface, scope.businessId, FOCAL_DAY);
+  const baseline = await read();
+  assert.equal(baseline.status, "observed", "run-bound warehouse rows must admit the exact published slice");
+  const invalid = async (surface: (typeof NATIVE_PUBLICATION_SURFACES)[number], observationScope = scope) => {
+    const observation = await readNativePublicationObservation(db, observationScope);
+    assert.equal(observation.status, "unavailable");
+    assert.equal(observation.surfaces.find(row => row.surface === surface)?.invalid, 1);
+  };
+  for (const surface of NATIVE_PUBLICATION_SURFACES) {
+    await withRolledBack(client, async () => {
+      await client.query(`UPDATE meta_${surface} SET source_run_id=$2 WHERE business_ref_id=$1::uuid`,
+        [scope.businessId, randomUUID()]);
+      await invalid(surface);
+    });
+    await withRolledBack(client, async () => {
+      await client.query(`DELETE FROM meta_${surface} WHERE business_ref_id=$1::uuid`, [scope.businessId]);
+      await invalid(surface);
+    });
+  }
+  for (const surface of ["campaign_daily", "adset_daily"] as const) {
+    await withRolledBack(client, async () => {
+      await seed(surface, foreign.businessId, FOCAL_DAY);
+      await invalid(surface);
+    });
+  }
+  await withRolledBack(client, async () => {
+    await client.query("UPDATE meta_ad_daily SET provider_account_ref_id=$2::uuid WHERE business_ref_id=$1::uuid",
+      [scope.businessId, foreign.providerAccountRefId]);
+    await invalid("ad_daily");
+  });
+  await withRolledBack(client, async () => {
+    await seed("ad_daily", scope.businessId, "2026-10-13");
+    await invalid("ad_daily");
+  });
+  await withRolledBack(client, async () => {
+    const open = await publishFixtureDay(client, scope, AS_OF, "provisional");
+    const provisionalClock = `${AS_OF}T11:00:00.000Z`;
+    await client.query(`UPDATE meta_authoritative_source_manifests
+      SET created_at=$2, updated_at=$2, completed_at=$2 WHERE id=$1::uuid`, [open.manifest, provisionalClock]);
+    await client.query(`UPDATE meta_authoritative_slice_versions
+      SET created_at=$2, updated_at=$2, published_at=$2 WHERE id=ANY($1::uuid[])`, [[...open.slices.values()], provisionalClock]);
+    await client.query(`UPDATE meta_authoritative_publication_pointers
+      SET created_at=$2, updated_at=$2, published_at=$2 WHERE active_slice_version_id=ANY($1::uuid[])`,
+    [[...open.slices.values()], provisionalClock]);
+    const openScope = { ...scope, cutoff: `${AS_OF}T19:00:00.000Z` };
+    const before = await readNativePublicationObservation(db, openScope);
+    assert.equal(before.status, "observed");
+    assert.equal(before.surfaces.find(row => row.surface === "ad_daily")?.provisional, 1);
+    await seed("ad_daily", scope.businessId, AS_OF);
+    await invalid("ad_daily", openScope);
+  });
+  await withRolledBack(client, async () => {
+    await client.query("UPDATE meta_ad_daily SET updated_at=updated_at+interval '1 second' WHERE business_ref_id=$1::uuid",
+      [scope.businessId]);
+    await invalid("ad_daily");
+  });
+  await withRolledBack(client, async () => {
+    await client.query("UPDATE meta_ad_daily SET finalized_at=NULL WHERE business_ref_id=$1::uuid", [scope.businessId]);
+    await invalid("ad_daily");
+  });
+  await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  try {
+    assert.deepEqual(await read(), baseline);
+    await peer.query("UPDATE meta_ad_daily SET source_run_id=NULL WHERE business_ref_id=$1::uuid", [scope.businessId]);
+    assert.deepEqual(await read(), baseline, "an owned producer keeps the pointers and facts of one database snapshot");
+  } finally { await client.query("ROLLBACK"); }
+  await invalid("ad_daily");
+  await peer.query(`UPDATE meta_ad_daily SET source_run_id=(
+      SELECT source_run_id FROM meta_authoritative_slice_versions WHERE id=$2::uuid
+    ) WHERE business_ref_id=$1::uuid`, [scope.businessId, focal.slices.get("ad_daily")]);
+  assert.deepEqual(await read(), baseline, "restoring the unchanged published facts restores the same proof");
+  console.log("[native-publication-authority-seam] PASS actual warehouse ownership, staged counts, both business keys, clocks, and committed fact visibility");
+}
+
 async function verifyCalibrationReceipt(client: Client, peer: Client) {
   const { rows: [clock] } = await client.query<{ as_of: string; last_closed: string }>(`
     SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS as_of,
@@ -237,8 +329,8 @@ async function verifyCalibrationReceipt(client: Client, peer: Client) {
       assert.deepEqual(await readReuse(), { reusable: false, reason: "selected_accounts_changed" });
     });
     await withRolledBack(client, async () => {
-      await setBatches([{ ...receipt, source_publication: { ...expected, contractVersion: "native-selected-publication.v1" } }]);
-      assert.deepEqual(await readReuse(), publicationMismatch, "legacy proof cannot attest a v2 fingerprint");
+      await setBatches([{ ...receipt, source_publication: { ...expected, contractVersion: "native-selected-publication.v2" } }]);
+      assert.deepEqual(await readReuse(), publicationMismatch, "pointer-only proof cannot attest a v3 fingerprint");
       await setBatches([{ ...receipt, source_publication: { ...expected, surfaces: [] } }]);
       assert.deepEqual(await readReuse(), publicationMismatch, "malformed coverage cannot attest an equal digest");
       await setBatches([{ ...receipt, source_manifest_hash: "f".repeat(64) }]);
@@ -396,10 +488,10 @@ async function verifyReadAuthority(client: Client, peer: Client) {
     assert.equal(await read(), "native_publication_unverified", "incomplete snapshot scope cannot inherit the receipt");
   });
   await withRolledBack(client, async () => {
-    const v1 = { ...publication, contractVersion: "native-selected-publication.v1" };
+    const legacy = { ...publication, contractVersion: "native-selected-publication.v2" };
     await client.query("UPDATE engine_v3_job_runs SET error_json=$2 WHERE id=$1", [calibrationId,
-      { metadata: { batches: [{ ...source, source_publication: v1 }] } }]);
-    await updateTerminal({ ...terminal.metadata, source_publication_receipts: [{ ...decision, source_publication: v1 }] });
+      { metadata: { batches: [{ ...source, source_publication: legacy }] } }]);
+    await updateTerminal({ ...terminal.metadata, source_publication_receipts: [{ ...decision, source_publication: legacy }] });
     assert.equal(await read(), "native_publication_unverified", "matching legacy receipts cannot obtain current read authority");
     assert.equal(await verifyNativePublicationAction(db, action), "native_publication_unverified");
   });
@@ -608,6 +700,7 @@ export async function verifyNativePublicationAuthoritySeam(databaseUrl: string):
     assert.notEqual(nextSnapshot.fingerprint, baseline.fingerprint, "the next transaction detects a material manifest change without a new id or timestamp");
     assert.deepEqual(nextSnapshot.surfaces, baseline.surfaces, "equal publication counts do not mean identical proof");
     console.log("[native-publication-authority-seam] PASS real migrated PG16, three surfaces, closed dates, zero/absent/provisional coverage, scope refusal, stable clock-only republish and repeatable visibility");
+    await verifyDailyFactOwnership(client, peer);
     await verifyCalibrationReceipt(client, peer);
     await verifyReadAuthority(client, peer);
   } finally {

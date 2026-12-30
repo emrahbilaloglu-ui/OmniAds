@@ -6,7 +6,6 @@ import type {
 } from "@/components/google-ads/google-ads-dashboard-support";
 import type {
   GoogleAdsCanonicalOverviewSummaryResult,
-  GoogleAdsCanonicalTrendResult,
 } from "@/lib/google-ads/serving";
 import type {
   GoogleAdvisorBudgetReallocationPayload,
@@ -18,6 +17,8 @@ import type {
   GoogleOverviewChartModel,
   GoogleOverviewChartValueKind,
   GoogleOverviewExactModel,
+  GoogleOverviewReadSection,
+  GoogleOverviewReadState,
   GoogleOverviewFreshnessState,
   GoogleOverviewLookCardModel,
   GoogleOverviewMetricModel,
@@ -32,23 +33,28 @@ type OverviewSummarySource = Pick<
   meta?: Partial<GoogleAdsCanonicalOverviewSummaryResult["meta"]>;
 };
 
-type OverviewTrendSource = Pick<GoogleAdsCanonicalTrendResult, "points">;
+type OverviewTrendSource = { points: TrendPoint[] };
 
 export interface GoogleOverviewExactAdapterInput {
   identity: {
     businessId: string;
     /** Explicit null is authoritative: the adapter never recovers an account from the URL. */
     providerAccountId: string | null;
+    demo?: boolean;
   };
   currencyCode: string | null;
   window: {
     label: string | null;
     days: number | null;
+    startDate: string;
+    endDate: string;
+    comparison: { startDate: string; endDate: string } | null;
   };
   freshness: {
     label: string | null;
     state: GoogleOverviewFreshnessState;
   };
+  readStatus?: Partial<Record<GoogleOverviewReadSection, "loading" | "error">>;
   summary: OverviewSummarySource | null;
   currentTrends: OverviewTrendSource | null;
   previousTrends?: OverviewTrendSource | null;
@@ -199,7 +205,7 @@ type TrendMetric =
   | "impressions"
   | "clicks";
 
-type TrendPoint = GoogleAdsCanonicalTrendResult["points"][number];
+type TrendPoint = { date: string } & Record<Exclude<TrendMetric, "convRate">, number | null>;
 
 function trendValue(point: TrendPoint | undefined, metric: TrendMetric): number | null {
   if (!point) return null;
@@ -213,20 +219,48 @@ function trendValue(point: TrendPoint | undefined, metric: TrendMetric): number 
   return finite(point[metric]);
 }
 
+const DAY_MS = 86_400_000;
+
+function calendarDates(startDate: string, endDate: string): string[] {
+  const start = Date.parse(`${startDate}T00:00:00.000Z`);
+  const end = Date.parse(`${endDate}T00:00:00.000Z`);
+  const length = (end - start) / DAY_MS + 1;
+  if (!Number.isInteger(length) || length < 1 || length > 3660) return [];
+  return Array.from({ length }, (_, offset) =>
+    new Date(start + offset * DAY_MS).toISOString().slice(0, 10),
+  );
+}
+
 function chart(
   id: string,
   valueKind: GoogleOverviewChartValueKind,
   metric: TrendMetric,
   current: OverviewTrendSource | null,
   previous: OverviewTrendSource | null | undefined,
+  window: GoogleOverviewExactAdapterInput["window"],
 ): GoogleOverviewChartModel {
+  const currentDates = calendarDates(window.startDate, window.endDate);
+  const previousDates = window.comparison
+    ? calendarDates(window.comparison.startDate, window.comparison.endDate)
+    : [];
+  // Pair by calendar-day offset, never by returned row index. A different
+  // length has no one-to-one daily comparison; the aggregate KPIs are separate.
+  const comparison = !window.comparison
+    ? "not-selected"
+    : currentDates.length > 0 && previousDates.length === currentDates.length
+      ? "selected"
+      : "different-length";
+  const currentByDate = new Map(current?.points.map((point) => [point.date, point]));
+  const previousByDate = new Map(previous?.points.map((point) => [point.date, point]));
   return {
     id,
     valueKind,
-    points: (current?.points ?? []).map((point, index) => ({
-      date: point.date,
-      current: trendValue(point, metric),
-      previous: trendValue(previous?.points[index], metric),
+    comparison,
+    points: currentDates.map((date, index) => ({
+      date,
+      current: trendValue(currentByDate.get(date), metric),
+      previous: comparison === "selected" ? trendValue(previousByDate.get(previousDates[index]), metric) : null,
+      previousDate: comparison === "selected" ? previousDates[index] : null,
     })),
   };
 }
@@ -267,30 +301,17 @@ function targetLabel(target: GoogleOverviewRouteTarget | null): string {
   }
 }
 
-function placeholderLook(index: number): GoogleOverviewLookCardModel {
-  return {
-    id: `look-placeholder-${index}`,
-    severity: DASH,
-    tone: "neutral",
-    title: DASH,
-    description: DASH,
-    evidence: DASH,
-    actionLabel: DASH,
-    target: null,
-  };
-}
-
 function buildLookCards(
   recommendations: GoogleRecommendation[] | null,
 ): GoogleOverviewExactModel["lookCards"] {
-  const cards = (recommendations ?? []).slice(0, 4).map((recommendation) => {
+  return (recommendations ?? []).slice(0, 4).map((recommendation) => {
     const target = lookTarget(recommendation);
     return {
       id: recommendation.id,
       // The provider contract does not serve the prototype's
       // Critical/Waste/Opportunity/Positive vocabulary. Decision family and
       // blocker presence are evidence, but relabelling them as a severity is a
-      // new client-side decision. Keep the fixed slot honest until the server
+      // new client-side decision. Keep the actual card honest until the server
       // publishes an explicit compatible field.
       severity: DASH,
       tone: "neutral",
@@ -305,12 +326,6 @@ function buildLookCards(
       target,
     } satisfies GoogleOverviewLookCardModel;
   });
-  return [
-    cards[0] ?? placeholderLook(0),
-    cards[1] ?? placeholderLook(1),
-    cards[2] ?? placeholderLook(2),
-    cards[3] ?? placeholderLook(3),
-  ];
 }
 
 function campaignTone(
@@ -641,6 +656,7 @@ export function buildGoogleOverviewExactModel(
         "spend",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
     {
@@ -659,6 +675,7 @@ export function buildGoogleOverviewExactModel(
         "revenue",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
     {
@@ -680,6 +697,7 @@ export function buildGoogleOverviewExactModel(
         "roas",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
     {
@@ -695,6 +713,7 @@ export function buildGoogleOverviewExactModel(
         "conversions",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
   ];
@@ -704,19 +723,19 @@ export function buildGoogleOverviewExactModel(
       key: "cpa",
       label: "CPA",
       value: formatCurrency(cpa, currencyCode, 2),
-      chart: chart("google-overview-cpa", "currency-2", "cpa", input.currentTrends, input.previousTrends),
+      chart: chart("google-overview-cpa", "currency-2", "cpa", input.currentTrends, input.previousTrends, input.window),
     },
     {
       key: "cpc",
       label: "CPC",
       value: formatCurrency(cpc, currencyCode, 2),
-      chart: chart("google-overview-cpc", "currency-2", "cpc", input.currentTrends, input.previousTrends),
+      chart: chart("google-overview-cpc", "currency-2", "cpc", input.currentTrends, input.previousTrends, input.window),
     },
     {
       key: "ctr",
       label: "CTR",
       value: formatPercentValue(ctr),
-      chart: chart("google-overview-ctr", "percent-1", "ctr", input.currentTrends, input.previousTrends),
+      chart: chart("google-overview-ctr", "percent-1", "ctr", input.currentTrends, input.previousTrends, input.window),
     },
     {
       key: "conversion-rate",
@@ -728,6 +747,7 @@ export function buildGoogleOverviewExactModel(
         "convRate",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
     {
@@ -740,13 +760,14 @@ export function buildGoogleOverviewExactModel(
         "impressions",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
     {
       key: "clicks",
       label: "Clicks",
       value: formatCompact(clicks),
-      chart: chart("google-overview-clicks", "integer", "clicks", input.currentTrends, input.previousTrends),
+      chart: chart("google-overview-clicks", "integer", "clicks", input.currentTrends, input.previousTrends, input.window),
     },
   ];
 
@@ -767,6 +788,8 @@ export function buildGoogleOverviewExactModel(
         );
 
   const nativeBudgetPreview = getNativeBudgetPreview(input.advisorRecommendations);
+  const readState = (section: GoogleOverviewReadSection, available: boolean): GoogleOverviewReadState =>
+    available ? "ready" : input.readStatus?.[section] ?? "unavailable";
 
   return {
     identity: {
@@ -775,14 +798,24 @@ export function buildGoogleOverviewExactModel(
       currencyCode: currencyCode ?? DASH,
       windowLabel,
       windowDays,
+      demo: input.identity.demo === true,
     },
     freshness: {
       label: clean(input.freshness.label),
       state: input.freshness.state,
     },
+    reads: {
+      summary: readState("summary", summary !== null),
+      currentTrend: readState("currentTrend", input.currentTrends !== null),
+      previousTrend: readState("previousTrend", input.previousTrends != null),
+      campaigns: readState("campaigns", input.campaigns !== null),
+      advisor: readState("advisor", input.advisorRecommendations !== null),
+      budget: readState("budget", input.budgetCampaigns !== null),
+    },
     hero,
     secondary,
     lookCards: buildLookCards(input.advisorRecommendations),
+    lookCardsState: input.advisorRecommendations === null ? "unavailable" : input.advisorRecommendations.length === 0 ? "empty" : "available",
     campaigns,
     campaignSummary: `${activeCount} active · vs target ${roasTarget === null ? DASH : roasTarget.toFixed(2)} · impression-share signals are Google-served`,
     // The current read contract proves a bounded recommendation payload, not

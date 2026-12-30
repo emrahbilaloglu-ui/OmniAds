@@ -133,7 +133,7 @@ function input(
   return {
     identity: { businessId: "business-1", providerAccountId: "493-118-2201" },
     currencyCode: "USD",
-    window: { label: "28d", days: 28 },
+    window: { label: "28d", days: 28, startDate: "2026-07-18", endDate: "2026-08-14", comparison: { startDate: "2026-06-20", endDate: "2026-07-17" } },
     freshness: { label: "Synced 26m ago", state: "fresh" },
     summary: {
       kpis: {
@@ -267,7 +267,7 @@ function input(
 }
 
 describe("buildGoogleOverviewExactModel", () => {
-  it("keeps the canonical order and fixed presentation shells", () => {
+  it("keeps canonical metric/budget shells and only actual Advisor recommendations", () => {
     const model = buildGoogleOverviewExactModel(input());
 
     expect(model.hero.map((item) => item.label)).toEqual([
@@ -284,7 +284,8 @@ describe("buildGoogleOverviewExactModel", () => {
       "Impressions",
       "Clicks",
     ]);
-    expect(model.lookCards).toHaveLength(4);
+    expect(model.lookCards).toHaveLength(1);
+    expect(model.lookCardsState).toBe("available");
     expect(model.lookCards[0]).toMatchObject({ severity: "—", tone: "neutral" });
     expect(model.budgetKpis.map((item) => item.label)).toEqual([
       "Ready to scale",
@@ -294,6 +295,21 @@ describe("buildGoogleOverviewExactModel", () => {
     ]);
     expect(model.budgetRecommendations).toHaveLength(3);
     expect(model.budgetNote).toBe("—");
+  });
+
+  it("preserves the Advisor response order/cap and distinguishes empty from unavailable", () => {
+    const recommendation = nativeBudgetRecommendation();
+    const list = Array.from({ length: 5 }, (_, index) => ({ ...recommendation, id: `actual-${index}` }));
+    const available = buildGoogleOverviewExactModel(input({ advisorRecommendations: list }));
+    expect(available.lookCardsState).toBe("available");
+    expect(available.lookCards.map((item) => item.id)).toEqual(["actual-0", "actual-1", "actual-2", "actual-3"]);
+    expect(available.lookCards.every((item) => item.severity === "—" && item.tone === "neutral")).toBe(true);
+    const empty = buildGoogleOverviewExactModel(input({ advisorRecommendations: [] }));
+    const unavailable = buildGoogleOverviewExactModel(input({ advisorRecommendations: null }));
+    expect(empty.lookCards).toEqual([]);
+    expect(empty.lookCardsState).toBe("empty");
+    expect(unavailable.lookCards).toEqual([]);
+    expect(unavailable.lookCardsState).toBe("unavailable");
   });
 
   it("uses actual served spend share for the bar and channel-specific type tones", () => {
@@ -480,6 +496,37 @@ describe("buildGoogleOverviewExactModel", () => {
     expect(model.campaignSummary).toMatch(/^5 active ·/);
   });
 
+  it("aligns sparse, out-of-order trend points by calendar offset without substituting missing days", () => {
+    const source = input();
+    const current = source.currentTrends!.points[0];
+    const previous = source.previousTrends!.points[0];
+    source.window = { label: "5d", days: 5, startDate: "2026-07-18", endDate: "2026-07-22", comparison: { startDate: "2026-07-13", endDate: "2026-07-17" } };
+    source.currentTrends = { points: [{ ...current, date: "2026-07-21", spend: 20 }, { ...current, date: "2026-07-19", spend: 0 }] };
+    source.previousTrends = { points: [{ ...previous, date: "2026-07-13", spend: 10 }, { ...previous, date: "2026-07-16", spend: 15 }] };
+    const model = buildGoogleOverviewExactModel(source);
+    expect(model.hero[0].chart).toMatchObject({
+      comparison: "selected",
+      points: [
+        { date: "2026-07-18", current: null, previous: 10 },
+        { date: "2026-07-19", current: 0, previous: null },
+        { date: "2026-07-20", current: null, previous: null },
+        { date: "2026-07-21", current: 20, previous: 15 },
+        { date: "2026-07-22", current: null, previous: null },
+      ],
+    });
+    expect(model.hero[0].chart.points.map((point) => point.previousDate)).toEqual([
+      "2026-07-13", "2026-07-14", "2026-07-15", "2026-07-16", "2026-07-17",
+    ]);
+    expect(model.hero[0].value).toEqual("$41,220");
+    source.window.comparison = { startDate: "2026-07-13", endDate: "2026-07-16" };
+    const unequal = buildGoogleOverviewExactModel(source);
+    expect(unequal.hero[0].chart.comparison).toBe("different-length");
+    expect(unequal.hero[0].chart.points.every((point) => point.previous === null)).toBe(true);
+    expect(unequal.hero[0].delta).toEqual(model.hero[0].delta);
+    source.window.comparison = null;
+    expect(buildGoogleOverviewExactModel(source).hero[0].chart.comparison).toBe("not-selected");
+  });
+
   it("preserves explicit null authority and uses dashes instead of prototype values", () => {
     const model = buildGoogleOverviewExactModel(
       input({
@@ -499,7 +546,8 @@ describe("buildGoogleOverviewExactModel", () => {
     expect(model.identity.currencyCode).toBe("—");
     expect(model.hero.every((item) => item.value === "—")).toBe(true);
     expect(model.secondary.every((item) => item.value === "—")).toBe(true);
-    expect(model.lookCards.every((item) => item.severity === "—")).toBe(true);
+    expect(model.lookCards).toEqual([]);
+    expect(model.lookCardsState).toBe("unavailable");
     expect(model.campaigns).toEqual([]);
     expect(model.budgetRecommendations.every((item) => item.amount === "—")).toBe(true);
     expect(JSON.stringify(model)).not.toContain("Evergreen");

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "d6bfdd4a647b2370458e5a0cf954058ac032130335fe895fe9c5613c2f2774e8",
+  "manifestHash": "09a38656e3524095e8335ad8788efb730c03fe630033d2359ff6c6bbe76fa9f6",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1028,19 +1028,19 @@
     },
     {
       "path": "components/overview/v2/meta-morning-card.test.tsx",
-      "sha256": "2b0eff69026faae4efa126fbc3119fb69b4e002e67f4a5dd61f26e7c918576d5"
+      "sha256": "252625c4f5baf2d84f6a49076505aec34816452e2a230d9102a5e97b5259d8f7"
     },
     {
       "path": "components/overview/v2/meta-morning-card.tsx",
-      "sha256": "1f6721f34b9b6e904137f9d9b72171b317aeca4af96c1158e67abccec1c4ca89"
+      "sha256": "761466842b516b99ffc1328136454733fec4cabb977dd63514101b5dc812607a"
     },
     {
       "path": "components/overview/v2/overview-layout.test.tsx",
-      "sha256": "baa48bec2cb6d3a88dc75cc048126268777c0635f426dd42eecc9dffce7b6818"
+      "sha256": "4d79e022819fc825bf3e4e9e308dfe69f0226f3629ef0c3a1431cca6cdda67fe"
     },
     {
       "path": "components/overview/v2/overview-layout.tsx",
-      "sha256": "29e2b021b8ff70e1ac35ebe97275e73eef011203152dc97534cdf1fe4938b945"
+      "sha256": "0cb68d7efa3d6a05d64ccf9ac64222a7df46ccd2c2a4c039cb83058cfd50266b"
     },
     {
       "path": "components/overview/v2/platform-card.test.tsx",

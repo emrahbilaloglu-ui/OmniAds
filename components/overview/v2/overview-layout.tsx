@@ -138,16 +138,24 @@ export function sameOverviewLayout(left: readonly LayoutEntry[], right: readonly
   );
 }
 
+// Version 1 persisted before the triage-first default used this order when
+// reconciling a partial layout. Keep that repair behavior for saved layouts;
+// only the unsaved/reset default should adopt the new triage-first order.
+const V1_RECONCILIATION_ORDER: readonly OverviewLayoutId[] = [
+  "trend", "economics", "meta-morning", "ai-brief", "attribution",
+  "meta-platform", "google-platform", "store-value", "web-analytics",
+];
+
 function insertMissingDefinitions(entries: LayoutEntry[]) {
   const reconciled = [...entries];
   const present = new Set(reconciled.map((entry) => entry.id));
 
-  for (let defaultIndex = 0; defaultIndex < LAYOUT_DEFINITIONS.length; defaultIndex += 1) {
-    const definition = LAYOUT_DEFINITIONS[defaultIndex]!;
+  for (let defaultIndex = 0; defaultIndex < V1_RECONCILIATION_ORDER.length; defaultIndex += 1) {
+    const definition = DEFINITION_BY_ID.get(V1_RECONCILIATION_ORDER[defaultIndex]!)!;
     if (present.has(definition.id)) continue;
 
     const nextKnownIndex = reconciled.findIndex((entry) => {
-      const entryDefaultIndex = LAYOUT_DEFINITIONS.findIndex((candidate) => candidate.id === entry.id);
+      const entryDefaultIndex = V1_RECONCILIATION_ORDER.indexOf(entry.id);
       return entryDefaultIndex > defaultIndex;
     });
     const missing = { id: definition.id, size: definition.defaultSize };

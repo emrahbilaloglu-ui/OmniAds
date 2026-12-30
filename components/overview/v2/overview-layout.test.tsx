@@ -86,6 +86,26 @@ describe("Overview layout parsing and packing", () => {
     );
   });
 
+  it("repairs persisted v1 partial layouts using the historical missing-card order", () => {
+    const partial = [{ id: "trend", size: "full" }];
+    const repaired = parseOverviewLayout(JSON.stringify({ version: 1, entries: partial }));
+    expect(repaired).toEqual([
+      { id: "trend", size: "full" },
+      { id: "economics", size: "full" },
+      { id: "meta-morning", size: "half" },
+      { id: "ai-brief", size: "half" },
+      { id: "attribution", size: "full" },
+      { id: "meta-platform", size: "full" },
+      { id: "google-platform", size: "full" },
+      { id: "store-value", size: "half" },
+      { id: "web-analytics", size: "half" },
+    ]);
+    const customized = [{ id: "ai-brief", size: "compact" }, { id: "trend", size: "half" }];
+    const customRepaired = parseOverviewLayout(JSON.stringify({ version: 1, entries: customized }));
+    expect(customRepaired?.filter((entry) => customized.some((saved) => saved.id === entry.id))).toEqual(customized);
+    expect(defaultOverviewLayout().slice(0, 2).map((entry) => entry.id)).toEqual(["meta-morning", "ai-brief"]);
+  });
+
   it("keeps an existing complete saved layout rather than forcing the new triage-first default", () => {
     const custom = defaultOverviewLayout().reverse();
     expect(parseOverviewLayout(JSON.stringify({ version: 1, entries: custom }))).toEqual(custom);

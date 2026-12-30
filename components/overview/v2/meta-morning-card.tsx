@@ -23,7 +23,12 @@ export function MetaMorningCard({ brief, loading, error, triageHref }: {
   error?: string | null;
   triageHref?: string;
 }) {
-  const snapshotDate = brief && stateOf(brief.freshness) ? brief.freshness.lastSnapshotDate : null;
+  const freshnessDate = brief && stateOf(brief.freshness) ? brief.freshness.lastSnapshotDate : null;
+  const recommendationCount = brief ? count(brief.decisions, brief.decisions.actionable) : null;
+  // An independently readable count is not evidence of its freshness.
+  // The two date fields normally refer to the same served snapshot; a missing
+  // or contradictory date must not certify the recommendation count.
+  const snapshotDate = freshnessDate && (recommendationCount === null || brief?.decisions.snapshotDate === freshnessDate) ? freshnessDate : null;
   const staleDays = snapshotDate && brief ? brief.freshness.staleDays : null;
   const snapshotStale = typeof staleDays === "number" && staleDays > 1;
   const refreshFailed = Boolean(brief && error);
@@ -56,20 +61,22 @@ export function MetaMorningCard({ brief, loading, error, triageHref }: {
           </dl>
           <div className="mt-3 border-t pt-3" style={{ borderColor: "var(--adv-hairline)" }}>
             <dl className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1" data-field="applied-overnight">
-              <dt className="text-xs" style={{ color: "var(--adv-ink-2)" }}>Applied overnight</dt>
-              <dd className="text-sm font-semibold tabular-nums">{count(brief.appliedYesterday, brief.appliedYesterday.applied) ?? "not read"}{stateOf(brief.appliedYesterday) && brief.appliedYesterday.failed > 0 ? <span className="ml-2 text-xs font-normal" style={{ color: "var(--adc-caution-fg)" }}>{brief.appliedYesterday.failed} failed</span> : null}</dd>
+              <dt className="text-xs" style={{ color: "var(--adv-ink-2)" }}>Overnight changes</dt>
+              <dd className="text-sm font-semibold tabular-nums" style={stateOf(brief.appliedYesterday) && brief.appliedYesterday.failed > 0 ? { color: "var(--adc-caution-fg)" } : undefined}>
+                {stateOf(brief.appliedYesterday) ? `${brief.appliedYesterday.applied} applied · ${brief.appliedYesterday.failed} failed` : "Unavailable"}
+              </dd>
             </dl>
             <p data-field="brief-modes" className="mt-2 text-xs" style={{ color: "var(--adv-ink-3)" }}>
-              {stateOf(brief.modes) ? `Budget ${MODE_WORDS[brief.modes.budget ?? ""] ?? "—"} · Pause ${MODE_WORDS[brief.modes.pause ?? ""] ?? "—"}` : "Management modes could not be read"}
+              {stateOf(brief.modes) ? `Budget ${MODE_WORDS[brief.modes.budget ?? ""] ?? "—"} · Pause ${MODE_WORDS[brief.modes.pause ?? ""] ?? "—"}` : "Management modes unavailable"}
             </p>
           </div>
           <section className="mt-3 rounded-lg border p-3" style={{ background: snapshotStale || !snapshotDate ? "var(--adc-caution-bg)" : "var(--adv-fill)", borderColor: snapshotStale || !snapshotDate ? "var(--adc-caution-bd)" : "var(--adv-border)" }} aria-label="Snapshot context">
             <div className="flex flex-wrap items-baseline justify-between gap-1" data-field="actionable-decisions">
               <h3 className="text-xs font-semibold" style={{ color: "var(--adv-ink-2)" }}>Snapshot recommendations</h3>
-              <span className="text-sm font-semibold tabular-nums">{count(brief.decisions, brief.decisions.actionable) ?? "not read"}</span>
+              <span className="text-sm font-semibold tabular-nums">{recommendationCount === null ? "Unavailable" : snapshotDate ? recommendationCount : `${recommendationCount} · date unverified`}</span>
             </div>
             <p data-field="brief-freshness" className="mt-1 text-xs" style={{ color: snapshotStale || !snapshotDate ? "var(--adc-caution-fg)" : "var(--adv-ink-3)" }}>
-              {snapshotDate ? `Based on decisions from ${snapshotDate}${snapshotStale ? ` — ${staleDays} days old` : ""}` : "No recent decision snapshot could be read"}
+              {snapshotDate ? `${recommendationCount !== null ? "Based on decisions from" : "Snapshot date"} ${snapshotDate}${snapshotStale ? ` — ${staleDays} days old` : ""}` : "Snapshot date unavailable"}
             </p>
             <p className="mt-1 text-xs" style={{ color: "var(--adv-ink-3)" }}>Separate from Decisions Action Now</p>
           </section>
@@ -84,7 +91,7 @@ function Cell({ label, value, note, field }: {label: string; value: string | nul
   return (
     <div className="min-w-0 rounded-lg border px-3 py-2.5" style={{ borderColor: "var(--adv-border)", background: "var(--adv-surface)" }} data-field={field}>
       <dt className="text-xs" style={{ color: "var(--adv-ink-3)" }}>{label}</dt>
-      <dd className={value === null ? "mt-1 text-sm font-semibold" : "mt-1 text-[22px] font-semibold leading-none tabular-nums"} style={value === null ? { color: "var(--adc-caution-fg)" } : undefined}>{value ?? "not read"}</dd>
+      <dd className={value === null ? "mt-1 break-words text-sm font-semibold" : "mt-1 text-[22px] font-semibold leading-none tabular-nums"} style={value === null ? { color: "var(--adc-caution-fg)" } : undefined}>{value ?? "Unavailable"}</dd>
       {note ? <p className="mt-1 text-xs" style={{ color: "var(--adc-caution-fg)" }}>{note}</p> : null}
     </div>
   );

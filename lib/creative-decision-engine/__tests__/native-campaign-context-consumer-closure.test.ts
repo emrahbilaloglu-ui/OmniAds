@@ -18,6 +18,7 @@ const ledger = [
   ["scripts/ephemeral-postgres-native-ad-decision-seam.ts", "fixture", 2],
   ["scripts/ephemeral-postgres-native-ad-fact-ownership-seam-child.ts", "fixture", 1],
   ["scripts/ephemeral-postgres-state-history-compaction-seam-child.ts", "fixture", 1],
+  ["scripts/experiments/native-decision-components-codec.ts", "owned-experimental-binding-projection", 1],
   ["scripts/manual-cut-refusal-seam.ts", "fixture", 1],
   ["scripts/native-archive-production-schema-seam.ts", "fixture", 1],
   ["scripts/native-calibration-parent-archive-seam.ts", "fixture", 1],
@@ -45,6 +46,10 @@ function validate(actual: Map<string, string>): string[] {
     if (!declared || count !== declared.count) issues.push(`${path}: unclassified/changed column references`);
     if (declared?.role === "reader" && (!content.includes('nativeCampaignContextSql("evaluation")') ||
       /\b(?:evaluation|ev|e)\.campaign_context_json\b/.test(content))) issues.push(`${path}: raw native SQL read`);
+    if (declared?.role === "owned-experimental-binding-projection" &&
+        (!content.includes("experimentalOriginalBindingSql") ||
+         /\b(?:SELECT|engine_v3_ad_decision_evaluations|DATABASE_URL|getDb)\b/.test(content)))
+      issues.push(`${path}: experimental binding expression must not become a live SQL reader`);
     if (declared?.role === "historical-original-storage-validator" &&
         (!content.includes('originalJsonbMemberText(raw, "campaign_context_json")') ||
          /\bSELECT\b/.test(content))) issues.push(`${path}: archive must validate copied original bytes without live SQL`);
@@ -69,6 +74,11 @@ describe("campaign context column consumers", () => {
     const content = actual.get("lib/creative-decision-engine/jobs/ad-decision-outcomes-job.ts")!;
     expect(content).toContain("campaignContext: requireNativeCampaignContext(row.campaign_context_json)");
     expect(content).not.toContain("record(row.campaign_context_json) ?? {}");
+  });
+  it("the experimental binding expression cannot become a live reader", () => {
+    const changed = new Map(actual), path = "scripts/experiments/native-decision-components-codec.ts";
+    changed.set(path, changed.get(path)! + "\nSELECT * FROM engine_v3_ad_decision_evaluations;");
+    expect(validate(changed)).toContain(`${path}: experimental binding expression must not become a live SQL reader`);
   });
   it("the historical original-byte validator cannot introduce a live fallback", () => {
     const changed = new Map(actual), path = "lib/creative-decision-engine/native-campaign-context-archive.ts";

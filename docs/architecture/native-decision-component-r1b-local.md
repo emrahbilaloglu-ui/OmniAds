@@ -14,16 +14,36 @@ new loopback cluster and pins both database environment values to that cluster.
 The test runs the existing Creative detail evidence SQL and a candidate
 projection of that same SQL. It compares the complete PostgreSQL JSONB text
 projection, including the decision and input hashes, snapshot and context
-lineage, prior state, arbitrary-precision numbers and UTF-8. Dual inline + reference serves the original inline bytes only if the pair,
-tenant, codec, digest and independent frozen full original evaluation row
-digest agree. Reference-only reads require the identical full-row reconstruction.
-Missing, foreign, swapped same-tenant Ad, corrupt, mixed and unknown references
-return SQL NULL for both fields. A changed non-component original field also
-refuses. The actual unchanged detail GET rejects missing/swapped pairs (409).
-A candidate workspace projection applies the actual blocker SQL extraction then
-strictly refuses absent/malformed evidence before the existing runtime parser
-(which maps NULL to []). Exact empty and nonempty arrays stay distinct. The
-production workspace reader is not modified or registered by this fixture.
+lineage, prior state, arbitrary-precision numbers and UTF-8. Dual inline + reference preserves the exact inline bytes, never substitutes the
+object. With available side proof, tenant, codec, pair digest and independent
+versioned original persisted-field binding must agree. With absent side proof
+(ref, object or binding absent), the candidate may preserve an intact legacy
+inline projection only when no contradictory evidence exists; it explicitly
+marks legacy_inline_reference_unavailable and grants no reference, archive or
+retirement authority. The existing actual legacy detail validator must still
+establish original hash/lineage/authority; the experimental projection is not
+a replacement. Present mismatches refuse and a reference-only row requires the
+complete bound proof, never fallback.
+
+The V1 binding lists all 27 current persisted evaluation fields explicitly,
+including source lineage IDs, exact JSONB components, typed date, campaign
+reference hex and finite UTC microsecond evaluated/created clocks. A named
+selected-field schema and binding version participate in the digest. The
+fixture observes original inline bytes independently before reference storage;
+a swapped same-tenant object/pointer or altered noncomponent field refuses.
+Time zone/DateStyle and an unrelated additive nullable column do not change
+this selected typed projection; changed microsecond clock or unknown version
+refuses. This is NOT a full physical archive row digest or proof of actual
+durable immutable catalog/side-binding trust; historical raw-row bytes continue
+to be checked separately.
+
+The actual unchanged detail GET rejects missing/swapped pairs (409).
+A candidate workspace projection independently extracts blocker-key presence
+and the original SQL blocker value before the existing parser. Explicit JSON
+null is a valid no-blocker verdict (actual engine output normalized by the
+real canonical codec); [] and valid arrays remain distinct from an absent
+key/pair or malformed data, which refuse. The production workspace reader is
+not modified or registered by this fixture.
 
 The historical test opens the frozen legacy fixture with the real audit
 reader. That fixture has no decision component pair and the local projector
@@ -38,18 +58,27 @@ or make unsupported production encodings eligible.
 
 ## Local measurements
 
-The following timings are single-reader, warm, in milliseconds. Each row uses
-20 measured calls after three warmups. Network, provider and full HTTP latency
+The following timings are single-reader, warm, in milliseconds. Each detail
+row uses 20 measured calls after three warmups. The bounded 960-row projection
+kernel uses eight measured calls after three warmups. Network, provider and full HTTP latency
 are outside the measurement.
 
 | Path | p50 | p95 |
 | --- | ---: | ---: |
-| Current detail, inline | 0.646 | 1.033 |
-| Current detail, reference projection | 1.232 | 1.957 |
-| Frozen legacy audit | 0.900 | 1.657 |
-| Historical audit, synthetic inline pair | 0.746 | 1.340 |
-| Historical audit, restored synthetic pair | 0.749 | 1.257 |
-| Historical local projection before audit | 0.299 | 0.521 |
+| Current detail, inline | 2.641 | 9.909 |
+| Current detail, reference projection | 5.748 | 54.561 |
+| Frozen legacy audit | 2.918 | 14.298 |
+| Historical audit, synthetic inline pair | 2.566 | 4.284 |
+| Historical audit, restored synthetic pair | 2.092 | 3.114 |
+| Historical local projection before audit | 0.352 | 0.541 |
+| 960-row inline blocker projection | 8.116 | 23.617 |
+| 960-row verified reference projection kernel | 298.922 | 327.296 |
+
+These are synthetic cloud observations, not production latency. The reference
+projection kernel incurs significant per-row hash overhead (about 37x median
+in this fixture); actual workspace performance, immutable binding strategy
+and admission must be separately proven before any runtime activation.
+No optimization or runtime registration is approved here.
 
 The 960-row coexistence fixture uses two synthetic tenants, 40 Ads per tenant,
 12 changing revisions per Ad and 80 distinct exact pairs, plus an independent
@@ -100,7 +129,7 @@ still visible in the old archive's PostgreSQL row JSON and schema check.
    remains authoritative for scheduling. Physical release and rollback have
    separate acceptance gates.
 
-The strict migrated seam runner now expects 11 evidence SQL tests (previously 4).
+The strict migrated seam runner now expects 14 evidence SQL tests (previously 4).
 Only that owned-fixture consumer entry and its derived cold inventory/installer
 pin are repinned; no live reader/selection/pin/retirement policy changed. The
 experimental runner creates a disposable high-port PostgreSQL 16 cluster with

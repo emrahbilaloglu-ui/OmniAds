@@ -2,9 +2,12 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { nativeCampaignContextSql, NATIVE_CAMPAIGN_CONTEXT_STORAGE_VERSION } from "@/lib/creative-decision-engine/native-campaign-context-storage";
-import { decisionComponentObjectShapeSql, NATIVE_DECISION_COMPONENT_ENCODING, NATIVE_DECISION_COMPONENT_MAX_BYTES, requireExperimentalComponentBlockers, requireExperimentalPredicateBlockers } from "@/scripts/experiments/native-decision-components-codec";
+import { decisionComponentObjectShapeSql, NATIVE_DECISION_COMPONENT_ENCODING, NATIVE_DECISION_COMPONENT_MAX_BYTES, requireExperimentalComponentBlockers, requireExperimentalPredicateBlockers, experimentalOriginalBindingSql, NATIVE_DECISION_ORIGINAL_BINDING_VERSION, NATIVE_DECISION_ORIGINAL_SCHEMA_VERSION } from "@/scripts/experiments/native-decision-components-codec";
 import { openNativeHistoricalArchiveEnvelope, openNativeHistoricalArchiveEvidence, sealNativeHistoricalArchive } from "@/lib/creative-decision-engine/native-historical-archive";
 import { buildNativeEvidenceArchive, NATIVE_ARCHIVE_TABLES } from "@/lib/creative-decision-engine/native-evidence-archive";
+import { decideCreative } from "@/lib/creative-decision-engine/engine";
+import { buildCanonicalEvaluationProvenance } from "@/lib/creative-decision-engine/canonical-evaluation";
+import { makeCreativeInput,makeAccountDecisionProfile,makeDataHealth } from "@/lib/creative-decision-engine/__tests__/helpers";
 import { buildNativeCalibrationParentArchive, NATIVE_CALIBRATION_PARENT_TABLES } from "@/lib/creative-decision-engine/native-calibration-parent-archive";
 
 // Never use the repository's production DATABASE_URL outside a disposable seam.
@@ -12,37 +15,49 @@ const SEAM = process.env.ADSECUTE_EPHEMERAL_DB_SEAM === "1";
 
 // Private fixture tables. Nothing imports this query from an application runtime.
 function nativeEvidenceQueryWithPairReference(legacyQuery: string): string {
-  const withPrior = legacyQuery.replace("evaluation.prior_hysteresis_json,", "resolved_pair.pair->'prior_hysteresis' AS prior_hysteresis_json,");
+  const withPrior = legacyQuery.replace("evaluation.prior_hysteresis_json,", "resolved_pair.pair->'prior_hysteresis' AS prior_hysteresis_json, resolved_pair.reference_proof_status,");
   const withOutput = withPrior.replace("evaluation.decision_output_json,", "resolved_pair.pair->'decision_output' AS decision_output_json,");
   const query = withOutput.replace("LEFT JOIN engine_v3_ad_decision_input_evidence", `
     LEFT JOIN fixture_evaluation_component_ref component_ref ON component_ref.evaluation_id = evaluation.id
     LEFT JOIN fixture_evaluation_original_binding original_binding ON original_binding.evaluation_id=evaluation.id
-      AND original_binding.business_ref_id=evaluation.business_ref_id
     LEFT JOIN fixture_decision_component_object object
       ON object.business_ref_id = evaluation.business_ref_id
      AND object.business_ref_id = component_ref.business_ref_id
      AND object.digest = component_ref.digest
-    LEFT JOIN LATERAL (SELECT CASE
-      WHEN component_ref.evaluation_id IS NULL AND original_binding.evaluation_id IS NULL
-       AND jsonb_typeof(evaluation.decision_output_json) = 'object'
-       AND jsonb_typeof(evaluation.prior_hysteresis_json) = 'object'
-      THEN jsonb_build_object('decision_output', evaluation.decision_output_json, 'prior_hysteresis', evaluation.prior_hysteresis_json)
-      WHEN original_binding.evaluation_id IS NOT NULL
-       AND ((evaluation.decision_output_json IS NULL AND evaluation.prior_hysteresis_json IS NULL)
-         OR (evaluation.decision_output_json = object.pair->'decision_output'
-             AND evaluation.prior_hysteresis_json = object.pair->'prior_hysteresis'))
-       AND component_ref.business_ref_id = evaluation.business_ref_id
-       AND original_binding.digest = component_ref.digest
-       AND original_binding.original_row_sha256 = sha256(convert_to(
-         (to_jsonb(evaluation) || jsonb_build_object('decision_output_json',object.pair->'decision_output',
-           'prior_hysteresis_json',object.pair->'prior_hysteresis'))::text,'UTF8'))
-       AND object.encoding = '${NATIVE_DECISION_COMPONENT_ENCODING}'
-       AND ${decisionComponentObjectShapeSql("object.pair")}
-       AND object.byte_length = octet_length(convert_to(object.pair::text, 'UTF8'))
-       AND object.byte_length <= ${NATIVE_DECISION_COMPONENT_MAX_BYTES}
-       AND object.digest = sha256(convert_to(object.pair::text, 'UTF8'))
-      THEN object.pair
-    END AS pair) resolved_pair ON true
+    LEFT JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(evaluation.decision_output_json)='object'
+      AND jsonb_typeof(evaluation.prior_hysteresis_json)='object'
+      THEN jsonb_build_object('decision_output',evaluation.decision_output_json,'prior_hysteresis',evaluation.prior_hysteresis_json) END pair) inline_pair ON true
+    LEFT JOIN LATERAL (SELECT COALESCE(inline_pair.pair,object.pair) pair) candidate_pair ON true
+    LEFT JOIN LATERAL (SELECT
+      (component_ref.evaluation_id IS NULL OR component_ref.business_ref_id=evaluation.business_ref_id) AS ref_identity,
+      (object.digest IS NULL OR (object.encoding='${NATIVE_DECISION_COMPONENT_ENCODING}'
+        AND ${decisionComponentObjectShapeSql("object.pair")}
+        AND object.byte_length=octet_length(convert_to(object.pair::text,'UTF8'))
+        AND object.byte_length<=${NATIVE_DECISION_COMPONENT_MAX_BYTES}
+        AND object.digest=sha256(convert_to(object.pair::text,'UTF8'))
+        AND (inline_pair.pair IS NULL OR inline_pair.pair::text=object.pair::text))) AS object_valid,
+      (original_binding.evaluation_id IS NULL OR (
+        original_binding.business_ref_id=evaluation.business_ref_id
+        AND original_binding.binding_version='${NATIVE_DECISION_ORIGINAL_BINDING_VERSION}'
+        AND original_binding.original_schema_version='${NATIVE_DECISION_ORIGINAL_SCHEMA_VERSION}'
+        AND (component_ref.evaluation_id IS NULL OR original_binding.digest=component_ref.digest)
+        AND original_binding.digest=sha256(convert_to(candidate_pair.pair::text,'UTF8'))
+        AND original_binding.original_row_sha256=sha256(convert_to((${experimentalOriginalBindingSql("evaluation","candidate_pair")})::text,'UTF8')))) AS binding_valid
+      OFFSET 0) integrity ON true
+    LEFT JOIN LATERAL (SELECT
+      CASE WHEN integrity.ref_identity AND integrity.object_valid AND integrity.binding_valid
+        THEN CASE WHEN inline_pair.pair IS NOT NULL THEN inline_pair.pair
+          WHEN evaluation.decision_output_json IS NULL AND evaluation.prior_hysteresis_json IS NULL
+            AND component_ref.evaluation_id IS NOT NULL AND original_binding.evaluation_id IS NOT NULL AND object.digest IS NOT NULL THEN object.pair END
+      END AS pair,
+      CASE WHEN NOT COALESCE(integrity.ref_identity AND integrity.object_valid AND integrity.binding_valid,false) THEN 'reference_refused'
+        WHEN inline_pair.pair IS NOT NULL AND component_ref.evaluation_id IS NULL AND original_binding.evaluation_id IS NULL THEN 'legacy_inline_no_reference'
+        WHEN inline_pair.pair IS NOT NULL AND (component_ref.evaluation_id IS NULL OR original_binding.evaluation_id IS NULL OR object.digest IS NULL) THEN 'legacy_inline_reference_unavailable'
+        WHEN inline_pair.pair IS NOT NULL THEN 'legacy_inline_reference_verified'
+        WHEN evaluation.decision_output_json IS NULL AND evaluation.prior_hysteresis_json IS NULL
+          AND component_ref.evaluation_id IS NOT NULL AND original_binding.evaluation_id IS NOT NULL AND object.digest IS NOT NULL THEN 'reference_only_verified'
+        ELSE 'reference_refused' END AS reference_proof_status
+      ) resolved_pair ON true
     LEFT JOIN engine_v3_ad_decision_input_evidence`);
   if (withPrior === legacyQuery || withOutput === withPrior || query === withOutput) {
     throw new Error("Native evidence component projection changed");
@@ -50,15 +65,15 @@ function nativeEvidenceQueryWithPairReference(legacyQuery: string): string {
   return query;
 }
 
-async function measureLocalMs(run: () => unknown): Promise<{ p50: number; p95: number }> {
+async function measureLocalMs(run: () => unknown, measured=20): Promise<{ p50: number; p95: number }> {
   const ms: number[] = [];
-  for (let index = 0; index < 23; index += 1) {
+  for (let index = 0; index < measured+3; index += 1) {
     const start = performance.now();
     await run();
     if (index >= 3) ms.push(performance.now() - start);
   }
   ms.sort((a, b) => a - b);
-  return { p50: Number(ms[9]!.toFixed(3)), p95: Number(ms[18]!.toFixed(3)) };
+  return { p50: Number(ms[Math.ceil(measured*.5)-1]!.toFixed(3)), p95: Number(ms[Math.ceil(measured*.95)-1]!.toFixed(3)) };
 }
 
 describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
@@ -79,15 +94,15 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
   if (!query || query.includes("${")) throw new Error("Native evidence SQL seam changed");
   const referenceQuery = nativeEvidenceQueryWithPairReference(query);
 
-  const exactRead = async (sql: string) => (await client.query(`SELECT to_jsonb(r)::text AS bytes FROM (${sql}) r`, args)).rows;
+  const exactRead = async (sql: string) => (await client.query(`SELECT (to_jsonb(r)-'reference_proof_status')::text AS bytes FROM (${sql}) r`, args)).rows;
   const referenceRead = async () => (await client.query(referenceQuery, args)).rows[0];
   const workspaceSource = readFileSync("lib/meta/decisions-workspace-read-model.ts","utf8");
   if(!workspaceSource.includes("evaluation.decision_output_json -> 'blockers' AS predicate_blockers"))throw new Error("Workspace blocker projection changed");
   // Candidate projection only: use the same SQL extraction, then refuse NULL
   // before passing into legacy workspace parser (which maps NULL to []).
   const workspaceBlockers = async () => {
-    const row=(await client.query(`SELECT resolved.decision_output_json -> 'blockers' AS predicate_blockers FROM (${referenceQuery}) resolved`,args)).rows[0];
-    return requireExperimentalPredicateBlockers(row?.predicate_blockers);
+    const row=(await client.query(`SELECT resolved.decision_output_json -> 'blockers' AS predicate_blockers, (resolved.decision_output_json ? 'blockers') AS blockers_key_present FROM (${referenceQuery}) resolved`,args)).rows[0];
+    return requireExperimentalPredicateBlockers(row?.predicate_blockers,row?.blockers_key_present===true);
   };
   async function seedComponentReference() {
     await client.query(`
@@ -102,8 +117,10 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
       JOIN fixture_decision_component_object o ON o.business_ref_id=e.business_ref_id
        AND o.digest=sha256(convert_to(jsonb_build_object('decision_output',e.decision_output_json,'prior_hysteresis',e.prior_hysteresis_json)::text,'UTF8'))`);
     await client.query(`INSERT INTO fixture_evaluation_original_binding
-      SELECT e.id,e.business_ref_id,r.digest,sha256(convert_to(to_jsonb(e)::text,'UTF8'))
-      FROM engine_v3_ad_decision_evaluations e JOIN fixture_evaluation_component_ref r ON r.evaluation_id=e.id`);
+      SELECT e.id,e.business_ref_id,r.digest,sha256(convert_to((${experimentalOriginalBindingSql("e","original_pair")})::text,'UTF8')),
+        '${NATIVE_DECISION_ORIGINAL_BINDING_VERSION}','${NATIVE_DECISION_ORIGINAL_SCHEMA_VERSION}'
+      FROM engine_v3_ad_decision_evaluations e JOIN fixture_evaluation_component_ref r ON r.evaluation_id=e.id
+      CROSS JOIN LATERAL (SELECT jsonb_build_object('decision_output',e.decision_output_json,'prior_hysteresis',e.prior_hysteresis_json) pair) original_pair`);
   }
 
   beforeAll(async () => {
@@ -122,7 +139,7 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
         LIKE engine_v3_ad_decision_snapshots_daily,
         context_id uuid, contract_version text, evaluated_at timestamptz,
         hysteresis_suppressed boolean, creative_input_json jsonb, campaign_context_json jsonb,
-        campaign_context_ref bytea, prior_hysteresis_json jsonb, decision_output_json jsonb
+        campaign_context_ref bytea, prior_hysteresis_json jsonb, decision_output_json jsonb, created_at timestamptz NOT NULL DEFAULT now()
       );
       CREATE TEMP TABLE engine_v3_ad_decision_evaluation_contexts (
         id uuid, job_run_id uuid, business_ref_id uuid, business_id text, provider_account_ref_id uuid,
@@ -137,7 +154,7 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
         PRIMARY KEY (business_ref_id, digest)
       );
       CREATE TEMP TABLE fixture_evaluation_original_binding (
-        evaluation_id uuid PRIMARY KEY, business_ref_id uuid NOT NULL, digest bytea NOT NULL, original_row_sha256 bytea NOT NULL
+        evaluation_id uuid PRIMARY KEY, business_ref_id uuid NOT NULL, digest bytea NOT NULL, original_row_sha256 bytea NOT NULL, binding_version text NOT NULL, original_schema_version text NOT NULL
       );
       CREATE TEMP TABLE fixture_evaluation_component_ref (
         evaluation_id uuid PRIMARY KEY, business_ref_id uuid NOT NULL, digest bytea NOT NULL
@@ -154,7 +171,7 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
       SELECT $1::uuid, s.evaluation_id, s.job_run_id, s.business_ref_id, s.business_id, s.provider_account_ref_id,
         s.provider_account_id, s.ad_id, s.creative_id, s.decision_entity_type, s.decision_entity_id,
         s.raw_label, s.label, s.as_of_date, s.engine_version, s.scope_type, s.scope_id, s.input_hash, s.decision_hash,
-        $2::uuid,'contract-v1',now(),false,'{"adId":"ad_1"}','{"kind":"main"}',NULL,'{}','{"label":"keep"}'
+        $2::uuid,'contract-v1',now(),false,'{"adId":"ad_1"}','{"kind":"main"}',NULL,'{}','{"label":"keep"}',now()
       FROM engine_v3_ad_decision_snapshots_daily s`, [evaluation, context]);
     await client.query(`INSERT INTO engine_v3_ad_decision_evaluation_contexts
       SELECT $1::uuid, job_run_id, business_ref_id, business_id, provider_account_ref_id, provider_account_id,
@@ -214,6 +231,68 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
     expect((await referenceRead()).decision_output_json.blockers).toEqual([]);
   });
 
+  it("preserves trusted legacy inline projection when side proof is unavailable, without reference authority",async()=>{
+    await client.query(`UPDATE engine_v3_ad_decision_evaluations SET decision_output_json='{"label":"keep","blockers":[]}'`);
+    const inline=await exactRead(query!);await seedComponentReference();
+    expect((await referenceRead()).reference_proof_status).toBe("legacy_inline_reference_verified");
+    for(const sql of ["DELETE FROM fixture_evaluation_component_ref","DELETE FROM fixture_evaluation_original_binding","DELETE FROM fixture_decision_component_object"]){
+      await client.query("BEGIN");try{
+        await client.query(sql);
+        expect(await exactRead(referenceQuery)).toEqual(inline);
+        expect((await referenceRead()).reference_proof_status).toBe("legacy_inline_reference_unavailable");
+        await client.query("UPDATE engine_v3_ad_decision_evaluations SET prior_hysteresis_json=NULL,decision_output_json=NULL");
+        expect(await referenceRead()).toMatchObject({decision_output_json:null,prior_hysteresis_json:null,reference_proof_status:"reference_refused"});
+      }finally{await client.query("ROLLBACK");}
+    }
+    await client.query(`UPDATE fixture_evaluation_original_binding SET binding_version='future-unknown'`);
+    expect(await referenceRead()).toMatchObject({decision_output_json:null,prior_hysteresis_json:null,reference_proof_status:"reference_refused"});
+  });
+
+  it("binds stable typed V1 projection across timezone and additive nullable column changes",async()=>{
+    await client.query(`UPDATE engine_v3_ad_decision_evaluations SET evaluated_at='2026-10-07T03:00:00.123456+00',created_at='2026-10-07T03:00:00.654321+00',
+      decision_output_json='{"label":"keep","blockers":[],"cost":9007199254740993.010}'`);
+    const original=await exactRead(query!);await seedComponentReference();
+    await client.query("BEGIN");try{
+      await client.query("SET LOCAL TIME ZONE 'America/Los_Angeles'; SET LOCAL DateStyle='SQL, DMY'");
+      const localInline=await exactRead(query!);
+      expect(await exactRead(referenceQuery)).toEqual(localInline);
+      expect((await referenceRead()).reference_proof_status).toBe("legacy_inline_reference_verified");
+      await client.query("ALTER TABLE engine_v3_ad_decision_evaluations ADD COLUMN fixture_future_nullable text");
+      expect(await exactRead(referenceQuery)).toEqual(localInline);
+      await client.query("UPDATE engine_v3_ad_decision_evaluations SET decision_output_json=NULL,prior_hysteresis_json=NULL");
+      expect(await exactRead(referenceQuery)).toEqual(localInline);
+      expect((await referenceRead()).reference_proof_status).toBe("reference_only_verified");
+      await client.query("UPDATE engine_v3_ad_decision_evaluations SET created_at=created_at+interval '1 microsecond'");
+      expect(await referenceRead()).toMatchObject({decision_output_json:null,prior_hysteresis_json:null});
+    }finally{await client.query("ROLLBACK");}
+    expect(await exactRead(referenceQuery)).toEqual(original);
+  });
+
+  it("accepts actual engine-normalized explicit null blockers but not absent key or pair",async()=>{
+    const profile=makeAccountDecisionProfile({asOfDate:"2026-10-07",scope:{type:"account",id:"act_1"}});
+    const creativeInput=makeCreativeInput({purchases:12,purchaseValue:1000,roas:2,cpa:500/12,recent7dRoas:2});
+    const dataHealth=makeDataHealth();
+    const decision=decideCreative(creativeInput,profile,dataHealth);
+    const normalized=buildCanonicalEvaluationProvenance({
+      engineVersion:decision.engineVersion,accountProfile:profile,dataHealth,
+      flags:{businessId:profile.businessId,enabled:true,surfaceVisible:true,shadowOnly:false,presetOverride:null,
+        source:{enabled:"env",surfaceVisible:"env",shadowOnly:"env",presetOverride:null},envDefaults:{enabled:true,surfaceVisible:true,shadowOnly:false}},
+      scope:profile.scope,creativeInput,campaignContext:{mode:"automatic",source:"system_inferred",campaignId:creativeInput.campaignId,kind:"main",testDimension:null,contextTrust:"high",sourceRecordType:"engine_v3_campaign_context_daily",sourceRecordId:"owned-fixture",sourceAsOfDate:"2026-10-07",sourceUpdatedAt:"2026-10-07T02:00:00Z",sourceHash:"a".repeat(64)},
+      priorHysteresis:null,decision,rawLabel:decision.label,publishedLabel:decision.label,hysteresisSuppressed:false,evaluatedAt:"2026-10-07T03:00:00Z"
+    });
+    const output=normalized.decisionPayload.decision;
+    expect(output.blockers).toBeNull();
+    await client.query("UPDATE engine_v3_ad_decision_evaluations SET decision_output_json=$1::jsonb",[JSON.stringify(output)]);
+    expect(await workspaceBlockers()).toEqual([]);
+    await seedComponentReference();
+    await client.query("UPDATE engine_v3_ad_decision_evaluations SET decision_output_json=NULL,prior_hysteresis_json=NULL");
+    expect(await workspaceBlockers()).toEqual([]);
+    await client.query("DELETE FROM fixture_evaluation_original_binding");
+    await expect(workspaceBlockers()).rejects.toThrow("EXACT_COMPONENT_BLOCKERS_REQUIRED");
+    expect(()=>requireExperimentalComponentBlockers({})).toThrow("EXACT_COMPONENT_BLOCKERS_REQUIRED");
+    expect(()=>requireExperimentalPredicateBlockers(null,false)).toThrow("EXACT_COMPONENT_BLOCKERS_REQUIRED");
+  });
+
   it("keeps corrupt, missing and foreign pairs unavailable instead of inventing blockers", async () => {
     const blockers=[{predicate:"sample_incomplete",observed:1,threshold:5,status:"failed",severity:"warning",reason:"Thin sample"},
       {predicate:"authority_missing",observed:null,threshold:"required",status:"missing",severity:"warning",reason:"No authority"}];
@@ -245,6 +324,8 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
     await refused("DELETE FROM fixture_evaluation_original_binding");
     await refused("UPDATE engine_v3_ad_decision_evaluations SET creative_input_json=jsonb_build_object('tampered',true)");
     await refused("UPDATE fixture_evaluation_original_binding SET original_row_sha256=decode(repeat('00',32),'hex')");
+    await refused("UPDATE fixture_evaluation_original_binding SET original_schema_version='unknown'");
+    await refused("UPDATE engine_v3_ad_decision_evaluations SET created_at='infinity'");
     // An internally valid, same-business object is not the original Ad pair.
     await client.query("BEGIN");
     try {
@@ -262,7 +343,7 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
     expect(valid.decision_output_json).toEqual({ label: "keep", blockers });
     expect(requireExperimentalComponentBlockers(valid.decision_output_json)).toEqual(blockers);
     expect(await workspaceBlockers()).toEqual(blockers);
-    expect(()=>requireExperimentalPredicateBlockers(["bad"])).toThrow("EXACT_COMPONENT_BLOCKERS_REQUIRED");
+    expect(()=>requireExperimentalPredicateBlockers(["bad"],true)).toThrow("EXACT_COMPONENT_BLOCKERS_REQUIRED");
   });
 
   it("refuses same-business swapped actual Ad references and dual inline drift", async () => {
@@ -290,7 +371,7 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
     await client.query(`UPDATE engine_v3_ad_decision_evaluations SET decision_output_json=jsonb_set(decision_output_json,'{label}','"drift"') WHERE ad_id<>'other-ad'`);
     expect(await referenceRead()).toMatchObject({decision_output_json:null,prior_hysteresis_json:null});
     expect(()=>requireExperimentalComponentBlockers(null)).toThrow("EXACT_COMPONENT_BLOCKERS_REQUIRED");
-    expect(()=>requireExperimentalComponentBlockers({blockers:null})).toThrow("EXACT_COMPONENT_BLOCKERS_REQUIRED");
+    expect(()=>requireExperimentalComponentBlockers({blockers:null})).not.toThrow();
   });
 
   it("requires reference-first tenant erasure and keeps the identical foreign payload byte-for-byte", async () => {
@@ -305,7 +386,7 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
         FROM fixture_decision_component_object WHERE business_ref_id=$2::uuid`, [foreign, business]);
       await client.query(`INSERT INTO fixture_evaluation_component_ref
         SELECT gen_random_uuid(), business_ref_id, digest FROM fixture_decision_component_object`);
-      await client.query(`INSERT INTO fixture_evaluation_original_binding SELECT r.evaluation_id,r.business_ref_id,r.digest,sha256(convert_to(r.evaluation_id::text,'UTF8'))
+      await client.query(`INSERT INTO fixture_evaluation_original_binding SELECT r.evaluation_id,r.business_ref_id,r.digest,sha256(convert_to(r.evaluation_id::text,'UTF8')),'${NATIVE_DECISION_ORIGINAL_BINDING_VERSION}','${NATIVE_DECISION_ORIGINAL_SCHEMA_VERSION}'
         FROM fixture_evaluation_component_ref r WHERE NOT EXISTS (SELECT 1 FROM fixture_evaluation_original_binding b WHERE b.evaluation_id=r.evaluation_id)`);
       const foreignRows = async () => (await client.query(`SELECT to_jsonb(o)::text AS bytes, to_jsonb(r)::text AS reference,to_jsonb(b)::text AS binding
         FROM fixture_decision_component_object o INNER JOIN fixture_evaluation_component_ref r USING (business_ref_id,digest)
@@ -455,5 +536,30 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
     expect(allocations).toHaveLength(4);
     expect(Number((await client.query("SELECT count(*) FROM fixture_decision_component_object")).rows[0].count)).toBe(80);
     console.info(JSON.stringify({ allocations, rows: 960, referenceTotal, coexistenceTotal: original.total + referenceTotal }));
-  });
+    // Measure only the bound projection kernel at similar cardinality, not
+    // the complete production workspace query or a production latency SLO.
+    await client.query(`TRUNCATE fixture_decision_component_object, fixture_evaluation_component_ref, fixture_evaluation_original_binding;
+      INSERT INTO engine_v3_ad_decision_evaluations
+      SELECT r.* FROM engine_v3_ad_decision_evaluations e
+      CROSS JOIN fixture_footprint_inline i
+      CROSS JOIN LATERAL jsonb_populate_record(NULL::engine_v3_ad_decision_evaluations,
+        to_jsonb(e)||jsonb_build_object('id',i.id,'business_ref_id',i.tenant,'business_id',i.tenant::text,
+          'ad_id','owned-'||i.ad,'decision_entity_id','owned-'||i.ad,'creative_input_json',i.input,
+          'decision_output_json',i.output||'{"blockers":null}'::jsonb,'prior_hysteresis_json',i.prior)) r;
+      DELETE FROM engine_v3_ad_decision_evaluations WHERE ad_id='ad_1'`);
+    const inlineBatchSql="SELECT count(*) FILTER(WHERE decision_output_json ? 'blockers') n FROM engine_v3_ad_decision_evaluations";
+    const countInline=await client.query(inlineBatchSql);expect(Number(countInline.rows[0].n)).toBe(960);
+    const batchInline=await measureLocalMs(()=>client.query(inlineBatchSql),8);
+    await seedComponentReference();
+    await client.query("UPDATE engine_v3_ad_decision_evaluations SET decision_output_json=NULL,prior_hysteresis_json=NULL");
+    const joinStart=referenceQuery.indexOf("LEFT JOIN fixture_evaluation_component_ref");
+    const joinEnd=referenceQuery.indexOf("LEFT JOIN engine_v3_ad_decision_input_evidence",joinStart);
+    expect(joinStart).toBeGreaterThan(0);expect(joinEnd).toBeGreaterThan(joinStart);
+    const batchReferenceSql=`SELECT count(*) FILTER(WHERE resolved_pair.pair->'decision_output' ? 'blockers'
+      AND resolved_pair.reference_proof_status='reference_only_verified') n FROM engine_v3_ad_decision_evaluations evaluation
+      ${referenceQuery.slice(joinStart,joinEnd)}`;
+    const countReference=await client.query(batchReferenceSql);expect(Number(countReference.rows[0].n)).toBe(960);
+    const batchReference=await measureLocalMs(()=>client.query(batchReferenceSql),8);
+    console.info(JSON.stringify({batchRows:960,batchInline,batchReference,scope:"bound projection only, not production workspace"}));
+  },30000);
 });

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "7bbed75dce4b1f09db8d0c020836314dcab15e87a58feeec079ea798c0a50133",
+  "manifestHash": "51775c5607416d982baf401056d23bada35e1ec47ef71e3bb47c6eb29dff7627",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -272,7 +272,7 @@
     },
     {
       "path": "app/api/creatives/decision-engine-v3/evidence/route.db.test.ts",
-      "sha256": "cd2f1584292ac91ad26afe818d19c23cf46df9d29092c77f7923f7c25066efbe"
+      "sha256": "76cd8fa3c895498fed819ebdd054d31cb94c1a0e15a466717982863500f920f5"
     },
     {
       "path": "app/api/creatives/decision-engine-v3/evidence/route.test.ts",
@@ -1148,7 +1148,7 @@
     },
     {
       "path": "docs/architecture/native-decision-component-r1b-local.md",
-      "sha256": "d8ac1f6e1189659c9d9ec87ac1b50595443affd51fadfd8a0dd565a7dbb74a70"
+      "sha256": "7a3ef2f46d8ac67a2b62960ac9b6eca2bb13c11edbfeb1b30f2dab34375f8650"
     },
     {
       "path": "docs/architecture/native-evidence-archive-contract.md",
@@ -1184,7 +1184,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "337408861fa9f0940c2b2d88255ab36207dec55f450b6be69d5725a69cce73bb"
+      "sha256": "600e3743572df70f9304180fa31160f0d4747260e4bd15c3d92a5a3e41a4d3eb"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -1784,7 +1784,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/native-campaign-context-consumer-closure.test.ts",
-      "sha256": "0208abd2cb0f54517ac6123f3c26684b00676e38426cf991ed23ff414e725ac6"
+      "sha256": "bc41d612276ea89650c43746944bc208db0a9596c1f2e5d3defea7d149aa0fa6"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/native-campaign-context-storage.test.ts",
@@ -3976,7 +3976,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "b0daee478a20beb10ba6a37c263644e31a606633972c736f7fb2304d718d2938"
+      "sha256": "c82dd6121a8eccc571ea944c2b49a960c218ae41df3db484951641946d8b3ef3"
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -4032,7 +4032,7 @@
     },
     {
       "path": "scripts/experiments/native-decision-components-codec.ts",
-      "sha256": "0c7f5d2877e4d047c4206302b5d81ecbe1976b32992a64aa5ea5831d5fa98cca"
+      "sha256": "33bd94c9b49a742f24bcf0dbab332de971dcd49ab8282fab77a3ed207d942f16"
     },
     {
       "path": "scripts/experiments/run-native-decision-component-r1b-fixture.py",
@@ -4292,7 +4292,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "7279ca494c6ade802182737f0823df07cb30e4fd25f5980f1c238e6660ffcde0"
+      "sha256": "f74c888da0e18c3d93697142566bac72103512f0c3e3763259b0be39baf57a25"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4500,7 +4500,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "1f29b3857f07b43112f8e2cd5bacd1735f83caf2b79a0f0eb12ad0826bfb5c97"
+      "sha256": "ce77569f75b5c3961d8c025130c9ae13d94ba303034a0ea237aadcb5de260618"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

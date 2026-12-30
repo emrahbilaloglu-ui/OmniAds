@@ -528,7 +528,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "b0daee478a20beb10ba6a37c263644e31a606633972c736f7fb2304d718d2938",
+      "sha256": "c82dd6121a8eccc571ea944c2b49a960c218ae41df3db484951641946d8b3ef3",
       "bytes": 171065
     },
     {
@@ -852,5 +852,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "a4f9e3ceefb06ec6f44675c5fe4542332af811ec2729838a97e4ce5678c8874a"
+  "sourceInventorySha256": "deef6a23950cc700c5b437d0999dea30fca1d2e918acf1ba6c60781eb88ac7b3"
 }

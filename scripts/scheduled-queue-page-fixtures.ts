@@ -2,20 +2,29 @@
  * Called inside the ephemeral decision/launch seam transaction. Temporary
  * tables shadow only that session's queue/intent reads and disappear at commit.
  */
-import { readFileSync } from "node:fs";
+import { scheduledMetaAutomationPendingPageSql } from "@/lib/meta/budget-automation-scheduled";
 
 type Query = (text: string, params?: unknown[]) => Promise<Array<Record<string, unknown>>>;
+const ACTION_GATE = "ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED";
 
 export async function verifyScheduledQueuePageFixtures(query: Query): Promise<number> {
-  const source = readFileSync("lib/meta/budget-automation-scheduled.ts", "utf8");
-  const page = source.slice(source.indexOf("const pending = ("), source.indexOf("// An unread queue is unknown"));
-  const sql = page.match(/`([\s\S]*?)`,\s*\[/)?.[1];
-  if (!sql) throw new Error("Cannot locate the production scheduler pending-page query");
+  const previousGate = process.env[ACTION_GATE];
+  try {
+    delete process.env[ACTION_GATE];
+    return await verifyQueuePages(query);
+  } finally {
+    if (previousGate === undefined) delete process.env[ACTION_GATE];
+    else process.env[ACTION_GATE] = previousGate;
+  }
+}
 
+async function verifyQueuePages(query: Query): Promise<number> {
   await query(`CREATE TEMP TABLE meta_automation_proposals (
     id UUID, business_id UUID, provider_account_id TEXT, proposed_action TEXT,
     launch_intent_id UUID, scope_type TEXT, origin TEXT, rec_type TEXT,
-    status TEXT, expires_at TIMESTAMPTZ, created_at TIMESTAMPTZ
+    status TEXT, expires_at TIMESTAMPTZ, created_at TIMESTAMPTZ,
+    decision_label TEXT, scope_id TEXT, snapshot_date DATE, evidence_ref JSONB,
+    rec_id TEXT, engine_version TEXT, decision_key TEXT
   ) ON COMMIT DROP`);
   await query(`CREATE TEMP TABLE meta_launch_intents (
     id UUID, business_id UUID, activation_approval_json JSONB
@@ -40,16 +49,22 @@ export async function verifyScheduledQueuePageFixtures(query: Query): Promise<nu
     { n: 10, action: "pause", intent: null, scope: "ad", origin: "operator_action", rec: "native_ad_cut" },
   ];
   for (const row of fixtures) {
-    await query(`INSERT INTO pg_temp.meta_automation_proposals VALUES (
+    await query(`INSERT INTO pg_temp.meta_automation_proposals
+      (id, business_id, provider_account_id, proposed_action, launch_intent_id, scope_type,
+       origin, rec_type, status, expires_at, created_at) VALUES (
       $1, $2, $3, $4, $5, $6, $7, $8, 'pending', now() + interval '1 day',
       '2026-01-01'::timestamptz + $9::int * interval '1 second'
     )`, [id(row.n), business, account, row.action, row.intent, row.scope, row.origin, row.rec, row.n]);
   }
   await query(`INSERT INTO pg_temp.meta_automation_proposals
+    (id, business_id, provider_account_id, proposed_action, launch_intent_id, scope_type,
+     origin, rec_type, status, expires_at, created_at)
     SELECT $1, $2, provider_account_id, proposed_action, launch_intent_id,
            scope_type, origin, rec_type, status, expires_at, created_at
       FROM pg_temp.meta_automation_proposals WHERE id = $3`, [id(11), otherBusiness, id(7)]);
   await query(`INSERT INTO pg_temp.meta_automation_proposals
+    (id, business_id, provider_account_id, proposed_action, launch_intent_id, scope_type,
+     origin, rec_type, status, expires_at, created_at)
     SELECT $1, business_id, 'act_queue_2', proposed_action, launch_intent_id,
            scope_type, origin, rec_type, status, expires_at, created_at
       FROM pg_temp.meta_automation_proposals WHERE id = $2`, [id(12), id(7)]);
@@ -59,7 +74,7 @@ export async function verifyScheduledQueuePageFixtures(query: Query): Promise<nu
     label: string; pauseAuto: boolean; creativeAuto: boolean; activationGate?: boolean;
     blockNative?: boolean; actions?: string[]; limit?: number; businessId?: string; expected: number[];
   }) {
-    const actual = (await query(sql!, [
+    const actual = (await query(scheduledMetaAutomationPendingPageSql(), [
       input.businessId ?? business, account, input.limit ?? 100, input.actions ?? ["resume"],
       input.pauseAuto, input.creativeAuto && input.activationGate !== false, input.blockNative ?? false,
     ])).map((row) => row.id).sort();
@@ -82,6 +97,13 @@ export async function verifyScheduledQueuePageFixtures(query: Query): Promise<nu
   await assertPage({ label: "healthy native refresh retains its automatic pause", pauseAuto: true, creativeAuto: false, actions: ["pause", "budget"], expected: [6, 7, 8, 9, 10] });
   await assertPage({ label: "unaffected business still receives its native pause", businessId: otherBusiness, pauseAuto: true, creativeAuto: false, actions: ["pause"], expected: [11] });
   await assertPage({ label: "global native failure excludes native rows in another business", businessId: otherBusiness, pauseAuto: true, creativeAuto: false, blockNative: true, actions: ["pause"], expected: [] });
+  process.env[ACTION_GATE] = "true";
+  await query(`UPDATE pg_temp.meta_automation_proposals
+    SET decision_label = 'cut', scope_id = 'ad_fixture', snapshot_date = '2026-01-01',
+        evidence_ref = '{"snapshotId":"malformed"}'::jsonb WHERE id = $1`, [id(7)]);
+  await assertPage({ label: "armed publication gate preserves both unrelated resume families", pauseAuto: true, creativeAuto: true, expected: [1, 2, 3] });
+  await assertPage({ label: "armed publication gate leaves unverified engine ad proposals out", pauseAuto: true, creativeAuto: false, actions: ["pause", "budget"], expected: [6, 8, 10] });
+  await assertPage({ label: "malformed proof cannot take a bounded scheduler slot", pauseAuto: true, creativeAuto: false, actions: ["pause", "budget"], limit: 2, expected: [6, 8] });
   const pending = await query("SELECT count(*)::int AS rows FROM pg_temp.meta_automation_proposals WHERE status = 'pending'");
   if (pending[0]?.rows !== 12) throw new Error("Selector changed a pending proposal");
   return cases;

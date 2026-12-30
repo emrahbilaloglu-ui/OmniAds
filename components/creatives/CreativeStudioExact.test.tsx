@@ -192,6 +192,8 @@ describe("CreativeStudioExact canonical shared anatomy", () => {
   it.each([
     ["native_latest_account_manifest_incomplete_serving_last_successful_generation", "did not verify a complete generation"],
     ["native_engine_update_reconfirmation_pending", "prior-engine"],
+    ["native_publication_changed", "The selected Meta data changed"],
+    ["native_publication_unverified", "The selected Meta data used by these decisions could not be verified"],
   ] as const)("renders %s as historical review without inventing a failed run", (reason, text) => {
     const inventory = { status: "degraded", generation: { jobRunId: "old", asOfDate: "2026-09-26" },
       degradation: { reason, servedGeneration: { jobRunId: "old", asOfDate: "2026-09-26" },

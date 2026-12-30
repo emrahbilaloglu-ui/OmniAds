@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { gzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import * as db from "@/lib/db";
+import * as nativePublication from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import {
   NATIVE_DECISION_LAST_SUCCESS_MAX_AGE_DAYS,
   READ_NATIVE_DECISION_GENERATION_QUERY,
@@ -15,6 +16,7 @@ import {
   readMetaDecisionCampaignContextRows,
   readMetaDecisionsWorkspaceReadModel,
   readMetaNativeCanonicalDecisionInventory,
+  recheckMetaDecisionsWorkspacePublication,
   readNativeSnapshotRows,
   readMetaDecisionAdsetRoleRows,
   readValidatedMetaNativeDecisionGenerationBundle,
@@ -46,6 +48,7 @@ import {
   type MetaDecisionPipelineOperationalHealth,
 } from "@/lib/meta/decision-pipeline-health";
 import { isCampaignContextResolverAuthorityValidated } from "@/lib/creative-decision-engine/campaign-context/source";
+import { readMetaPreCapAdCandidates } from "@/lib/meta/decisions-pre-cap-ad-candidates";
 
 vi.mock("@/lib/db", () => {
   const getDb = vi.fn();
@@ -6394,6 +6397,146 @@ describe("D102 retained generation through the canonical inventory reader", () =
       expect(
         projectCanonicalNativeAdDecisionToBriefing({ decision: item })?.lane,
       ).toBe("action");
+    }
+  });
+
+  it.each([
+    ["full", "native_publication_unverified"],
+    ["scoped", "native_publication_changed"],
+    ["scoped", "native_publication_unavailable"],
+  ] as const)("serves the %s inventory for review when publication proof is %s", async (projection, refusal) => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", "true");
+    const verify = vi.spyOn(nativePublication, "verifyNativePublicationRead").mockResolvedValue(refusal);
+    try {
+      const rows = retainedRows();
+      mockNativeDb([nativeGenerationForRows(rows)], rows);
+      const inventory = await readInventory(projection === "scoped" ? { adIds: [rows[0]!.ad_id] } : {});
+      expect(inventory.status).toBe("available");
+      if (inventory.status !== "available") return;
+      expect(verify).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        businessId: "biz_1", providerAccountId: "act_1",
+        providerAccountRefId: inventory.generation.providerAccountRefId,
+        asOfDate: "2026-07-12", jobRunId: RETAINED_RUN_ID,
+      });
+      expect(inventory.generation.expectedAdCount).toBe(2);
+      expect(inventory.items).toHaveLength(projection === "scoped" ? 1 : 2);
+      expect(inventory.sourceDegradation).toEqual({
+        reason: refusal,
+        servedGeneration: { jobRunId: RETAINED_RUN_ID, asOfDate: "2026-07-12" },
+        latestTerminalRun: { jobRunId: RETAINED_RUN_ID, status: "success", asOfDate: "2026-07-12" },
+      });
+      for (const item of inventory.items) {
+        expect(item.sourceDecision).toMatchObject({ label: "cut", confidence: STALE_CONFIDENCE_CAP });
+        expect(item.classification).toMatchObject({
+          decisionState: "blocked", heldAction: "cut", buyerAction: null, executionAction: null,
+          resolution: { code: "refresh_decision_data" },
+        });
+        expect(item.sourceAuthority).toMatchObject({
+          actionEligible: false, authorizedAction: null, executionReadiness: "decision_not_authorized",
+          decisionFreshness: { status: "fresh" }, reviewOnlyReason: refusal,
+        });
+        expect(projectCanonicalNativeAdDecisionToBriefing({ decision: item })?.lane).not.toBe("action");
+      }
+    } finally {
+      verify.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("checks current publication after projecting the selected generation into workspace reads", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", "true");
+    const verify = vi.spyOn(nativePublication, "verifyNativePublicationRead");
+    try {
+      const rows = retainedRows();
+      const query = workspaceReadQuery({
+        generationRows: [nativeGenerationForRows(rows)], nativeRows: rows,
+        campaignContextRows: [campaignContextDbRow()], entityRoleDeclarationRows: [adsetDeclarationDbRow()],
+      });
+      let changed = false;
+      vi.mocked(db.getDb).mockReturnValue({
+        query: async (sql: string, params?: unknown[]) => {
+          const result = await query(sql, params);
+          if (sql.includes("FROM engine_v3_ad_decision_snapshots_daily snapshot")) changed = true;
+          return result;
+        },
+      } as never);
+      verify.mockImplementation(async () => changed ? "native_publication_changed" : null);
+      const model = await readMetaDecisionsWorkspaceReadModel({
+        businessId: "biz_1", providerAccountId: "act_1", generatedAt: SERVING_INSTANT,
+        adIds: rows.map((row) => row.ad_id),
+      });
+      expect(verify).toHaveBeenCalledTimes(1);
+      expect(model).toMatchObject({ status: "available", source: {
+        status: "unavailable", fallbackReason: "native_publication_changed",
+        degraded: { servedGeneration: { jobRunId: RETAINED_RUN_ID } },
+      } });
+      expect(model.queue.adCandidates?.stateCounts).toMatchObject({
+        act: { preCapCount: 0, selectedCount: 0 }, blocked: { preCapCount: 2, selectedCount: 2 },
+      });
+      expect(buildMetaDecisionPipelineHealth({
+        decisionReadModel: model,
+        operational: healthyOperationalPipeline(),
+        now: new Date(SERVING_INSTANT),
+      }).executionReady).toBe(false);
+    } finally {
+      verify.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps the publication gate off by default and preserves stale authority after a verified match", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", undefined);
+    const verify = vi.spyOn(nativePublication, "verifyNativePublicationRead").mockResolvedValue(null);
+    try {
+      const rows = retainedRows();
+      mockNativeDb([nativeGenerationForRows(rows)], rows);
+      const read = () => readMetaNativeCanonicalDecisionInventory({
+        businessId: "biz_1", providerAccountId: "act_1", generatedAt: "2026-07-13T12:00:00.000Z",
+      });
+      const disabled = await read();
+      expect(verify).not.toHaveBeenCalled();
+      vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", "true");
+      expect(await read()).toEqual(disabled);
+      expect(verify).toHaveBeenCalledTimes(1);
+      expect(disabled.items[0]?.sourceAuthority?.decisionFreshness?.status).toBe("stale");
+    } finally {
+      verify.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("rechecks a warm workspace model without changing the cached authority or dropping exact Ad identities", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", "true");
+    const verify = vi.spyOn(nativePublication, "verifyNativePublicationRead")
+      .mockResolvedValueOnce(null).mockResolvedValue("native_publication_changed");
+    try {
+      const rows = retainedRows();
+      mockNativeDb([nativeGenerationForRows(rows)], rows);
+      const model = await readMetaDecisionsWorkspaceReadModel({
+        businessId: "biz_1", providerAccountId: "act_1", generatedAt: SERVING_INSTANT, adCandidateLimit: 1,
+      });
+      const cachedAuthority = structuredClone(model.queue.adCandidates?.items[0]?.sourceAuthority);
+      const preCap = structuredClone(readMetaPreCapAdCandidates(model));
+      expect(cachedAuthority?.actionEligible).toBe(true);
+
+      const reviewed = await recheckMetaDecisionsWorkspacePublication(model);
+      expect(reviewed).not.toBe(model);
+      expect(model.source.status).toBe("available");
+      expect(model.queue.adCandidates?.items[0]?.sourceAuthority).toEqual(cachedAuthority);
+      expect(readMetaPreCapAdCandidates(model)).toEqual(preCap);
+      const universe = Symbol.for("adsecute.meta.decisions.canonical-ad-universe");
+      expect(Reflect.get(reviewed, universe)).toEqual(new Set(rows.map((row) => row.ad_id)));
+      expect(reviewed.queue.adCandidates?.items).toHaveLength(1);
+      expect(readMetaPreCapAdCandidates(reviewed)).toEqual(Array.from({ length: 2 }, () => expect.objectContaining({
+        classification: expect.objectContaining({ decisionState: "blocked" }),
+        sourceAuthority: expect.objectContaining({ actionEligible: false, authorizedAction: null }),
+      })));
+      expect(reviewed.source.fallbackReason).toBe("native_publication_changed");
+      expect(await recheckMetaDecisionsWorkspacePublication(reviewed)).toBe(reviewed);
+      expect(verify).toHaveBeenCalledTimes(2);
+    } finally {
+      verify.mockRestore();
+      vi.unstubAllEnvs();
     }
   });
 

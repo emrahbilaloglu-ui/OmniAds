@@ -209,6 +209,24 @@ describe("decision-bound preflight", () => {
     ).toBe("/api/meta/adsets/[adsetId]/apply-bid");
   });
 
+  it("withholds legacy entity-only Ad status descriptors when publication proof is required", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED", "true");
+    try {
+      for (const action of ["pause", "resume"]) {
+        const response = await POST(bound({ action }));
+        expect(response.status).toBe(409);
+        const body = await response.json();
+        expect(body.error).toBe("native_publication_unverified");
+        expect(body.dispatch).toBeUndefined();
+      }
+      expect(query).not.toHaveBeenCalled();
+      const campaign = await POST(bound({ decisionKey: "campaign:c-1", action: "resume" }));
+      expect((await campaign.json()).endpoint).toBe("/api/meta/campaigns/[campaignId]/resume");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("issues the exact body the real handler requires, not a generic one", async () => {
     const body = await (await POST(bound())).json();
     expect(body.dispatch.path).toBe("/api/meta/ads/ad-1/pause");

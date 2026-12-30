@@ -723,6 +723,7 @@ interface OsAdsBlock {
 }
 
 interface WorkspacePayload {
+  system: { pipelineHealth: { executionReady: boolean } };
   decisionReadModel: {
     status: string;
     source?: {
@@ -1335,6 +1336,23 @@ describe.skipIf(!SEAM)(
       expect(second.payload.os.ads.items.length).toBe(
         META_DECISIONS_AD_CANDIDATE_LIMIT,
       );
+
+      // The job predates publication receipts and the fixture has no current
+      // publication proof. Its unchanged marker must never serve cached authority.
+      const previousGate = process.env.ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED;
+      vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", "true");
+      try {
+        const enforced = await workspaceGet();
+        expect(enforced.status).toBe(200);
+        expect(enforced.payload.decisionReadModel.source).toMatchObject({
+          status: "unavailable",
+          fallbackReason: "native_publication_unavailable",
+          generation: { jobRunId: second.payload.decisionReadModel.source?.generation?.jobRunId },
+        });
+        expect(enforced.payload.system.pipelineHealth.executionReady).toBe(false);
+      } finally {
+        vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED", previousGate);
+      }
     }, 120_000);
 
     it("invalidates a cached envelope when its native job fails, then serves a new generation", async () => {

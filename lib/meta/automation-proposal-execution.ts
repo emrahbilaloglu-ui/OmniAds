@@ -74,6 +74,8 @@ import type {
   MetaAutomationProposalReceipt,
 } from "@/lib/meta/automation-proposals";
 import { handleMetaAdStatusAction } from "@/lib/meta/ads-action-routes";
+import { nativePublicationActionGateEnabled } from "@/lib/creative-decision-engine/jobs/native-publication-authority";
+import { decisionOriginRequestForProposal, expectedNativePublicationForProposal } from "@/lib/meta/decision-origin-ad-proposal";
 import { bidStrategyFamily } from "@/lib/meta/bid-sizing-policy";
 import { metaBidAmountDirectionForRecommendationType } from "@/lib/meta/bid-intent-contract";
 import { buildDispatchDescriptor } from "@/lib/zero-base/meta/dispatch-contract";
@@ -692,6 +694,24 @@ export async function executeMetaAutomationProposal(input: {
     };
   }
 
+  const requireNativePublication = nativePublicationActionGateEnabled() &&
+    proposal.origin === "engine_decision" && proposal.scopeType === "ad";
+  const nativeRequest = requireNativePublication
+    ? decisionOriginRequestForProposal(proposal, input.dryRunOnly) : null;
+  const expectedNativePublication = requireNativePublication
+    ? expectedNativePublicationForProposal(proposal) : null;
+  if (requireNativePublication && (nativeRequest?.businessId !== input.businessId || !expectedNativePublication)) {
+    const result = withheldResult({ reason: "native_publication_unverified", dryRunOnly: input.dryRunOnly, dispatchedAt, receiptKey });
+    return {
+      ...result,
+      receipt: { ...result.receipt, httpStatus: 409, response: {
+        error: { code: "native_publication_unverified", message: "The proposal has no verified Meta publication lineage." },
+        providerWriteAttempted: false,
+        retryAllowed: false,
+      } },
+    };
+  }
+
   /*
     The creative identity an ad write must present.
 
@@ -733,7 +753,7 @@ export async function executeMetaAutomationProposal(input: {
     };
   }
 
-  const body = {
+  const body = nativeRequest ? { actionOrigin: "native_decision_v1", ...nativeRequest } : {
     ...built.descriptor.body,
     // Lineage of the *evidence*, not of the authority. See the module note.
     ...(proposal.recId ? { recId: proposal.recId } : {}),
@@ -783,7 +803,8 @@ export async function executeMetaAutomationProposal(input: {
           forwarded,
           { params: Promise.resolve({ adId: proposal.scopeId }) },
           proposal.proposedAction,
-          { beforeMutationAttempt: beforeProviderMutation },
+          { beforeMutationAttempt: beforeProviderMutation,
+            ...(expectedNativePublication ? { expectedNativePublication } : {}) },
         )
       : proposal.proposedAction === "pause"
         ? await handleMetaEntityPauseAction(forwarded, context, {

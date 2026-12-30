@@ -11,8 +11,8 @@
     {
       "path": "app/api/creatives/decision-engine-v3/evidence/route.ts",
       "role": "serving-and-history",
-      "sha256": "af192d98516a9940440d43631b0585b773fe967f99d252ab70d63f1797368395",
-      "retention": "Keep every retained snapshot and its complete evaluation/context lineage across all dates, epochs and current winners; latest/episode/history/freshness access remains available. D177 applies private no-store uniformly to every returned response, including normal current and refused reads. Original reader selection, lineage SQL, row hashes, historical/current authority and status/body/Retry-After are unchanged; route regression tests cover their preservation. D180 uses the existing exact-Ad subset reader with full original account-manifest validation; absent ungenerated Ads remain 404, missing manifest members still refuse. Persisted lineage/hash and explicit historical/current authority are unchanged. D192 adds request-local phase timing and slow-read pool/counter diagnostics only. Persisted SQL/hash/identity functions, semantic call arguments, current/historical status/body/Retry-After and private no-store remain unchanged. No JIT policy or provider authority change; the earlier 51s exact cause remains unknown."
+      "sha256": "80db4a07a8aa1897519ef34231c563f6819e66d1350e2a62d9a5b2249fd0fd65",
+      "retention": "Keep every retained snapshot and its complete evaluation/context lineage across all dates, epochs and current winners; latest/episode/history/freshness access remains available. D177 applies private no-store uniformly to every returned response, including normal current and refused reads. Original reader selection, lineage SQL, row hashes, historical/current authority and status/body/Retry-After are unchanged; route regression tests cover their preservation. D180 uses the existing exact-Ad subset reader with full original account-manifest validation; absent ungenerated Ads remain 404, missing manifest members still refuse. Persisted lineage/hash and explicit historical/current authority are unchanged. D192 adds request-local phase timing and slow-read pool/counter diagnostics only. Persisted SQL/hash/identity functions, semantic call arguments, current/historical status/body/Retry-After and private no-store remain unchanged. No JIT policy or provider authority change; the earlier 51s exact cause remains unknown. The opt-in current publication check keeps the exact clicked snapshot/evaluation and physical account, and refuses after a stale or invalid source recheck. Historical archive proofs keep their own contract."
     },
     {
       "path": "app/api/meta/creative-thumbnail/route.ts",
@@ -23,8 +23,8 @@
     {
       "path": "app/api/meta/decisions-workspace/route.ts",
       "role": "serving-and-history",
-      "sha256": "031435bf0fc4f59f6faa52a862cd7fc0f521b47a7dd93845da40ea914a21a37b",
-      "retention": "Keep every retained snapshot and its complete evaluation/context lineage across all dates, epochs and current winners; latest/episode/history/freshness access remains available. D180 bounds date lookup to retained IDs with exact canonical UUID/text business ownership before the unchanged cross-account ambiguity exclusion and native/legacy/job maximum date. All retained rows remain; contradictory ownership cannot set a current date. No native generation selection, hash, epoch or provider authority change. D182 starts the same authorised metric upstream reads alongside independent retained decision-date resolution, preserving exact metric params/cache keys, account/current-Ad/generation/role/commercial/governance checks and failure responses. Native SQL, generation date/identity, hashes, epochs and historical authority are unchanged. D183 wraps the unchanged bounded GET graph in the existing request-local JIT scope. All queries, original lineage, account/date checks, hashes, complete manifests and historical/current authority remain unchanged. D184 restricts legacy date membership to this business's dates at/after the original native/job maximum, retaining newer/equal legacy dates, no-native fallback and all historical account ambiguity. This changes no original MAX result or serving/execution authority. D185 starts the same authorised current-Ad inventory read before independent retained-date resolution. Canonical selection still awaits both date and complete inventory; source queries, cache identities/TTLs, scope/manifest/lineage/authority and historical readers remain unchanged. Only current_ads timing now measures its own actual start. D186 changes only the digest anomaly predicate to the nullable-text-equivalent indexed kind equality; all other workspace bytes and serving/historical authority remain unchanged. D190 keeps every original generation/manifest/lineage/authority boundary and currency row, uses existing ad/date point lookup only for <=120 explicit Ad ids with original full batch otherwise, and starts the same assigned-account context earlier. Owned actual SQL verifies scope/null/cutoff/120-121 parity; no history removal or current authority change. D195 adds only a request-local observation scope for the unchanged physical-account timezone SELECT; independent date/surface verification, native generation/manifest/lineage, source clocks and all current/historical authority remain. No cross-request cache or writer reuse. D196 adds optional scalar native serving timings only; SQL/arguments/order/manifests/lineage/cache and current/historical authority remain unchanged. Diagnostic failures never replace source failures or decision values."
+      "sha256": "90740e6ddb5a34350bb367782eb4c65644110271f599c2b49db0a6b10baf6f4f",
+      "retention": "Keep every retained snapshot and its complete evaluation/context lineage across all dates, epochs and current winners; latest/episode/history/freshness access remains available. D180 bounds date lookup to retained IDs with exact canonical UUID/text business ownership before the unchanged cross-account ambiguity exclusion and native/legacy/job maximum date. All retained rows remain; contradictory ownership cannot set a current date. No native generation selection, hash, epoch or provider authority change. D182 starts the same authorised metric upstream reads alongside independent retained decision-date resolution, preserving exact metric params/cache keys, account/current-Ad/generation/role/commercial/governance checks and failure responses. Native SQL, generation date/identity, hashes, epochs and historical authority are unchanged. D183 wraps the unchanged bounded GET graph in the existing request-local JIT scope. All queries, original lineage, account/date checks, hashes, complete manifests and historical/current authority remain unchanged. D184 restricts legacy date membership to this business's dates at/after the original native/job maximum, retaining newer/equal legacy dates, no-native fallback and all historical account ambiguity. This changes no original MAX result or serving/execution authority. D185 starts the same authorised current-Ad inventory read before independent retained-date resolution. Canonical selection still awaits both date and complete inventory; source queries, cache identities/TTLs, scope/manifest/lineage/authority and historical readers remain unchanged. Only current_ads timing now measures its own actual start. D186 changes only the digest anomaly predicate to the nullable-text-equivalent indexed kind equality; all other workspace bytes and serving/historical authority remain unchanged. D190 keeps every original generation/manifest/lineage/authority boundary and currency row, uses existing ad/date point lookup only for <=120 explicit Ad ids with original full batch otherwise, and starts the same assigned-account context earlier. Owned actual SQL verifies scope/null/cutoff/120-121 parity; no history removal or current authority change. D195 adds only a request-local observation scope for the unchanged physical-account timezone SELECT; independent date/surface verification, native generation/manifest/lineage, source clocks and all current/historical authority remain. No cross-request cache or writer reuse. D196 adds optional scalar native serving timings only; SQL/arguments/order/manifests/lineage/cache and current/historical authority remain unchanged. Diagnostic failures never replace source failures or decision values. The opt-in publication read gate bypasses authority-bearing cache entries and verifies the selected generation after request fan-out."
     },
     {
       "path": "lib/business-archive-erasure.ts",
@@ -89,8 +89,8 @@
     {
       "path": "lib/creative-decision-engine/jobs/ad-decisions-job.ts",
       "role": "immutable-writer",
-      "sha256": "3d57f556719baf8b928ec6399c6315774bfce787bbcd95158e470e85524864d0",
-      "retention": "Write original immutable generation identity; do not normalize clocks/epoch, mutate old rows, or grant provider authority."
+      "sha256": "7dbf3898f3d3b870afcc76a52e747337fbb50aa0a5f530bf25ccb7b44f7c4a97",
+      "retention": "Write original immutable generation identity; do not normalize clocks/epoch, mutate old rows, or grant provider authority. The default-off publication observation is terminal job metadata only. Exact evaluation lineage, selection, writes, reuse, pruning and eligibility preserve their contract."
     },
     {
       "path": "lib/creative-decision-engine/jobs/ad-operator-response-job.ts",
@@ -103,6 +103,12 @@
       "role": "original-generation-and-reuse",
       "sha256": "1261dc1adcc888063cd31e13cca75ad040358f2a1f1ff3ae6c6816766dd106ef",
       "retention": "Keep original immutable successful generation and all referencing receipts/ticks; never substitute a reuse-attempt job for original members."
+    },
+    {
+      "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
+      "role": "serving-and-history",
+      "sha256": "2bd9d2f38d71bc8b673fc5342ae6031bc7a36ee588544bcbec89885d2634a7b8",
+      "retention": "Opt-in read-only check on exact account, current job and all scoped snapshot owners against the immutable calibration receipt in the current publication snapshot. Preserve every retained row and historical lineage. The action gate uses the same typed SQL proof for the exact clicked lineage and a fresh Read Committed statement. This check establishes no new decision, archive or removal authority."
     },
     {
       "path": "lib/creative-decision-engine/native-archive-pin-census.ts",
@@ -167,8 +173,8 @@
     {
       "path": "lib/meta/ads-action-log.ts",
       "role": "operator-lineage",
-      "sha256": "1ba6c4c9cf955f2dbadd4282d8005551d10a830454c16b26b299f14c7bfa7006",
-      "retention": "Keep typed action/snapshot/evaluation and workflow/proposal/launch identity including terminal audits; unknown non-FK identity refuses."
+      "sha256": "5bde6919c00103214de449e9c4d24c37f6f2e48aed661ab4879f5396d980f0cd",
+      "retention": "Keep typed action/snapshot/evaluation and workflow/proposal/launch identity including terminal audits; unknown non-FK identity refuses. The opt-in pending claim compares publication and the original clicked tuple in the same statement. Prior immutable audit rows and idempotent replays retain their original meaning."
     },
     {
       "path": "lib/meta/assigned-account-states.ts",
@@ -179,8 +185,8 @@
     {
       "path": "lib/meta/automation-proposals.ts",
       "role": "operator-lineage",
-      "sha256": "d4b86ed7f8a443b7a009e40f3c8b08affae269df85948433caba9f4cba0b63d2",
-      "retention": "Keep typed action/snapshot/evaluation and workflow/proposal/launch identity including terminal audits; unknown non-FK identity refuses."
+      "sha256": "b2b07822c9a1bb65e1f2b11d53156c452522a19f12cdcfa5933c38b8bb43bc8a",
+      "retention": "Keep typed action/snapshot/evaluation and workflow/proposal/launch identity including terminal audits; unknown non-FK identity refuses. Native Ad Cut projection, listing, withdrawal and claims check exact original publication lineage when enabled. Proposal history and other origin types retain their existing contracts."
     },
     {
       "path": "lib/meta/campaign-label-guard.ts",
@@ -197,14 +203,14 @@
     {
       "path": "lib/meta/decisions-workspace-contract.ts",
       "role": "provenance-only",
-      "sha256": "e326ca1e9d9639cbc1ed26a0d9a83e4e656128b98243f0b3c255e29789339e5b",
-      "retention": "Source provenance declaration, not a production SQL closure proof; changes require selection/retention review."
+      "sha256": "b974557a42013646df02ddaab124d439ad1cf875c67ce0d2ea288edbd3132e35",
+      "retention": "Source provenance declaration, not a production SQL closure proof; changes require selection/retention review. Typed publication refusals can carry the selected generation for review with its original evidence."
     },
     {
       "path": "lib/meta/decisions-workspace-read-model.ts",
       "role": "serving-and-history",
-      "sha256": "e4864fa3c3973f171ff49f714ed67a2dc187b4931d891de32c7266ffdf42eba7",
-      "retention": "Keep every retained snapshot and its complete evaluation/context lineage across all dates, epochs and current winners; latest/episode/history/freshness access remains available. D190 keeps every original generation/manifest/lineage/authority boundary and currency row, uses existing ad/date point lookup only for <=120 explicit Ad ids with original full batch otherwise, and starts the same assigned-account context earlier. Owned actual SQL verifies scope/null/cutoff/120-121 parity; no history removal or current authority change. D196 adds optional scalar native serving timings only; SQL/arguments/order/manifests/lineage/cache and current/historical authority remain unchanged. Diagnostic failures never replace source failures or decision values."
+      "sha256": "2e2b94febf663215b8d12b20d178946c1a31772a953bbf6ffe7e185a2eec1921",
+      "retention": "Keep every retained snapshot and its complete evaluation/context lineage across all dates, epochs and current winners; latest/episode/history/freshness access remains available. D190 keeps every original generation/manifest/lineage/authority boundary and currency row, uses existing ad/date point lookup only for <=120 explicit Ad ids with original full batch otherwise, and starts the same assigned-account context earlier. Owned actual SQL verifies scope/null/cutoff/120-121 parity; no history removal or current authority change. D196 adds optional scalar native serving timings only; SQL/arguments/order/manifests/lineage/cache and current/historical authority remain unchanged. Diagnostic failures never replace source failures or decision values. The opt-in publication read gate retains the original generation identity and strips unverified authority in full, subset and late workspace projections."
     },
     {
       "path": "lib/meta/native-config-action-authority.ts",
@@ -329,8 +335,8 @@
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
       "role": "owned-fixture",
-      "sha256": "9213d25d48511959fb86c2b0bee8a83b9340dda6bef6ccd1ec6987350076004b",
-      "retention": "D174 registers all nine actual migrated archive-erasure cases, including durable multi-page tenant cleanup and exact orphan/shared/foreign-byte preservation. Other suites, physical gates, expected counts and rollback proofs remain unchanged. D175 marker regression sets and clears COMMENT only on the owned ephemeral database and calls the shipped shared-object marker reader. No retained-table selection, row mutations, pins, expected test counts or retention policy changed. D178: exact erasure-suite count is68 including the new application-level raw owner/alias erasure test; every prior negative and historical test remains required. D182 requires all six real JIT-scope seam tests, including the separately compiled scope over the cached executor; no test omission or production behavior change. The migrated PostgreSQL suite now includes the backup receipt, restricted role, pending restoration and permanent cascade scenario."
+      "sha256": "56c723acafb562224318aecc9664267df7459874ef0438c34ccdb362e5390264",
+      "retention": "D174 registers all nine actual migrated archive-erasure cases, including durable multi-page tenant cleanup and exact orphan/shared/foreign-byte preservation. Other suites, physical gates, expected counts and rollback proofs remain unchanged. D175 marker regression sets and clears COMMENT only on the owned ephemeral database and calls the shipped shared-object marker reader. No retained-table selection, row mutations, pins, expected test counts or retention policy changed. D178: exact erasure-suite count is68 including the new application-level raw owner/alias erasure test; every prior negative and historical test remains required. D182 requires all six real JIT-scope seam tests, including the separately compiled scope over the cached executor; no test omission or production behavior change. The migrated PostgreSQL suite now includes the backup receipt, restricted role, pending restoration and permanent cascade scenario. The additional owned PostgreSQL publication seam runs against the normal deploy migrations and tests existing source history readback and calibration receipt matching."
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -415,6 +421,24 @@
       "role": "owned-fixture",
       "sha256": "e2ab6c375e45cf41b88212ecc446df8b7f0a47e45c216514a237182cee5437d2",
       "retention": "Owned public/isolated fixture only; not live consumer completeness."
+    },
+    {
+      "path": "scripts/native-publication-authority-seam.ts",
+      "role": "owned-fixture",
+      "sha256": "3820649ab5c50d17fc13ad039c50f44b602a944539085759cd004e57b674e61b",
+      "retention": "Migrated owned PostgreSQL fixtures exercise selected snapshot and calibration ownership, complete closed publication coverage and concurrently changed observations. The owned PostgreSQL test exercises concurrent publication, atomic claim/withdraw predicates and the real manual and automation entry points."
+    },
+    {
+      "path": "scripts/native-publication-automation-seam.ts",
+      "role": "owned-fixture",
+      "sha256": "d7d63243438928dfbd87d31159a542dbdde76bef9f6914e470fd314983eec3ed",
+      "retention": "Owned migrated PostgreSQL fixture for the actual native proposal queue, projection, claim, withdrawal and concurrent source commits. Test data only."
+    },
+    {
+      "path": "scripts/native-publication-manual-claim-seam.ts",
+      "role": "owned-fixture",
+      "sha256": "fad393c3a63da67ed0b5d3b48196fd8ba6846adb5bff8c5f857be1450c679744",
+      "retention": "Owned migrated PostgreSQL fixture for the actual pending decision-origin audit insertion, idempotent conflict and typed publication refusal. Test data only."
     },
     {
       "path": "scripts/native-reference-archive-seam.ts",
@@ -507,5 +531,5 @@
       "retention": "Preserve declared original date/account/job/tenant selections; operator source hash is not proof of live or transitive closure."
     }
   ],
-  "sourceInventorySha256": "31b7106c5866a1c593d01234568455dcfb4c2e64fb8b007e923f3b6fe38139e2"
+  "sourceInventorySha256": "f7057dc71cec4c41fa7e0a12367a0b57044f42e0c6a314e5df7570011c719e4b"
 }

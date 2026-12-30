@@ -85,7 +85,10 @@ describe.runIf(SEAM)("native evidence route SQL on real PostgreSQL", () => {
     expect((await client.query(query!, args)).rows[0].campaign_context_json).toBeNull();
   });
   it("refuses foreign identity, wrong hashes and missing context lineage", async () => {
-    for (const [index, value] of [[0, foreign], [1, "act_foreign"], [3, "ad_foreign"], [9, "c".repeat(64)], [10, "d".repeat(64)]] as const) {
+    for (const [index, value] of [
+      [0, foreign], [1, "act_foreign"], [2, foreign], [3, "ad_foreign"],
+      [4, foreign], [5, foreign], [6, foreign], [9, "c".repeat(64)], [10, "d".repeat(64)],
+    ] as const) {
       const changed = [...args]; changed[index] = value;
       expect((await client.query(query!, changed)).rows).toEqual([]);
     }

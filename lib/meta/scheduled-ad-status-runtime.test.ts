@@ -121,6 +121,7 @@ async function run(overrides: Partial<MetaAutomationProposal> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
   vi.mocked(writeGuard.readMetaWritePosture).mockResolvedValue(
     { blocked: false, rehearsal: false } as never,
   );
@@ -185,6 +186,49 @@ describe("the request is rebuilt from the decision, never invented", () => {
 });
 
 describe("it runs the decision-origin lifecycle, not the status one", () => {
+  it("carries the claimed exact publication to the scheduled adapter and terminalizes drift without an attempt", async () => {
+    vi.stubEnv("ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED", "true");
+    const expected = {
+      providerAccountRefId: "77777777-7777-4777-8777-777777777777",
+      jobRunId: "88888888-8888-4888-8888-888888888888",
+      inputHash: "f".repeat(64),
+    };
+    const scope = {
+      ...expected,
+      asOfDate: EVIDENCE.snapshotDate,
+      businessId: BUSINESS,
+      providerAccountId: ACCOUNT,
+      adId: AD,
+      snapshotId: SNAPSHOT,
+      evaluationId: EVALUATION,
+      decisionHash: EVIDENCE.decisionHash,
+    };
+    vi.mocked(preflight.runServerDecisionOriginAdActionPreflight).mockResolvedValueOnce({
+      shouldMutate: true, blockers: [], errorCode: null, publicationActionScope: scope,
+    } as never);
+    vi.mocked(adsWrite.pauseAd).mockResolvedValueOnce({
+      ok: false,
+      httpStatus: 409,
+      providerMutationAttempted: false,
+      error: { code: "native_publication_changed", message: "Selected publication changed." },
+      responsePayload: { native_publication_pre_provider_abort: { provider_mutation_attempted: false } },
+    });
+
+    const result = await run({ origin: "engine_decision", recType: "native_ad_cut", decisionLabel: "cut",
+      evidenceRef: { ...EVIDENCE, ...expected } });
+
+    expect(adsWrite.pauseAd).toHaveBeenCalledWith(expect.any(Object), AD, expect.objectContaining({
+      nativePublication: { scope, expected, request: expect.objectContaining({ snapshotId: SNAPSHOT, evaluationId: EVALUATION }) },
+    }));
+    expect(log.completeDecisionOriginMetaAdsActionLog).toHaveBeenCalledWith(expect.objectContaining({
+      id: "log-ad-1", status: "failure", errorCode: "native_publication_changed",
+    }));
+    expect(result).toMatchObject({ ok: false, reconcile: false, receipt: {
+      httpStatus: 409, providerMutationAttempted: false,
+      response: { error: { code: "native_publication_changed" }, retryAllowed: false },
+    } });
+  });
+
   it("claims, preflights, writes and terminalises through the decision path", async () => {
     const result = await run();
 

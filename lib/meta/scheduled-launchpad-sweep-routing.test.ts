@@ -16,6 +16,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const sweep = readFileSync("lib/meta/budget-automation-scheduled.ts", "utf8");
+const pendingSql = sweep.slice(
+  sweep.indexOf("export function scheduledMetaAutomationPendingPageSql("),
+  sweep.indexOf("export async function runMetaBudgetAutomationSweepIfDue("),
+);
 
 describe("an activation row can never reach a status runtime", () => {
   it("routes on the ROW's lineage before either grain test", () => {
@@ -67,16 +71,12 @@ describe("ineligible rows are kept OUT of the page, not withheld after the claim
       dispatch; this keeps the unapproved row from being claimed and destroyed
       before an operator ever sees it.
     */
-    const pending = sweep.slice(
-      sweep.indexOf("const pending = ("),
-      sweep.indexOf("// An unread queue is unknown"),
-    );
-    expect(pending).toContain("i.activation_approval_json IS NOT NULL");
-    expect(pending).toContain("launch_intent_id IS NULL");
-    expect(pending).toContain("proposed_action <> 'resume'");
+    expect(pendingSql).toContain("i.activation_approval_json IS NOT NULL");
+    expect(pendingSql).toContain("launch_intent_id IS NULL");
+    expect(pendingSql).toContain("proposed_action <> 'resume'");
     // Still scoped to this business, so one workspace's approval can never
     // admit another's row.
-    expect(pending).toContain(
+    expect(pendingSql).toContain(
       "i.business_id = meta_automation_proposals.business_id",
     );
   });
@@ -94,8 +94,9 @@ describe("ineligible rows are kept OUT of the page, not withheld after the claim
 
   it("binds each resume family and the activation gate before the queue page limit", () => {
     const pending = sweep.slice(sweep.indexOf("const pending = ("), sweep.indexOf("// An unread queue is unknown"));
-    expect(pending).toContain("launch_intent_id IS NULL AND $5::boolean");
-    expect(pending).toContain("launch_intent_id IS NOT NULL AND $6::boolean");
+    expect(pending).toContain("scheduledMetaAutomationPendingPageSql()");
+    expect(pendingSql).toContain("launch_intent_id IS NULL AND $5::boolean");
+    expect(pendingSql).toContain("launch_intent_id IS NOT NULL AND $6::boolean");
     expect(pending).toContain('modes.pause === "auto",');
     expect(pending).toContain('modes.creative === "auto" && launchpadActivationOpen,');
     expect(sweep).toContain('missingSteps(writeFamily("launchpad_activation")).length === 0');
@@ -103,10 +104,10 @@ describe("ineligible rows are kept OUT of the page, not withheld after the claim
 
   it("excludes only failed native projections, including a NULL-safe recommendation discriminator", () => {
     const pending = sweep.slice(sweep.indexOf("const pending = ("), sweep.indexOf("// An unread queue is unknown"));
-    expect(pending).toContain("AND origin = 'engine_decision'");
-    expect(pending).toContain("AND rec_type IS NOT DISTINCT FROM 'native_ad_cut'");
-    expect(pending).toContain("AND scope_type = 'ad'");
-    expect(pending).toContain("AND proposed_action = 'pause'");
+    expect(pendingSql).toContain("AND origin = 'engine_decision'");
+    expect(pendingSql).toContain("AND rec_type IS NOT DISTINCT FROM 'native_ad_cut'");
+    expect(pendingSql).toContain("AND scope_type = 'ad'");
+    expect(pendingSql).toContain("AND proposed_action = 'pause'");
     expect(pending).toContain("excludeNativeAdPauses]");
     expect(sweep).toContain("options.blockedNativeAdBusinessIds?.includes(row.business_id)");
   });

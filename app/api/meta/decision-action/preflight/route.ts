@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBusinessAccess } from "@/lib/access";
 import { rejectIfMetaOperatorDemoWrite } from "@/app/api/meta/demo-write-authority";
 import { getDb } from "@/lib/db";
+import { nativePublicationActionGateEnabled } from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import {
   runGuardedActionPreflight,
@@ -118,6 +119,14 @@ async function decisionBoundPreflight(
   // cannot be prepared, let alone dispatched.
   const endpoint = endpointFor(parsed.grain, action);
   if (!endpoint) return refuse("unsupported_action", 422);
+  if (parsed.grain === "ad" && (action === "pause" || action === "resume") && nativePublicationActionGateEnabled()) {
+    // An entity-only legacy decision key cannot establish the clicked native
+    // snapshot. Looking up the latest result here would substitute a decision.
+    return NextResponse.json({
+      error: "native_publication_unverified",
+      message: "Open the current Creative Decisions result to verify the exact decision before acting.",
+    }, { status: 409 });
+  }
 
   const readiness = await getDbSchemaReadiness({
     tables: [GRAIN_SOURCE[parsed.grain].table],

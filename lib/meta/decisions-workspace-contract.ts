@@ -605,8 +605,17 @@ export interface MetaDecisionCapabilityState {
  * so this is a value to switch on, never a sentence to parse.
  */
 export type MetaDecisionSourceDegradedReason =
-  "native_latest_job_failed_serving_last_successful_generation" | "native_engine_update_reconfirmation_pending"
-  | "native_latest_account_manifest_incomplete_serving_last_successful_generation";
+  | "native_latest_job_failed_serving_last_successful_generation"
+  | "native_engine_update_reconfirmation_pending"
+  | "native_latest_account_manifest_incomplete_serving_last_successful_generation"
+  | "native_publication_unavailable"
+  | "native_publication_unverified"
+  | "native_publication_changed";
+
+export function isMetaDecisionPublicationRefusal(reason: string | null | undefined): boolean {
+  return reason === "native_publication_unavailable" ||
+    reason === "native_publication_unverified" || reason === "native_publication_changed";
+}
 
 /**
  * The literal is written twice -- once as the type above, once as the value
@@ -646,7 +655,7 @@ export interface MetaDecisionSourceDegradation {
     jobRunId: string;
     asOfDate: string;
   };
-  /** The newest terminal run -- the one that failed, and did not produce them. */
+  /** The newest terminal run. A publication refusal can concern the served run itself. */
   latestTerminalRun: {
     jobRunId: string;
     status: string;

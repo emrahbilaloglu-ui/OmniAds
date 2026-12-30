@@ -13,6 +13,7 @@ import {
   requestMetaInsightsRefresh,
   selectedCardsForActionItems,
   selectedCardsForCards,
+  selectedBriefingEvidence,
   filterRemovedActionItems,
   filterSelectedIdsForLane,
   getAssetLibraryEmptyMessage,
@@ -21,6 +22,11 @@ import {
   openLaunchpadOverlayState,
   cardMatchesActionFilter,
 } from "@/components/creatives/briefing/CreativesBriefingPage";
+import { CreativeEvidenceDrawer } from "@/components/creatives/briefing/CreativeEvidenceDrawer";
+import type {
+  BriefingCanonicalInventorySource,
+  BriefingCreativeCard,
+} from "@/components/creatives/briefing/types";
 import { buildEvidenceSections } from "@/components/creatives/briefing/card-utils";
 
 const mockState = vi.hoisted(() => ({
@@ -63,6 +69,7 @@ vi.mock("@tanstack/react-query", () => ({
    * mocks never read it; the export just has to exist for the page to mount.
    */
   keepPreviousData: Symbol.for("keepPreviousData"),
+  useQueries: () => [],
   useQueryClient: vi.fn(() => ({
     invalidateQueries: vi.fn(),
   })),
@@ -119,6 +126,91 @@ vi.mock("@tanstack/react-query", () => ({
     return baseQueryState();
   }),
 }));
+
+describe("clicked Briefing evidence", () => {
+  const source = {
+    status: "native_exact" as const,
+    jobRunId: "job-1",
+    snapshotId: "snapshot-1",
+    evaluationId: "evaluation-1",
+    inputHash: "a".repeat(64),
+    decisionHash: "b".repeat(64),
+    engineVersion: "native-engine",
+    providerAccountRefId: "provider-ref-1",
+    providerAccountId: "act_1",
+    realAdId: "ad_1",
+    authorizedAction: "cut" as const,
+    actionEligible: true,
+    reviewOnlyReason: null,
+    executionReadiness: "live_preflight_required" as const,
+  };
+  const clickedCard: BriefingCreativeCard = {
+    id: "ad_1", realAdId: "ad_1", creativeId: "creative-1", providerAccountId: "act_1",
+    name: "Clicked creative", label: "cut", authorityBlocker: null, blockedActionType: null,
+    primary: { kind: "cut", label: "Cut" },
+    sourceDecisionSnapshotId: source.snapshotId, sourceDecisionSnapshotMatch: "matched",
+    sourceDecisionAuthorityStatus: source.status, sourceDecisionEvaluationId: source.evaluationId,
+    sourceDecisionSnapshotEngineVersion: source.engineVersion, sourceDecisionInputHash: source.inputHash,
+    sourceDecisionHash: source.decisionHash, sourceDecisionProviderAccountRefId: source.providerAccountRefId,
+    sourceDecisionJobRunId: source.jobRunId, sourceDecisionAuthorizedAction: "cut", sourceDecisionActionEligible: true,
+    canonicalDecision: {
+      contractVersion: "briefing-canonical-native-ad.v1", identityGrain: "ad",
+      decisionId: "decision-1", episodeId: "episode-1", sourceSnapshotId: source.snapshotId,
+      adId: source.realAdId, creativeId: "creative-1",
+      identityResolution: { basis: "native_ad_exact", adActionEligible: true },
+      classification: { decisionState: "act", buyerAction: "cut", buyerLabel: "Cut", executionAction: null, heldAction: null },
+      sourceDecision: { label: "cut", authorityBlocker: null, confidence: 91, reason: "Native Cut evidence",
+        snapshotAsOf: "2026-07-18", computedAt: "2026-07-18T09:00:00Z" },
+      sourceAuthority: source,
+    },
+  };
+  const inventory: BriefingCanonicalInventorySource = {
+    contractVersion: "briefing-canonical-native-ad.v1", status: "available", unavailableReason: null,
+    publicationReadGateEnabled: true, itemCount: 1,
+    generation: { jobRunId: source.jobRunId, providerAccountRefId: source.providerAccountRefId,
+      asOfDate: "2026-07-18", manifestHash: "c".repeat(64), expectedAdCount: 1 },
+  };
+  const input = {
+    businessId: "biz_1",
+    selection: { open: true as const, businessId: "biz_1", card: clickedCard, publicationGate: true },
+    inventory, currentCards: [clickedCard],
+  };
+
+  it("preserves the original card only for its clicked business", () => {
+    expect(selectedBriefingEvidence({ ...input, businessId: "biz_2" })).toEqual({ card: null, cutAvailable: false });
+    expect(selectedBriefingEvidence({
+      ...input, inventory: null, currentCards: [], selection: { ...input.selection, publicationGate: false },
+    })).toEqual({ card: clickedCard, cutAvailable: true });
+  });
+
+  it("renders the exact clicked card and removes the Cut affordance after publication or lineage changes", () => {
+    const render = (view: ReturnType<typeof selectedBriefingEvidence>) => renderToStaticMarkup(
+      <CreativeEvidenceDrawer open card={view.card} cutAvailable={view.cutAvailable} onClose={() => {}}
+        onCut={() => {}} onDefer={() => {}} onUndefer={() => {}} onLaunchpad={() => {}} />,
+    );
+    const available = selectedBriefingEvidence(input);
+    expect(available).toEqual({ card: clickedCard, cutAvailable: true });
+    expect(render(available)).toContain('class="btn btn--danger"');
+    const changed = "e".repeat(64);
+    const updated = {
+      ...clickedCard,
+      sourceDecisionHash: changed,
+      canonicalDecision: {
+        ...clickedCard.canonicalDecision!,
+        sourceAuthority: { ...source, decisionHash: changed },
+      },
+    };
+    const refused = selectedBriefingEvidence({ ...input, currentCards: [updated] });
+    expect(refused).toEqual({ card: clickedCard, cutAvailable: false });
+    const html = render(refused);
+    expect(html).toContain("Clicked creative");
+    expect(html).toContain("Review only. Reopen the current decision to cut.");
+    expect(html).not.toContain('class="btn btn--danger"');
+    expect(selectedBriefingEvidence({ ...input, inventory: { ...inventory, status: "degraded" } }).cutAvailable).toBe(false);
+    expect(selectedBriefingEvidence({ ...input, awaitingCurrentSource: true }).cutAvailable).toBe(false);
+    expect(selectedBriefingEvidence({ ...input, currentCards: [] }).cutAvailable).toBe(false);
+  });
+});
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/platforms/meta/creatives",

@@ -81,6 +81,7 @@ import {
 } from "../types";
 import type { NativeAdCalibrationCell } from "./ad-calibration-job";
 import { AD_CALIBRATION_JOB_NAME } from "./ad-calibration-job";
+import { compareNativePublicationWithCalibration, nativePublicationReceiptsEnabled, readNativePublicationObservation } from "./native-publication-authority";
 import { getBusinessGuardFailure } from "./business-guard";
 import { hashAdvisoryLock } from "./calibration-job";
 import { ENGINE_V3_JOB_TRANSACTION_TIMEOUT_MS } from "./job-runtime";
@@ -1122,6 +1123,10 @@ export async function runAdDecisionsJob(
           );
         }
 
+        const sourcePublicationReceipts = nativePublicationReceiptsEnabled()
+          ? await observeAdDecisionPublications({
+            job: input, cutoff: evaluatedAt, dependencyRunId, hydrationReceipts: hydration.receipts, profileGroups,
+          }, db) : undefined;
         const durationMs = Date.now() - startedAt;
         await markAdJobSuccess(
           {
@@ -1131,6 +1136,7 @@ export async function runAdDecisionsJob(
             changeEventsWritten,
             pruneResult,
             hydrationReceipts: hydration.receipts,
+            sourcePublicationReceipts,
             reusePolicyHash,
             reuseRefusalReason,
             stageTimings: stageTimer.timings,
@@ -3856,6 +3862,47 @@ async function findLatestSuccessfulAdCalibrationRun(
   return toText(row?.id);
 }
 
+async function observeAdDecisionPublications(input: {
+  job: AdDecisionsJobInput;
+  cutoff: string;
+  dependencyRunId: string | null;
+  hydrationReceipts: AdDecisionHydrationReceipt[];
+  profileGroups: NativeAdDecisionProfileGroup[];
+}, db: DbClient) {
+  const { job, cutoff, dependencyRunId } = input;
+  const [calibration] = dependencyRunId ? await db.query<{ batches: unknown }>(`
+    SELECT error_json->'metadata'->'batches' AS batches FROM engine_v3_job_runs
+    WHERE id = $1::uuid AND business_ref_id = $2::uuid AND business_id = $2::text
+      AND as_of_date = $3::date AND engine_version = $4 AND job_name = $5 AND status = 'success'
+  `, [dependencyRunId, job.businessId, job.asOf, NATIVE_AD_ENGINE_VERSION, AD_CALIBRATION_JOB_NAME]) : [];
+  const receipts = [];
+  for (const { providerAccountRefId, providerAccountId } of input.hydrationReceipts) {
+    const source = await readNativePublicationObservation(db, {
+      businessId: job.businessId, asOfDate: job.asOf, cutoff, providerAccountRefId, providerAccountId,
+    });
+    const readyGroups = input.profileGroups.filter((group) => group.blocker === null && group.adInputs.some((ad) =>
+      ad.providerAccountRefId === providerAccountRefId && ad.providerAccountId === providerAccountId));
+    const cells = readyGroups.map((group) => {
+      const cell = group.calibrationCell;
+      return group.calibrationRowId && cell?.batchCompleteness === "complete" &&
+        cell.asOfDate === job.asOf && cell.key.businessId === job.businessId &&
+        cell.key.providerAccountRefId === providerAccountRefId && cell.key.providerAccountId === providerAccountId ? cell : null;
+    });
+    const [first] = cells;
+    const selected = first?.batchId && cells.every((cell) => cell?.batchId === first.batchId &&
+      cell.batchInputManifestHash === first.batchInputManifestHash && cell.sourceManifestHash === first.sourceManifestHash &&
+      cell.batchCellSetHash === first.batchCellSetHash)
+      ? { providerAccountRefId, providerAccountId, batchId: first.batchId,
+        batchInputManifestHash: first.batchInputManifestHash, sourceManifestHash: first.sourceManifestHash,
+        batchCellSetHash: first.batchCellSetHash }
+      : null;
+    const status = compareNativePublicationWithCalibration(source, selected, calibration?.batches);
+    receipts.push({ provider_account_ref_id: providerAccountRefId, provider_account_id: providerAccountId,
+      calibration_run_id: dependencyRunId, calibration_batch_id: selected?.batchId ?? null, status, source_publication: source });
+  }
+  return receipts;
+}
+
 async function insertAdJobRun(
   input: AdDecisionsJobInput & {
     status: JobStatus | "running";
@@ -3958,6 +4005,7 @@ async function markAdJobSuccess(
     changeEventsWritten: number;
     pruneResult: NativeSnapshotPruneResult;
     hydrationReceipts: AdDecisionHydrationReceipt[];
+    sourcePublicationReceipts?: Awaited<ReturnType<typeof observeAdDecisionPublications>>;
     reusePolicyHash: string;
     reuseRefusalReason: string | null;
     stageTimings: NativeAdDecisionStageTimings;
@@ -3993,6 +4041,7 @@ async function markAdJobSuccess(
           hydration_receipts: input.hydrationReceipts.map(
             persistedAdDecisionHydrationReceipt,
           ),
+          ...(input.sourcePublicationReceipts ? { source_publication_receipts: input.sourcePublicationReceipts } : {}),
           ...(input.pruneResult.skippedBecauseEmptyPayload
             ? { prune_skipped_empty_payload: true }
             : {}),

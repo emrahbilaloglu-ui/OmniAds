@@ -17,6 +17,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { requireBusinessAccess } from "@/lib/access";
+import { nativePublicationActionGateEnabled } from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import {
   executeMetaAutomationProposal,
   type ExecuteProposalResult,
@@ -25,6 +26,7 @@ import {
   META_AUTOMATION_PROPOSAL_ACTIONS,
   NO_PROVIDER_DISPATCH,
   claimMetaAutomationProposal,
+  readMetaAutomationProposalPublicationRefusal,
   countMetaAutomationProposalHolds,
   evaluateProposalTransition,
   forceMetaAutomationProposalReconcile,
@@ -283,6 +285,15 @@ export async function POST(request: NextRequest) {
       proposalId,
     });
     if (!proposal) {
+      if (proposalAction === "approve" && nativePublicationActionGateEnabled()) {
+        const publicationRefusal = await readMetaAutomationProposalPublicationRefusal({
+          businessId: scopedBusinessId,
+          providerAccountId: accountScope.providerAccountId,
+          proposalId,
+        });
+        if (publicationRefusal) return jsonError(409, publicationRefusal,
+          "This native proposal no longer has verified Meta publication evidence.");
+      }
       return jsonError(
         404,
         "proposal_not_found",
@@ -536,6 +547,7 @@ async function approve(input: {
     providerAccountId: input.providerAccountId,
     proposalId: input.proposal.id,
     claimedBy: input.access.session.user.id,
+    ...(nativePublicationActionGateEnabled() ? { expectedNativeEvidenceRef: input.proposal.evidenceRef } : {}),
   }).catch(() => ({ status: "unavailable" as const }));
 
   if (claim.status === "migration_required") {
@@ -556,6 +568,11 @@ async function approve(input: {
     );
   }
   if (claim.status === "conflict") {
+    if (claim.reason) {
+      return jsonError(409, claim.reason, claim.reason === "native_proposal_lineage_changed"
+        ? "The native proposal changed after it was selected. Review the current proposal before approving."
+        : "This native proposal no longer has verified Meta publication evidence.");
+    }
     return claimConflictResponse(claim.current);
   }
 

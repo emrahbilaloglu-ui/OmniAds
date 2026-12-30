@@ -28,7 +28,9 @@ import {
   applyMetaExecutionGovernanceToCanonicalDecisions,
   NATIVE_AD_REVIEW_ONLY_PRIOR_ENGINE_VERSION,
   readMetaNativeCanonicalDecisionInventory,
+  recheckMetaNativeCanonicalInventoryPublication,
 } from "@/lib/meta/decisions-workspace-read-model";
+import { nativePublicationReadGateEnabled } from "@/lib/creative-decision-engine/jobs/native-publication-authority";
 import { readEffectiveMetaWriteGovernance } from "@/lib/meta/automation-control-plane";
 import {
   buildMetaDecisionPipelineHealthFromCanonicalInventory,
@@ -36,6 +38,7 @@ import {
 } from "@/lib/meta/decision-pipeline-health";
 import { readDemoNativeCanonicalDecisionInventory } from "@/lib/meta/demo-native-canonical-fixture";
 import {
+  isMetaDecisionPublicationRefusal,
   META_DECISION_SOURCE_DEGRADED_REASON,
   type MetaCanonicalDecision,
   type MetaDecisionSourceDegradation,
@@ -500,6 +503,7 @@ function canonicalNativeDecisionCreativeScopeId(
  * the retained rows still hears exactly what an unavailable read would say.
  */
 function retainedGenerationLatestFault(degradation: MetaDecisionSourceDegradation): string {
+  if (isMetaDecisionPublicationRefusal(degradation.reason)) return degradation.reason;
   if (degradation.latestTerminalRun.status === "failed") return "native_latest_job_failed";
   return degradation.reason === "native_latest_account_manifest_incomplete_serving_last_successful_generation"
     ? "native_account_manifest_incomplete" : "native_latest_job_engine_mismatch";
@@ -520,6 +524,8 @@ function retainedGenerationIsReadOnly(input: {
   const latest = input.degradation.latestTerminalRun;
   const distinctRun = latest.jobRunId !== input.generation.jobRunId;
   const allowedCause =
+    (isMetaDecisionPublicationRefusal(input.degradation.reason) && latest.status === "success" &&
+      !distinctRun && latest.asOfDate === input.generation.asOfDate) ||
     (input.degradation.reason === META_DECISION_SOURCE_DEGRADED_REASON && latest.status === "failed" && distinctRun) ||
     (input.degradation.reason === "native_latest_account_manifest_incomplete_serving_last_successful_generation" && latest.status === "success" && distinctRun) ||
     (input.degradation.reason === "native_engine_update_reconfirmation_pending" &&
@@ -536,6 +542,23 @@ function retainedGenerationIsReadOnly(input: {
         decision.manualCutAdvisory == null,
     )
   );
+}
+
+function generationReviewDetail(degradation: MetaDecisionSourceDegradation, priorEngine: boolean): string {
+  const servedDay = degradation.servedGeneration.asOfDate;
+  if (isMetaDecisionPublicationRefusal(degradation.reason)) {
+    const statement = degradation.reason === "native_publication_changed"
+      ? "The selected Meta data changed after this decision was computed."
+      : "The selected Meta data used by this decision could not be verified.";
+    return `${statement} Decisions from ${servedDay} are available for review only.`;
+  }
+  const latest = degradation.latestTerminalRun;
+  const statement = latest.status === "failed"
+    ? `The latest native decision run (as of ${latest.asOfDate}) failed.`
+    : degradation.reason === "native_latest_account_manifest_incomplete_serving_last_successful_generation"
+      ? `The latest run (${latest.asOfDate}) did not verify a complete generation for this account.`
+      : "Fresh confirmation under the current engine is pending.";
+  return `${statement} Showing the ${priorEngine ? "prior-engine " : ""}last successful generation (as of ${servedDay}) read-only; none of these decisions can be executed.`;
 }
 
 export async function GET(request: NextRequest) {
@@ -704,6 +727,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ...disabledBody, ...accountScopeMetadata });
   }
 
+  const publicationReadGateEnabled = !demoBusiness && nativePublicationReadGateEnabled();
   const canonicalReadInput = {
     businessId: resolvedBusinessId,
     providerAccountId,
@@ -769,20 +793,30 @@ export async function GET(request: NextRequest) {
             liveExecutionGovernancePromise!,
             liveOperationalPipelineHealthPromise!,
           ]);
+          // The full-account inventory can finish before the other readers.
+          // Recheck before publishing authority that may have changed while waiting.
+          const currentInventory = publicationReadGateEnabled
+            ? await recheckMetaNativeCanonicalInventoryPublication({
+                businessId: resolvedBusinessId,
+                providerAccountId,
+                inventory: rawCanonicalInventory,
+              })
+            : rawCanonicalInventory;
+          if (currentInventory.status === "unavailable") return currentInventory;
           // D102: the pipeline health gate reads a retained generation as
           // `available`, so it is not consulted for one. Its pipeline is
           // neither verified nor execution-ready, whatever operations report.
-          const pipelineHealth = rawCanonicalInventory.sourceDegradation
+          const pipelineHealth = currentInventory.sourceDegradation
             ? null
             : buildMetaDecisionPipelineHealthFromCanonicalInventory({
                 operational,
-                inventory: rawCanonicalInventory,
+                inventory: currentInventory,
                 now: requestEvaluatedAt,
               });
           return {
-            ...rawCanonicalInventory,
+            ...currentInventory,
             items: applyMetaExecutionGovernanceToCanonicalDecisions({
-              decisions: rawCanonicalInventory.items,
+              decisions: currentInventory.items,
               governance,
               pipeline: pipelineHealth
                 ? {
@@ -802,6 +836,7 @@ export async function GET(request: NextRequest) {
       unavailableReason: reason,
       generation: null,
       itemCount: 0,
+      ...(publicationReadGateEnabled ? { publicationReadGateEnabled: true } : {}),
     };
     const emptyLanes: Record<BriefingLane, BriefingCreativeCard[]> = {
       action: [],
@@ -895,12 +930,7 @@ export async function GET(request: NextRequest) {
     return unavailableResponse("native_retained_generation_not_read_only");
   }
   const retainedGenerationDetail = sourceDegradation
-    ? (sourceDegradation.latestTerminalRun.status === "failed"
-        ? `The latest native decision run (as of ${sourceDegradation.latestTerminalRun.asOfDate}) failed. `
-        : sourceDegradation.reason === "native_latest_account_manifest_incomplete_serving_last_successful_generation"
-          ? `The latest run (${sourceDegradation.latestTerminalRun.asOfDate}) did not verify a complete generation for this account. `
-          : "Fresh confirmation under the current engine is pending. ") +
-      `Showing the ${canonicalInventory.generation.reviewOnlyEngineVersion ? "prior-engine " : ""}last successful generation (as of ${sourceDegradation.servedGeneration.asOfDate}) read-only; none of these decisions can be executed.`
+    ? generationReviewDetail(sourceDegradation, Boolean(canonicalInventory.generation.reviewOnlyEngineVersion))
     : null;
 
   const creativeRowsByAdId = buildExactAdRowMap(creativeRows);
@@ -1135,6 +1165,7 @@ export async function GET(request: NextRequest) {
             : "native_exact",
         },
         itemCount: canonicalInventory.items.length,
+        ...(publicationReadGateEnabled ? { publicationReadGateEnabled: true } : {}),
         ...(sourceDegradation ? { degradation: sourceDegradation } : {}),
       },
     },

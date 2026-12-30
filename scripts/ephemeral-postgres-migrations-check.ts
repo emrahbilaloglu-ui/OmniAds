@@ -24,6 +24,8 @@
  *   ADSECUTE_EPHEMERAL_ONLY_HISTORICAL_REBIND_SEAM=1 — run the historical
  *     rebind seam after real migrations and schema checks, skipping unrelated
  *     child seams for a focused repair verification.
+ *   ADSECUTE_EPHEMERAL_ONLY_NATIVE_PUBLICATION_SEAM=1 — run the publication
+ *     observation seam with the real migrated schema.
  */
 
 import fs from "node:fs";
@@ -58,6 +60,7 @@ import {
 import { createControlledExperimentRegistryStore } from "@/lib/meta/controlled-experiment-registry";
 import { D086_REQUIRED_PROFILE_COLUMNS } from "@/lib/meta/budget-readiness-retention";
 import { readPrivateRestoreTemplateMarker } from "./native-cold-lifecycle/private-restore";
+import { verifyNativePublicationAuthoritySeam } from "./native-publication-authority-seam";
 
 const FORBIDDEN_PORTS = new Set([15432, 5432]);
 const EPHEMERAL_DB_NAME = "adsecute_migrations_from_zero";
@@ -3298,6 +3301,10 @@ async function main() {
     // prove nothing about idempotency.
     await runMigrationsChild(repoRoot, databaseUrl, "run 1: from zero");
     const run1Tables = await assertSchema(databaseUrl);
+    if (process.env.ADSECUTE_EPHEMERAL_ONLY_NATIVE_PUBLICATION_SEAM === "1") {
+      await verifyNativePublicationAuthoritySeam(databaseUrl);
+      return;
+    }
     const duplicateJournalRun1Oids =
       await readDuplicateJournalTableOids(databaseUrl);
     const targetHistoryCases =
@@ -4498,6 +4505,7 @@ async function main() {
       "automation control-plane DB seam check",
     );
 
+    await verifyNativePublicationAuthoritySeam(databaseUrl);
     log("PASS: migrations build the schema from zero and are idempotent.");
   } catch (error) {
     if (fs.existsSync(logFile)) {

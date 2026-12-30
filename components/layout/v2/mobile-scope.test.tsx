@@ -14,7 +14,7 @@
  * be the defect.
  */
 import React, { useRef } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -25,27 +25,30 @@ import {
 } from "@/components/layout/v2/scope-controls";
 import type { ScopeFacts } from "@/components/zero-base/primitives/scope-sheet";
 
+const viewport = vi.hoisted(() => ({ narrow: true }));
 vi.mock("@/components/layout/v2/use-narrow", () => ({
   // The sheet only exists on a narrow screen; at desktop the topbar states
   // scope and a second bar would be a second answer.
-  useIsNarrow: () => true,
+  useIsNarrow: () => viewport.narrow,
 }));
 
+beforeEach(() => { viewport.narrow = true; });
 afterEach(cleanup);
 
 const FACTS: ScopeFacts = {
-  contextLabel: "Client workspace",
+  scopeContext: "Client workspace",
+  enteredFrom: null,
   businessName: "IwaStore",
-  accountLabel: "act_1000000000000001",
-  windowLabel: "Last 28 days",
-  currencyProof: "served",
-  currencyLabel: "USD",
-  timezoneProof: "agreement",
-  timezoneLabel: "Europe/Istanbul",
+  providerLabel: "Meta Ads",
+  providerAccountLabel: "act_1000000000000001",
+  evidenceWindowLabel: "Last 28 days",
+  configuredCurrency: "USD",
+  currencyProof: "proven",
+  businessTimezone: "Europe/Istanbul",
+  timezoneProof: "aligned",
   freshness: "fresh",
-  observedAt: "2026-08-26T06:00:00.000Z",
   snapshotAt: "2026-08-26T05:00:00.000Z",
-} as unknown as ScopeFacts;
+};
 
 /** Stands in for a topbar control: a real trigger, registered as itself. */
 function FakeControl({
@@ -68,11 +71,11 @@ function FakeControl({
   );
 }
 
-function mount(controls: React.ReactNode) {
+function mount(controls: React.ReactNode, facts: ScopeFacts = FACTS) {
   return render(
     <ScopeControlsProvider>
       {controls}
-      <MobileScope facts={FACTS} />
+      <MobileScope facts={facts} />
     </ScopeControlsProvider>,
   );
 }
@@ -80,6 +83,48 @@ function mount(controls: React.ReactNode) {
 async function openSheet() {
   await userEvent.click(screen.getByRole("button", { name: /^Scope — / }));
 }
+
+describe("the compact scope opener is purposeful without concealing evidence", () => {
+  it("keeps all eight full facts accessible with clear opening and keyboard return", async () => {
+    mount(null);
+    const trigger = screen.getByRole("button", { name: /^Scope — / });
+    expect(trigger).toHaveTextContent("Scope details");
+    expect(trigger).toHaveTextContent("View all 8 facts");
+    expect(trigger).toHaveTextContent("Client workspace · Meta Ads · act_1000000000000001");
+    expect(trigger).toHaveTextContent("Source fresh");
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    for (const fact of ["Context", "Business", "Provider", "Account", "Currency", "Timezone", "Window", "Freshness"]) {
+      expect(trigger.getAttribute("aria-label")).toContain(`${fact}:`);
+    }
+    await userEvent.tab();
+    expect(trigger).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.querySelectorAll("[data-scope-fact]")).toHaveLength(8);
+    expect(dialog).toHaveTextContent("USD · proven per row");
+    expect(dialog).toHaveTextContent("snapshot 2026-08-26T05:00:00.000Z");
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+  });
+
+  it("names stale, mixed currency and timezone disagreement without implying proof", () => {
+    mount(null, { ...FACTS, freshness: "stale", currencyProof: "mixed", timezoneProof: "disagreement" });
+    expect(screen.getByRole("button", { name: /^Scope — / })).toHaveTextContent("Source stale · Currency sources disagree · Timezone mismatch");
+  });
+
+  it("names unknown and configured-only evidence and does not render on desktop", () => {
+    const result = mount(null, { ...FACTS, freshness: "unknown", currencyProof: "configured-only", timezoneProof: "missing" });
+    expect(screen.getByRole("button", { name: /^Scope — / })).toHaveTextContent("Source freshness unknown · Currency not verified · Timezone not set");
+    result.unmount();
+    viewport.narrow = false;
+    mount(null);
+    expect(screen.queryByRole("button", { name: /^Scope — / })).toBeNull();
+  });
+});
 
 describe("the sheet's pickers are the topbar's controls", () => {
   it("clicks the real business trigger rather than switching anything itself", async () => {

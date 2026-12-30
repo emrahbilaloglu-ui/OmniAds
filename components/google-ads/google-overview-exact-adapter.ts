@@ -297,30 +297,17 @@ function targetLabel(target: GoogleOverviewRouteTarget | null): string {
   }
 }
 
-function placeholderLook(index: number): GoogleOverviewLookCardModel {
-  return {
-    id: `look-placeholder-${index}`,
-    severity: DASH,
-    tone: "neutral",
-    title: DASH,
-    description: DASH,
-    evidence: DASH,
-    actionLabel: DASH,
-    target: null,
-  };
-}
-
 function buildLookCards(
   recommendations: GoogleRecommendation[] | null,
 ): GoogleOverviewExactModel["lookCards"] {
-  const cards = (recommendations ?? []).slice(0, 4).map((recommendation) => {
+  return (recommendations ?? []).slice(0, 4).map((recommendation) => {
     const target = lookTarget(recommendation);
     return {
       id: recommendation.id,
       // The provider contract does not serve the prototype's
       // Critical/Waste/Opportunity/Positive vocabulary. Decision family and
       // blocker presence are evidence, but relabelling them as a severity is a
-      // new client-side decision. Keep the fixed slot honest until the server
+      // new client-side decision. Keep the actual card honest until the server
       // publishes an explicit compatible field.
       severity: DASH,
       tone: "neutral",
@@ -335,12 +322,6 @@ function buildLookCards(
       target,
     } satisfies GoogleOverviewLookCardModel;
   });
-  return [
-    cards[0] ?? placeholderLook(0),
-    cards[1] ?? placeholderLook(1),
-    cards[2] ?? placeholderLook(2),
-    cards[3] ?? placeholderLook(3),
-  ];
 }
 
 function campaignTone(
@@ -819,6 +800,7 @@ export function buildGoogleOverviewExactModel(
     hero,
     secondary,
     lookCards: buildLookCards(input.advisorRecommendations),
+    lookCardsState: input.advisorRecommendations === null ? "unavailable" : input.advisorRecommendations.length === 0 ? "empty" : "available",
     campaigns,
     campaignSummary: `${activeCount} active · vs target ${roasTarget === null ? DASH : roasTarget.toFixed(2)} · impression-share signals are Google-served`,
     // The current read contract proves a bounded recommendation payload, not

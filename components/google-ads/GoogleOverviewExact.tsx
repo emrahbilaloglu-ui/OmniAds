@@ -500,37 +500,48 @@ function DesktopOverview({
         ))}
       </article>
 
-      <div className={styles.lookGrid} data-testid="google-overview-look-grid">
-        {model.lookCards.map((card) => (
-          <article
-            key={card.id}
-            className={styles.lookCard}
-            data-testid="google-overview-look-card"
-          >
-            <div>
-              <span className={classNames(styles.severity, severityClass(card.tone))}>
-                {card.severity}
-              </span>
-            </div>
-            <p className={styles.lookTitle}>{card.title}</p>
-            <p className={styles.lookDescription}>{card.description}</p>
-            <div className={styles.lookFooter}>
-              <span className={styles.lookEvidence}>{card.evidence}</span>
-              {card.target && onNavigate ? (
-                <button
-                  type="button"
-                  className={styles.lookAction}
-                  onClick={() => onNavigate(card.target as GoogleOverviewRouteTarget)}
-                >
-                  {card.actionLabel} →
-                </button>
-              ) : (
-                <span className={styles.lookActionUnavailable}>{card.actionLabel}</span>
-              )}
-            </div>
-          </article>
-        ))}
-      </div>
+      {model.lookCardsState === "available" && model.lookCards.length > 0 ? (
+        <div className={styles.lookGrid} data-testid="google-overview-look-grid">
+          {model.lookCards.map((card) => (
+            <article
+              key={card.id}
+              className={styles.lookCard}
+              data-testid="google-overview-look-card"
+            >
+              <div>
+                <span className={classNames(styles.severity, severityClass(card.tone))}>
+                  {card.severity}
+                </span>
+              </div>
+              <p className={styles.lookTitle}>{card.title}</p>
+              <p className={styles.lookDescription}>{card.description}</p>
+              <div className={styles.lookFooter}>
+                <span className={styles.lookEvidence}>{card.evidence}</span>
+                {card.target && onNavigate ? (
+                  <button
+                    type="button"
+                    className={styles.lookAction}
+                    onClick={() => onNavigate(card.target as GoogleOverviewRouteTarget)}
+                  >
+                    {card.actionLabel} →
+                  </button>
+                ) : (
+                  <span className={styles.lookActionUnavailable}>{card.actionLabel}</span>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <section className={styles.lookEmpty} aria-label="Advisor recommendations" data-testid="google-overview-look-empty">
+          <strong>Advisor recommendations</strong>
+          <span>
+            {model.lookCardsState === "empty"
+              ? "No recommendations returned for this view."
+              : "Recommendation data unavailable for this view."}
+          </span>
+        </section>
+      )}
 
       <article className={styles.tableCard} data-testid="google-overview-campaigns">
         <div className={styles.sectionHeader}>

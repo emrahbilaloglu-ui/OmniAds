@@ -267,7 +267,7 @@ function input(
 }
 
 describe("buildGoogleOverviewExactModel", () => {
-  it("keeps the canonical order and fixed presentation shells", () => {
+  it("keeps canonical metric/budget shells and only actual Advisor recommendations", () => {
     const model = buildGoogleOverviewExactModel(input());
 
     expect(model.hero.map((item) => item.label)).toEqual([
@@ -284,7 +284,8 @@ describe("buildGoogleOverviewExactModel", () => {
       "Impressions",
       "Clicks",
     ]);
-    expect(model.lookCards).toHaveLength(4);
+    expect(model.lookCards).toHaveLength(1);
+    expect(model.lookCardsState).toBe("available");
     expect(model.lookCards[0]).toMatchObject({ severity: "—", tone: "neutral" });
     expect(model.budgetKpis.map((item) => item.label)).toEqual([
       "Ready to scale",
@@ -294,6 +295,21 @@ describe("buildGoogleOverviewExactModel", () => {
     ]);
     expect(model.budgetRecommendations).toHaveLength(3);
     expect(model.budgetNote).toBe("—");
+  });
+
+  it("preserves the Advisor response order/cap and distinguishes empty from unavailable", () => {
+    const recommendation = nativeBudgetRecommendation();
+    const list = Array.from({ length: 5 }, (_, index) => ({ ...recommendation, id: `actual-${index}` }));
+    const available = buildGoogleOverviewExactModel(input({ advisorRecommendations: list }));
+    expect(available.lookCardsState).toBe("available");
+    expect(available.lookCards.map((item) => item.id)).toEqual(["actual-0", "actual-1", "actual-2", "actual-3"]);
+    expect(available.lookCards.every((item) => item.severity === "—" && item.tone === "neutral")).toBe(true);
+    const empty = buildGoogleOverviewExactModel(input({ advisorRecommendations: [] }));
+    const unavailable = buildGoogleOverviewExactModel(input({ advisorRecommendations: null }));
+    expect(empty.lookCards).toEqual([]);
+    expect(empty.lookCardsState).toBe("empty");
+    expect(unavailable.lookCards).toEqual([]);
+    expect(unavailable.lookCardsState).toBe("unavailable");
   });
 
   it("uses actual served spend share for the bar and channel-specific type tones", () => {
@@ -527,7 +543,8 @@ describe("buildGoogleOverviewExactModel", () => {
     expect(model.identity.currencyCode).toBe("—");
     expect(model.hero.every((item) => item.value === "—")).toBe(true);
     expect(model.secondary.every((item) => item.value === "—")).toBe(true);
-    expect(model.lookCards.every((item) => item.severity === "—")).toBe(true);
+    expect(model.lookCards).toEqual([]);
+    expect(model.lookCardsState).toBe("unavailable");
     expect(model.campaigns).toEqual([]);
     expect(model.budgetRecommendations.every((item) => item.amount === "—")).toBe(true);
     expect(JSON.stringify(model)).not.toContain("Evergreen");

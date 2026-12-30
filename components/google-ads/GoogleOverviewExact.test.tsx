@@ -100,6 +100,7 @@ function model(): GoogleOverviewExactModel {
       },
       { key: "clicks", label: "Clicks", value: "29.1k", chart: chart("clicks") },
     ],
+    lookCardsState: "available",
     lookCards: [
       {
         id: "critical",
@@ -131,16 +132,7 @@ function model(): GoogleOverviewExactModel {
         actionLabel: "See Advisor",
         target: "advisor",
       },
-      {
-        id: "unsupported",
-        severity: "—",
-        tone: "neutral",
-        title: "—",
-        description: "—",
-        evidence: "—",
-        actionLabel: "—",
-        target: null,
-      },
+
     ],
     campaigns: [
       {
@@ -219,7 +211,8 @@ describe("GoogleOverviewExact", () => {
         metric.querySelector("p")?.textContent,
       ),
     ).toEqual(["CPA", "CPC", "CTR", "Conv rate", "Impressions", "Clicks"]);
-    expect(view.getAllByTestId("google-overview-look-card")).toHaveLength(4);
+    expect(view.getAllByTestId("google-overview-look-card")).toHaveLength(3);
+    expect(view.queryByTestId("google-overview-look-empty")).not.toBeInTheDocument();
     expect(view.getAllByTestId("google-overview-budget-kpi")).toHaveLength(4);
     expect(view.getAllByTestId("google-overview-budget-recommendation")).toHaveLength(3);
     expect(within(view.getByTestId("google-overview-budget")).getByText("—")).toBeInTheDocument();
@@ -228,6 +221,25 @@ describe("GoogleOverviewExact", () => {
     expect(view.queryByText("Decision Snapshot")).not.toBeInTheDocument();
     expect(view.queryByText("Reconnect Google Ads")).not.toBeInTheDocument();
     expect(view.queryByText("Diagnostics")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { state: "empty" as const, text: "No recommendations returned for this view." },
+    { state: "unavailable" as const, text: "Recommendation data unavailable for this view." },
+  ])("explains an $state Advisor result in one compact state without placeholder cards or actions", ({ state, text }) => {
+    const source = model();
+    source.lookCards = [];
+    source.lookCardsState = state;
+    const onNavigate = vi.fn();
+    render(<GoogleOverviewExact model={source} onNavigate={onNavigate} />);
+    const status = screen.getByTestId("google-overview-look-empty");
+    expect(status).toHaveTextContent(text);
+    expect(status).toHaveAccessibleName("Advisor recommendations");
+    expect(screen.queryByTestId("google-overview-look-card")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("google-overview-look-grid")).not.toBeInTheDocument();
+    expect(within(status).queryAllByRole("button")).toHaveLength(0);
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("google-overview-campaigns")).toBeInTheDocument();
   });
 
   it("renders the served 46% share as a 46% bar", () => {

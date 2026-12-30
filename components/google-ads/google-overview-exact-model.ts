@@ -105,7 +105,8 @@ export interface GoogleOverviewExactModel {
   };
   hero: GoogleOverviewFour<GoogleOverviewMetricModel>;
   secondary: GoogleOverviewSix<GoogleOverviewMetricModel>;
-  lookCards: GoogleOverviewFour<GoogleOverviewLookCardModel>;
+  lookCards: GoogleOverviewLookCardModel[];
+  lookCardsState: "available" | "empty" | "unavailable";
   campaigns: GoogleOverviewCampaignModel[];
   campaignSummary: string;
   budgetNote: string;

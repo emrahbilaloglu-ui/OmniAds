@@ -1,5 +1,5 @@
 {
-  "manifestHash": "43aa19e1b53f890609bff2c7c80090182c4e00da5f450e8a8d853fce317efecd",
+  "manifestHash": "b8b1f6ce08491ef45d74e043f6cd681f09ddadc1f451f9a485efe0d495faf874",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1192,7 +1192,7 @@
     },
     {
       "path": "docs/architecture/native-decision-publication-observation.md",
-      "sha256": "16aa11494e16cd2472e27d616f6c4c0c2f1c271b31d5e78cbba1ee81f2143ffc"
+      "sha256": "8edb43b4dd65ef94dcdbd228f2eec7ae75d4ba1f55ae9709c139e4e5ea8bfc05"
     },
     {
       "path": "docs/architecture/native-evidence-archive-contract.md",
@@ -1232,7 +1232,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "05b7742a1c99c7b521c68549c3a44da563ff43b137aaff2fbddf6a0e7d2aa2f7"
+      "sha256": "5a3bb2b84d6b474328e6ec20d22b5834546f040269d321a98ec4bc82a1269bbf"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -1248,7 +1248,7 @@
     },
     {
       "path": "docs/architecture/native-v2-independent-hold-proof.md",
-      "sha256": "f032b5fd503fe0ca085343927e5ee136a1f229da9c43fd72e8b1a19aade3ea20"
+      "sha256": "64e5ceffceacf73f2c08c3a2726b5df203937fa231de3b3e66f0b24460a25dcd"
     },
     {
       "path": "docs/architecture/provider-api-version-qualification-2026-12.md",
@@ -1788,7 +1788,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/native-publication-authority.test.ts",
-      "sha256": "b0f058aa27b9e049762d0ae5abdd803cb6d6a521f198d49c5e45eec20e89195a"
+      "sha256": "fff76a26075cef078046c2c6873a52883ee609c153f59b39baf61d916c30f633"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/native-refresh-evidence-contract.test.ts",
@@ -2104,7 +2104,7 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-ad-scheduled.ts",
-      "sha256": "61b477d33d82d426b0e8a9a4c8fd117314df766560897177bc4a88e0c7f204e1"
+      "sha256": "0a33cca4b8119a27d30906a4517a7c4f931ca88c07fafcbc6cfd7a381adc7e1c"
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-decision-reuse.ts",
@@ -2112,7 +2112,7 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
-      "sha256": "2bd9d2f38d71bc8b673fc5342ae6031bc7a36ee588544bcbec89885d2634a7b8"
+      "sha256": "10fbb671d03ddf562a8a1dad9c58f40aff0450ca144cab7aa85c2e627e8a739f"
     },
     {
       "path": "lib/creative-decision-engine/jobs/operator-response-job.ts",
@@ -4076,7 +4076,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "2fae3c2caf7e2c94444729266ccd95ee78da3692a046be56577f40dd462ad0c5"
+      "sha256": "82f198324cb90423bc77be8a4d1c07a3b5439bb1e4a588302e7ca401d0ef0394"
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -4428,7 +4428,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "a13d466fa93075f52ba90ea6209b0bf94ffd6e44436bf2e0fc5dd85b2a853e53"
+      "sha256": "ff3a38b3dae9b1ea7ae7edc83390a07313ba101596a6a20d99e946f5469845a8"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4452,11 +4452,15 @@
     },
     {
       "path": "scripts/native-publication-authority-seam.ts",
-      "sha256": "3820649ab5c50d17fc13ad039c50f44b602a944539085759cd004e57b674e61b"
+      "sha256": "3eec7eadbd9866f7f9dd9f67c837757ed8c6243eab8f2964da12241d1b66d421"
     },
     {
       "path": "scripts/native-publication-automation-seam.ts",
       "sha256": "d7d63243438928dfbd87d31159a542dbdde76bef9f6914e470fd314983eec3ed"
+    },
+    {
+      "path": "scripts/native-publication-fingerprint-benchmark.ts",
+      "sha256": "05d75a57188075c243c130f33cf0681d22e88e6ff72573c41208cab6bbef469f"
     },
     {
       "path": "scripts/native-publication-manual-claim-seam.ts",
@@ -4648,7 +4652,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "bc16135d035d1fb3a7ebdbcf163488b644bd0a66a7dc134efdf556e490913877"
+      "sha256": "8de90dfdf561d2f161ac9d7390c2230f43dae6c72644d8f6b2523ae19e0b27cc"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

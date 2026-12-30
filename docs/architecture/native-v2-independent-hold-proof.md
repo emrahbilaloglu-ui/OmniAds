@@ -66,8 +66,28 @@ classification still reports zero retirement or capacity credit. Existing
 #413 tests also passed. Ordinary CI includes the non-network inode/fixture URL
 and never-V2 status refusal tests; the actual migrated PostgreSQL experiment
 is a separately executed owned manual seam, not automatically run by CI.
-No actual independent replica, current production
-ownership, live source or real archive retirement was exercised.
+No actual independent replica, separate disks/hosts, current production
+ownership, live source or real archive retirement was exercised. Distinct
+fixture files and inode checks are not infrastructure independence.
+
+For a manually provisioned, freshly migrated, **owned disposable** PG16
+cluster, the seam is invoked from the repository root with its exact
+loopback fixture URL:
+
+```sh
+NATIVE_V2_FIXTURE_URL=postgresql://fixture@127.0.0.1:24681/native_v2_fixture \
+  NODE_ENV=test node --import tsx scripts/experiments/native-v2-hold-pg-seam.ts
+```
+
+Replace the example high port with the exclusively owned ephemeral port.
+The preceding full migration was a distinct test process with
+`NODE_ENV=production` against that same owned fixture database only, using
+an explicitly synthetic test-only health sample; it was not a production
+migration or a capacity override. Keep the real gate unchanged. On macOS
+use an owned short temporary directory (for example a fresh mktemp
+directory beneath /tmp) as `TMPDIR` to avoid Unix-domain socket path-length
+limitations in disposable archive/restore fixtures. The fixture must be
+isolated from real environment/configuration and removed after use.
 
 ## Capacity recovery boundary
 

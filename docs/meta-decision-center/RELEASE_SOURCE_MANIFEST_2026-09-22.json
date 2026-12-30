@@ -1,5 +1,5 @@
 {
-  "manifestHash": "e98019135644c7adb2c4babbffc359f09cd9d76cc3624872f1f6e9aebbf637fd",
+  "manifestHash": "2386809d422aefda2e7094b7a13335bfd25d678e6884d71475354d545afe6abd",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -648,7 +648,7 @@
     },
     {
       "path": "app/globals.css",
-      "sha256": "e5a12ec6df7b22e88fd54822d93de4bc803417722c55dbd5467a04c5593d1501"
+      "sha256": "065ecd4118c6a4c5e56ce1c296779de7ea829059fe2d540325ce2f74a647b220"
     },
     {
       "path": "app/layout.tsx",
@@ -3745,6 +3745,10 @@
     {
       "path": "lib/sync/worker-runtime.ts",
       "sha256": "c1923345e1f104398c6ec6ca34a66289f3937c80ec351308c8b903b7eb0a9a27"
+    },
+    {
+      "path": "lib/tier-zero-freshness-coverage.test.ts",
+      "sha256": "8671ecbfe7856991941c50c387d917689da5d0747b71e6f04af02c8239569036"
     },
     {
       "path": "lib/zero-base/copy.ts",

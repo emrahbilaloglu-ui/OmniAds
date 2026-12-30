@@ -10550,7 +10550,10 @@ button.adv-notification-bell > svg {
   flex: 0 0 230px;
 }
 .adv-topbar-tools .adv-pill {
-  flex: 0 1 auto;
+  /* The existing 156px sync slot must stay constant across all statuses,
+     including the retry affordance. A minimum alone still grows on error
+     and can move the entire utility cluster onto another row. */
+  flex: 0 0 156px;
   min-width: 0;
   max-width: 100%;
   height: auto;

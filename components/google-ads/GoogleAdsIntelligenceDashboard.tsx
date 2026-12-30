@@ -1446,6 +1446,9 @@ export function GoogleAdsIntelligenceDashboard({
     window: {
       label: exactWindowLabel,
       days: exactWindowDays,
+      startDate,
+      endDate,
+      comparison: exactComparisonWindow,
     },
     freshness: {
       label: exactFreshness.label,

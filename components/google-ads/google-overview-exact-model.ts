@@ -28,6 +28,7 @@ export interface GoogleOverviewChartModel {
   id: string;
   valueKind: GoogleOverviewChartValueKind;
   points: GoogleOverviewChartPoint[];
+  comparison?: "selected" | "not-selected" | "different-length";
 }
 
 export interface GoogleOverviewMetricModel {

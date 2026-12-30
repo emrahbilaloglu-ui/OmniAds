@@ -287,6 +287,55 @@ describe("GoogleOverviewExact", () => {
     expect(within(chartElement).queryByTestId("overview-chart-tooltip")).not.toBeInTheDocument();
   });
 
+  it("keeps real zeros and breaks lines and fill at missing daily measurements", () => {
+    const source = model();
+    source.hero[0].chart.points = [
+      { date: "2026-07-18", current: null, previous: 8 },
+      { date: "2026-07-19", current: 0, previous: 9 },
+      { date: "2026-07-20", current: null, previous: null },
+      { date: "2026-07-21", current: 15, previous: 7 },
+      { date: "2026-07-22", current: 20, previous: null },
+      { date: "2026-07-23", current: null, previous: null },
+    ];
+    render(<GoogleOverviewExact model={source} />);
+    const trend = screen.getByTestId("overview-chart-spend");
+    const line = within(trend).getByTestId("overview-chart-current");
+    expect(line.getAttribute("points")).toMatch(/^60\.00,[\d.]+ 80\.00,[\d.]+$/);
+    expect(within(trend).getByTestId("overview-chart-area").getAttribute("points")).toMatch(/^60\.00,100 .* 80\.00,100$/);
+    expect(within(trend).getByTestId("overview-chart-previous").getAttribute("points")).toMatch(/^0\.00,[\d.]+ 20\.00,[\d.]+$/);
+    expect(within(trend).getByTestId("overview-chart-current-point")).toBeInTheDocument();
+    expect(within(trend).getByTestId("overview-chart-previous-point")).toBeInTheDocument();
+    expect(within(trend).getByText("observed avg $12")).toBeInTheDocument();
+    expect(trend).toHaveAccessibleName("spend trend · Current: 3/6 days measured · Previous: 3/6 days measured");
+    expect(screen.getByText("Current: 3/6 days measured · Previous: 3/6 days measured")).toBeVisible();
+    vi.spyOn(trend, "getBoundingClientRect").mockReturnValue({ width: 100, left: 0 } as DOMRect);
+    fireEvent.mouseMove(trend, { clientX: 40 });
+    expect(within(trend).getByTestId("overview-chart-tooltip")).toHaveTextContent("Jul 20 · Not available");
+    expect(within(trend).getByTestId("overview-chart-tooltip")).toHaveTextContent("prev Not available");
+    fireEvent.mouseMove(trend, { clientX: 20 });
+    expect(within(trend).getByTestId("overview-chart-tooltip")).toHaveTextContent("Jul 19 · $0");
+  });
+
+  it("makes an unavailable current trend explicit even when previous data exists", () => {
+    const source = model();
+    source.hero[0].chart.points = [{ date: "2026-07-18", current: null, previous: 5 }];
+    render(<GoogleOverviewExact model={source} />);
+    expect(screen.getByTestId("overview-chart-empty")).toHaveTextContent("Current trend unavailable");
+    expect(screen.queryByTestId("overview-chart-spend")).not.toBeInTheDocument();
+  });
+
+  it("does not claim that a disabled or unequal comparison has missing measurements", () => {
+    const source = model();
+    source.hero[0].chart.comparison = "not-selected";
+    source.hero[0].chart.points = source.hero[0].chart.points.map((point) => ({ ...point, previous: null }));
+    source.hero[1].chart.comparison = "different-length";
+    source.hero[1].chart.points = source.hero[1].chart.points.map((point) => ({ ...point, previous: null }));
+    render(<GoogleOverviewExact model={source} />);
+    expect(screen.getByTestId("overview-chart-spend")).toHaveAccessibleName("spend trend");
+    expect(screen.getByText("Daily comparison unavailable (unequal windows)")).toBeVisible();
+    expect(screen.queryByText(/Previous: .*days measured/)).not.toBeInTheDocument();
+  });
+
   it("keeps the canonical cutoff, typography marker, and final-cell borders", () => {
     const css = readFileSync(
       "components/google-ads/GoogleOverviewExact.module.css",

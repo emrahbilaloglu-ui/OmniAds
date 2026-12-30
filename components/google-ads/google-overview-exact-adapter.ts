@@ -44,6 +44,9 @@ export interface GoogleOverviewExactAdapterInput {
   window: {
     label: string | null;
     days: number | null;
+    startDate: string;
+    endDate: string;
+    comparison: { startDate: string; endDate: string } | null;
   };
   freshness: {
     label: string | null;
@@ -213,20 +216,47 @@ function trendValue(point: TrendPoint | undefined, metric: TrendMetric): number 
   return finite(point[metric]);
 }
 
+const DAY_MS = 86_400_000;
+
+function calendarDates(startDate: string, endDate: string): string[] {
+  const start = Date.parse(`${startDate}T00:00:00.000Z`);
+  const end = Date.parse(`${endDate}T00:00:00.000Z`);
+  const length = (end - start) / DAY_MS + 1;
+  if (!Number.isInteger(length) || length < 1 || length > 3660) return [];
+  return Array.from({ length }, (_, offset) =>
+    new Date(start + offset * DAY_MS).toISOString().slice(0, 10),
+  );
+}
+
 function chart(
   id: string,
   valueKind: GoogleOverviewChartValueKind,
   metric: TrendMetric,
   current: OverviewTrendSource | null,
   previous: OverviewTrendSource | null | undefined,
+  window: GoogleOverviewExactAdapterInput["window"],
 ): GoogleOverviewChartModel {
+  const currentDates = calendarDates(window.startDate, window.endDate);
+  const previousDates = window.comparison
+    ? calendarDates(window.comparison.startDate, window.comparison.endDate)
+    : [];
+  // Pair by calendar-day offset, never by returned row index. A different
+  // length has no one-to-one daily comparison; the aggregate KPIs are separate.
+  const comparison = !window.comparison
+    ? "not-selected"
+    : currentDates.length > 0 && previousDates.length === currentDates.length
+      ? "selected"
+      : "different-length";
+  const currentByDate = new Map(current?.points.map((point) => [point.date, point]));
+  const previousByDate = new Map(previous?.points.map((point) => [point.date, point]));
   return {
     id,
     valueKind,
-    points: (current?.points ?? []).map((point, index) => ({
-      date: point.date,
-      current: trendValue(point, metric),
-      previous: trendValue(previous?.points[index], metric),
+    comparison,
+    points: currentDates.map((date, index) => ({
+      date,
+      current: trendValue(currentByDate.get(date), metric),
+      previous: comparison === "selected" ? trendValue(previousByDate.get(previousDates[index]), metric) : null,
     })),
   };
 }
@@ -641,6 +671,7 @@ export function buildGoogleOverviewExactModel(
         "spend",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
     {
@@ -659,6 +690,7 @@ export function buildGoogleOverviewExactModel(
         "revenue",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
     {
@@ -680,6 +712,7 @@ export function buildGoogleOverviewExactModel(
         "roas",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
     {
@@ -695,6 +728,7 @@ export function buildGoogleOverviewExactModel(
         "conversions",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
   ];
@@ -704,19 +738,19 @@ export function buildGoogleOverviewExactModel(
       key: "cpa",
       label: "CPA",
       value: formatCurrency(cpa, currencyCode, 2),
-      chart: chart("google-overview-cpa", "currency-2", "cpa", input.currentTrends, input.previousTrends),
+      chart: chart("google-overview-cpa", "currency-2", "cpa", input.currentTrends, input.previousTrends, input.window),
     },
     {
       key: "cpc",
       label: "CPC",
       value: formatCurrency(cpc, currencyCode, 2),
-      chart: chart("google-overview-cpc", "currency-2", "cpc", input.currentTrends, input.previousTrends),
+      chart: chart("google-overview-cpc", "currency-2", "cpc", input.currentTrends, input.previousTrends, input.window),
     },
     {
       key: "ctr",
       label: "CTR",
       value: formatPercentValue(ctr),
-      chart: chart("google-overview-ctr", "percent-1", "ctr", input.currentTrends, input.previousTrends),
+      chart: chart("google-overview-ctr", "percent-1", "ctr", input.currentTrends, input.previousTrends, input.window),
     },
     {
       key: "conversion-rate",
@@ -728,6 +762,7 @@ export function buildGoogleOverviewExactModel(
         "convRate",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
     {
@@ -740,13 +775,14 @@ export function buildGoogleOverviewExactModel(
         "impressions",
         input.currentTrends,
         input.previousTrends,
+        input.window,
       ),
     },
     {
       key: "clicks",
       label: "Clicks",
       value: formatCompact(clicks),
-      chart: chart("google-overview-clicks", "integer", "clicks", input.currentTrends, input.previousTrends),
+      chart: chart("google-overview-clicks", "integer", "clicks", input.currentTrends, input.previousTrends, input.window),
     },
   ];
 

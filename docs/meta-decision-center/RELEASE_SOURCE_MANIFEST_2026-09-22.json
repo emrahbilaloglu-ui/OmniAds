@@ -1,5 +1,5 @@
 {
-  "manifestHash": "3180875867f98a3240e531024a4069a51889afde62b8ec9fa04d112a319e935d",
+  "manifestHash": "0edf4a489f58a851b2fbf0a7a648460ac258d2bff0afc0dc707c7584daaf95de",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -880,11 +880,11 @@
     },
     {
       "path": "components/layout/v2/mobile-scope.test.tsx",
-      "sha256": "018ab4d507ccbd1205e5023d9acc2ba3b69f11112728e0d215e873fc2b8f02a1"
+      "sha256": "83afb8964a95e659f815b1ecbe074e782ebab682ad4b86329936daab969f9eb9"
     },
     {
       "path": "components/layout/v2/mobile-scope.tsx",
-      "sha256": "886d8553d4ba188d1b2911ee4ad3115bbbed47b81ba0ac49795840eff4784ebb"
+      "sha256": "d8f495347ecc6735e3c8a0ae3b7f350b473548f08ea22278a816217911aebe7a"
     },
     {
       "path": "components/meta/decision-center/buyer-language-dom.test.tsx",

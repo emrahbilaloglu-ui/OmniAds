@@ -107,8 +107,8 @@
     {
       "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
       "role": "serving-and-history",
-      "sha256": "2bd9d2f38d71bc8b673fc5342ae6031bc7a36ee588544bcbec89885d2634a7b8",
-      "retention": "Opt-in read-only check on exact account, current job and all scoped snapshot owners against the immutable calibration receipt in the current publication snapshot. Preserve every retained row and historical lineage. The action gate uses the same typed SQL proof for the exact clicked lineage and a fresh Read Committed statement. This check establishes no new decision, archive or removal authority."
+      "sha256": "10fbb671d03ddf562a8a1dad9c58f40aff0450ca144cab7aa85c2e627e8a739f",
+      "retention": "Opt-in read-only check on exact account, current job and all scoped snapshot owners against the immutable calibration receipt in the current publication snapshot. Preserve every retained row and historical lineage. The action gate uses the same typed SQL proof for the exact clicked lineage and a fresh Read Committed statement. This check establishes no new decision, archive or removal authority. V2 digests the same manifest evidence once per selected manifest in the statement. The scheduler may veto an existing calibration reuse claim against its exact receipts."
     },
     {
       "path": "lib/creative-decision-engine/native-archive-pin-census.ts",
@@ -335,8 +335,8 @@
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
       "role": "owned-fixture",
-      "sha256": "56c723acafb562224318aecc9664267df7459874ef0438c34ccdb362e5390264",
-      "retention": "D174 registers all nine actual migrated archive-erasure cases, including durable multi-page tenant cleanup and exact orphan/shared/foreign-byte preservation. Other suites, physical gates, expected counts and rollback proofs remain unchanged. D175 marker regression sets and clears COMMENT only on the owned ephemeral database and calls the shipped shared-object marker reader. No retained-table selection, row mutations, pins, expected test counts or retention policy changed. D178: exact erasure-suite count is68 including the new application-level raw owner/alias erasure test; every prior negative and historical test remains required. D182 requires all six real JIT-scope seam tests, including the separately compiled scope over the cached executor; no test omission or production behavior change. The migrated PostgreSQL suite now includes the backup receipt, restricted role, pending restoration and permanent cascade scenario. The additional owned PostgreSQL publication seam runs against the normal deploy migrations and tests existing source history readback and calibration receipt matching."
+      "sha256": "147f68028ea24759ca382b1690e986ce945685d645941636ca7497b15f079711",
+      "retention": "D174 registers all nine actual migrated archive-erasure cases, including durable multi-page tenant cleanup and exact orphan/shared/foreign-byte preservation. Other suites, physical gates, expected counts and rollback proofs remain unchanged. D175 marker regression sets and clears COMMENT only on the owned ephemeral database and calls the shipped shared-object marker reader. No retained-table selection, row mutations, pins, expected test counts or retention policy changed. D178: exact erasure-suite count is68 including the new application-level raw owner/alias erasure test; every prior negative and historical test remains required. D182 requires all six real JIT-scope seam tests, including the separately compiled scope over the cached executor; no test omission or production behavior change. The migrated PostgreSQL suite now includes the backup receipt, restricted role, pending restoration and permanent cascade scenario. The additional owned PostgreSQL publication seam runs against the normal deploy migrations and tests existing source history readback and calibration receipt matching. The optional publication benchmark runs only in the focused disposable migrated cluster."
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -425,8 +425,8 @@
     {
       "path": "scripts/native-publication-authority-seam.ts",
       "role": "owned-fixture",
-      "sha256": "3820649ab5c50d17fc13ad039c50f44b602a944539085759cd004e57b674e61b",
-      "retention": "Migrated owned PostgreSQL fixtures exercise selected snapshot and calibration ownership, complete closed publication coverage and concurrently changed observations. The owned PostgreSQL test exercises concurrent publication, atomic claim/withdraw predicates and the real manual and automation entry points."
+      "sha256": "3eec7eadbd9866f7f9dd9f67c837757ed8c6243eab8f2964da12241d1b66d421",
+      "retention": "Migrated owned PostgreSQL fixtures exercise selected snapshot and calibration ownership, complete closed publication coverage and concurrently changed observations. The owned PostgreSQL test exercises concurrent publication, atomic claim/withdraw predicates and the real manual and automation entry points. The owned v2 checks add legacy receipt refusal and scheduled calibration comparison without changing fixture ownership."
     },
     {
       "path": "scripts/native-publication-automation-seam.ts",
@@ -531,5 +531,5 @@
       "retention": "Preserve declared original date/account/job/tenant selections; operator source hash is not proof of live or transitive closure."
     }
   ],
-  "sourceInventorySha256": "f7057dc71cec4c41fa7e0a12367a0b57044f42e0c6a314e5df7570011c719e4b"
+  "sourceInventorySha256": "a3198b82dd6880ead8b18a7e2124ae719561c406e3867ca14a63e41e9d174164"
 }

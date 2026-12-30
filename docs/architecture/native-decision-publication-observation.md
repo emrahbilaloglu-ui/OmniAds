@@ -23,6 +23,20 @@ new slice, a manifest rebind, or changed proof can invalidate the fingerprint
 without changing counts. The digest applies to publication metadata. Facts and
 configuration can change independently and retain their existing gates.
 
+`native-selected-publication.v2` hashes the canonical JSONB array of manifest
+proof fields once per distinct selected manifest in the same statement. The
+materialized result serves all three surfaces. The outer digest retains day,
+surface, pointer, slice and manifest identity, slice proof and the manifest
+digest. Manifest ownership, date and cutoff filter before hashing. A pointer
+that names an inadmissible manifest still enters the classifier and fails its
+proof. The work scales with the bytes of distinct eligible manifests and the
+bounded set of 270 surface-days.
+
+A v1 receipt stays in its original history. Current v2 authority requires
+matching v2 calibration and decision receipts. Producer receipt capture must
+precede any separate rollout of the enforcement switches. Older receipts
+produce the unverified result even if their digest strings match.
+
 Calibration writes `source_publication` on the account's existing immutable
 batch receipt after capturing the observation in its source transaction. A
 successful decision writes `source_publication_receipts` alongside existing
@@ -94,9 +108,34 @@ account-level barrier shared with every publisher. Activation also requires
 proof of real account coverage and query budgets. Canonical reuse, natural
 sync progress and capacity must be qualified before changing cadence.
 
+## Optional scheduled calibration revalidation
+
+`ENGINE_V3_NATIVE_CALIBRATION_PUBLICATION_GATE_ENABLED` defaults off and
+requires producer receipt capture. It can veto an otherwise reusable
+calibration. The scheduler binds the same successful calibration run it
+selected for the current slot, checks the complete batch and its hashes, then
+compares each selected physical account's three-surface publication in one SQL
+statement. An unavailable observation, an older contract, duplicate receipts
+or a mismatch yields a reuse refusal. The existing source repair, target,
+slot, selection, failure and empty-to-populated checks continue to apply.
+
+Storage savings depend on a separate, proven generation reuse policy. The
+existing producer can finish canonical reuse before capturing publication
+evidence, and a calibration batch replay keeps the existing decision retry
+cooldown. Same-account reconnect and configuration changes require their own
+evidence. A persistent proof failure can keep calibration eligible for further
+attempts. Validate those paths, account-local close boundaries and query cost
+before activating this gate or reconsidering cadence.
+
 ## Owned verification
 
 `ADSECUTE_EPHEMERAL_ONLY_NATIVE_PUBLICATION_SEAM=1 npm run test:migrations-from-zero`
 runs the publication seam after the real deployment migration entry point.
 The normal migrated database suite includes it. The test database is a
 disposable loopback PostgreSQL 16 cluster. No provider request is needed.
+
+Add `ADSECUTE_EPHEMERAL_BENCHMARK_NATIVE_PUBLICATION=1` to compare the pinned v1
+and current v2 query on three synthetic accounts. The benchmark alternates 15
+warm observations per version and reports p50, p95 and actual PostgreSQL plan
+rows and buffers. Fixture row counts describe manifests and slices. The
+benchmark measures proof work with synthetic metadata sizes.

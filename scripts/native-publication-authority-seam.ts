@@ -4,6 +4,7 @@ import { Client } from "pg";
 import type { DbClient } from "@/lib/db";
 import { AD_CALIBRATION_JOB_NAME, computeNativeAdCalibrationCellSetHash, NATIVE_AD_CALIBRATION_CONTRACT_VERSION, runAdCalibrationJob } from "@/lib/creative-decision-engine/jobs/ad-calibration-job";
 import { AD_DECISIONS_JOB_NAME } from "@/lib/creative-decision-engine/jobs/ad-decisions-job";
+import { readNativeCalibrationReuseReceipt, readSuccessfulNativeJobs } from "@/lib/creative-decision-engine/jobs/native-ad-scheduled";
 import { AD_DECISION_EVALUATION_CONTRACT_VERSION } from "@/lib/creative-decision-engine/evaluation-store";
 import { NATIVE_AD_ENGINE_VERSION } from "@/lib/creative-decision-engine/types";
 import { verifyOwnedNativePublicationManualClaim } from "./native-publication-manual-claim-seam";
@@ -100,7 +101,7 @@ async function withRolledBack(client: Client, test: () => Promise<void>) {
   finally { await client.query("ROLLBACK"); }
 }
 
-async function verifyCalibrationReceipt(client: Client) {
+async function verifyCalibrationReceipt(client: Client, peer: Client) {
   const { rows: [clock] } = await client.query<{ as_of: string; last_closed: string }>(`
     SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS as_of,
       to_char((now() AT TIME ZONE 'UTC')::date - 2, 'YYYY-MM-DD') AS last_closed`);
@@ -136,9 +137,12 @@ async function verifyCalibrationReceipt(client: Client) {
   };
 
   const flag = "ENGINE_V3_NATIVE_PUBLICATION_RECEIPTS_ENABLED";
+  const reuseGate = "ENGINE_V3_NATIVE_CALIBRATION_PUBLICATION_GATE_ENABLED";
   const previous = process.env[flag];
+  const previousGate = process.env[reuseGate];
   try {
     delete process.env[flag];
+    delete process.env[reuseGate];
     const legacy = await run();
     assert.equal(legacy.status, "success", `flag-off calibration failed: ${legacy.errorMessage ?? "unknown"}`);
     const legacyReceipt = await readBatchReceipt(legacy.jobRunId);
@@ -169,13 +173,97 @@ async function verifyCalibrationReceipt(client: Client) {
       sourceManifestHash: batch.sourceManifestHash };
     assert.equal(compareNativePublicationWithCalibration(expected, selected, [receipt]), "matched");
     assert.equal(compareNativePublicationWithCalibration(expected, selected, [legacyReceipt]), "calibration_unverified");
+
+    const reusable = { reusable: true, reason: "reusable" };
+    const publicationMismatch = { reusable: false, reason: "source_publication_receipt_mismatch" };
+    const readReuse = (calibrationRunId = verified.jobRunId) => readNativeCalibrationReuseReceipt({
+      businessId: binding.businessId, asOf: clock.as_of, decisionCutoff: new Date().toISOString(), calibrationRunId,
+    }, db);
+    const hasScheduledCalibration = async () => (await readSuccessfulNativeJobs({
+      businessIds: [binding.businessId], asOf: clock.as_of, decisionCutoff: new Date().toISOString(),
+    }, db)).get(binding.businessId)?.has(AD_CALIBRATION_JOB_NAME);
+    const setBatches = (batches: unknown[]) => client.query(
+      "UPDATE engine_v3_job_runs SET error_json=$2 WHERE id=$1", [verified.jobRunId, { metadata: { batches } }],
+    );
+    const changeSlice = (connection: Client, surface: "campaign_daily" | "adset_daily") => connection.query(
+      "UPDATE meta_authoritative_slice_versions SET validation_summary = '{\"review\":true}'::jsonb WHERE id=$1::uuid",
+      [publication.slices.get(surface)],
+    );
+    await withRolledBack(client, async () => {
+      await changeSlice(client, "campaign_daily");
+      assert.deepEqual(await readReuse(), reusable, "gate-off legacy scheduler keeps its existing policy");
+    });
+    process.env[reuseGate] = "true";
+    assert.deepEqual(await readReuse(), reusable, "matching receipt permits only previously eligible calibration reuse");
+    const planDb = queryClient(client);
+    planDb.query = async <Row extends Record<string, unknown>>(sql: string, args: unknown[] = []) => {
+      const result = await client.query(`EXPLAIN (FORMAT JSON) ${sql}`, args);
+      const plan = JSON.stringify(result.rows[0]);
+      assert.equal((plan.match(/"Subplan Name":"CTE manifest_proofs"/g) ?? []).length, 1,
+        "the scheduler must plan the manifest proof once for both its verdict and reason");
+      return db.query<Row>(sql, args);
+    };
+    assert.deepEqual(await readNativeCalibrationReuseReceipt({
+      businessId: binding.businessId, asOf: clock.as_of, decisionCutoff: new Date().toISOString(),
+      calibrationRunId: verified.jobRunId,
+    }, planDb), reusable);
+    assert.equal(await hasScheduledCalibration(), true, "the scheduler binds the latest selected successful run");
+    assert.deepEqual(await readReuse(randomUUID()), { reusable: false, reason: "calibration_run_changed" });
+    for (const surface of ["campaign_daily", "adset_daily"] as const) {
+      await withRolledBack(client, async () => {
+        await changeSlice(client, surface);
+        assert.deepEqual(await readReuse(), publicationMismatch, `${surface} changed with the same clocks, IDs and Ad facts`);
+        assert.equal(await hasScheduledCalibration(), false, `${surface} drift must reach the scheduler's normal scan`);
+      });
+    }
+    await withRolledBack(client, async () => {
+      await client.query(`UPDATE meta_authoritative_publication_pointers SET updated_at=updated_at+interval '1 hour'
+        WHERE active_slice_version_id=ANY($1::uuid[])`, [[...publication.slices.values()]]);
+      assert.deepEqual(await readReuse(), reusable, "a clock-only republish keeps the same observation");
+      await client.query(`UPDATE meta_authoritative_publication_pointers SET updated_at=now()+interval '1 hour'
+        WHERE active_slice_version_id=$1::uuid`, [publication.slices.get("campaign_daily")]);
+      assert.deepEqual(await readReuse(), publicationMismatch, "evidence beyond the supplied cutoff cannot certify reuse");
+    });
+    await withRolledBack(client, async () => {
+      await client.query(`UPDATE meta_authoritative_publication_pointers
+        SET publication_reason='manifest_rebind_repair',
+            updated_at=(SELECT started_at FROM engine_v3_job_runs WHERE id=$2::uuid)
+        WHERE active_slice_version_id=$1::uuid`, [publication.slices.get("ad_daily"), verified.jobRunId]);
+      assert.deepEqual(await readReuse(), { reusable: false, reason: "source_publication_changed" },
+        "the existing authoritative repair veto takes priority");
+    });
+    await withRolledBack(client, async () => {
+      await client.query("UPDATE business_provider_accounts SET is_selected=false WHERE business_id=$1", [binding.businessId]);
+      assert.deepEqual(await readReuse(), { reusable: false, reason: "selected_accounts_changed" });
+    });
+    await withRolledBack(client, async () => {
+      await setBatches([{ ...receipt, source_publication: { ...expected, contractVersion: "native-selected-publication.v1" } }]);
+      assert.deepEqual(await readReuse(), publicationMismatch, "legacy proof cannot attest a v2 fingerprint");
+      await setBatches([{ ...receipt, source_publication: { ...expected, surfaces: [] } }]);
+      assert.deepEqual(await readReuse(), publicationMismatch, "malformed coverage cannot attest an equal digest");
+      await setBatches([{ ...receipt, source_manifest_hash: "f".repeat(64) }]);
+      assert.deepEqual(await readReuse(), publicationMismatch, "a receipt must bind the exact complete batch hashes");
+      await setBatches([receipt, receipt]);
+      assert.deepEqual(await readReuse(), publicationMismatch, "a duplicate receipt cannot certify the account");
+    });
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    try {
+      assert.deepEqual(await readReuse(), reusable);
+      await changeSlice(peer, "adset_daily");
+      assert.deepEqual(await readReuse(), reusable, "the scheduler proof and calibration receipt share a snapshot");
+    } finally { await client.query("ROLLBACK"); }
+    assert.deepEqual(await readReuse(), publicationMismatch, "a fresh statement sees the committed ad set proof change");
+
     await client.query(`UPDATE meta_authoritative_source_manifests SET meta_json=meta_json || '{"revision":"later proof"}'
       WHERE id=$1::uuid`, [publication.manifest]);
     assert.equal(compareNativePublicationWithCalibration(await observe(), selected, [receipt]), "publication_changed");
     console.log("[native-publication-authority-seam] PASS actual calibration, default-off replay, enabled same-batch publication receipt");
+    console.log("[native-publication-authority-seam] PASS actual scheduler receipt: legacy behavior, exact physical batch, campaign/ad set drift, clock/cutoff and committed visibility");
   } finally {
     if (previous === undefined) delete process.env[flag];
     else process.env[flag] = previous;
+    if (previousGate === undefined) delete process.env[reuseGate];
+    else process.env[reuseGate] = previousGate;
   }
 }
 
@@ -306,6 +394,14 @@ async function verifyReadAuthority(client: Client, peer: Client) {
     assert.equal(await read(), "native_publication_unverified", "a different batch cannot inherit the receipt");
     await updateTerminal({ ...terminal.metadata, hydration_receipts: [{ ...hydration, expected_ad_count: 2 }] });
     assert.equal(await read(), "native_publication_unverified", "incomplete snapshot scope cannot inherit the receipt");
+  });
+  await withRolledBack(client, async () => {
+    const v1 = { ...publication, contractVersion: "native-selected-publication.v1" };
+    await client.query("UPDATE engine_v3_job_runs SET error_json=$2 WHERE id=$1", [calibrationId,
+      { metadata: { batches: [{ ...source, source_publication: v1 }] } }]);
+    await updateTerminal({ ...terminal.metadata, source_publication_receipts: [{ ...decision, source_publication: v1 }] });
+    assert.equal(await read(), "native_publication_unverified", "matching legacy receipts cannot obtain current read authority");
+    assert.equal(await verifyNativePublicationAction(db, action), "native_publication_unverified");
   });
   await withRolledBack(client, async () => {
     const otherCell = randomUUID();
@@ -512,7 +608,7 @@ export async function verifyNativePublicationAuthoritySeam(databaseUrl: string):
     assert.notEqual(nextSnapshot.fingerprint, baseline.fingerprint, "the next transaction detects a material manifest change without a new id or timestamp");
     assert.deepEqual(nextSnapshot.surfaces, baseline.surfaces, "equal publication counts do not mean identical proof");
     console.log("[native-publication-authority-seam] PASS real migrated PG16, three surfaces, closed dates, zero/absent/provisional coverage, scope refusal, stable clock-only republish and repeatable visibility");
-    await verifyCalibrationReceipt(client);
+    await verifyCalibrationReceipt(client, peer);
     await verifyReadAuthority(client, peer);
   } finally {
     await peer.end();

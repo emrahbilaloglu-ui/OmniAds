@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
 import { Client } from "pg";
+import { GET as readCurrentEvidence } from "@/app/api/creatives/decision-engine-v3/evidence/route";
+import { attachSessionCookie, createSession } from "@/lib/auth";
 import { getDb, resetDbClientCache, type DbClient } from "@/lib/db";
 import { DECISION_ORIGIN_AD_EXECUTION_CONTRACT_VERSION } from "@/lib/creative-decision-engine/execution-safety";
 import type { EngineV3Flags } from "@/lib/creative-decision-engine/feature-flags";
@@ -16,7 +19,8 @@ import { persistMetaEntityObservation } from "@/lib/meta/entity-state-history";
 import { createMetaFinalizationCompletenessProof } from "@/lib/meta/finalization-proof";
 import {
   createMetaAuthoritativeSliceVersion, createMetaAuthoritativeSourceManifest,
-  publishMetaAuthoritativeSliceVersion, replaceMetaAdDailySlice,
+  publishMetaAuthoritativeSliceVersion, replaceMetaAdDailySlice, upsertMetaAdSetDailyRows,
+  upsertMetaCampaignDailyRows,
 } from "@/lib/meta/warehouse";
 import type { MetaAdDailyRow } from "@/lib/meta/warehouse-types";
 
@@ -29,7 +33,7 @@ const AD = "publication-fact-ad-1";
 const CREATIVE = "publication-fact-creative-1";
 const TEST_TOKEN = "synthetic-no-network";
 
-type Fixture = Omit<NativePublicationScope, "cutoff"> & { yesterday: string };
+type Fixture = Omit<NativePublicationScope, "cutoff"> & { ownerId: string; yesterday: string };
 type Publication = { status: string; fingerprint: string | null };
 
 async function seed(client: Client): Promise<Fixture> {
@@ -45,6 +49,8 @@ async function seed(client: Client): Promise<Fixture> {
   await client.query("INSERT INTO users (id,name,email,password_hash) VALUES ($1,'Synthetic publisher',$2,'unused')",
     [ownerId, `${ownerId}@example.invalid`]);
   await client.query("INSERT INTO businesses (id,name,owner_id) VALUES ($1,'Publication fact fixture',$2)", [businessId, ownerId]);
+  await client.query(`INSERT INTO memberships (user_id,business_id,role,status) VALUES ($1,$2,'admin','active')
+    ON CONFLICT (user_id,business_id) DO UPDATE SET role='admin',status='active'`, [ownerId, businessId]);
   await client.query(`INSERT INTO provider_accounts (id,provider,external_account_id,account_name,timezone,currency)
     VALUES ($1,'meta',$2,'Synthetic publisher','UTC','USD')`, [providerAccountRefId, providerAccountId]);
   await client.query(`INSERT INTO business_provider_accounts
@@ -121,7 +127,30 @@ async function seed(client: Client): Promise<Fixture> {
       observedAt, presence: "present", learningSource: "not_observed", budgetOrigin: "not_observed", fieldCoverage: {},
     })),
   });
-  return { businessId, providerAccountRefId, providerAccountId, asOfDate: day.today, yesterday: day.yesterday };
+  return { businessId, ownerId, providerAccountRefId, providerAccountId, asOfDate: day.today, yesterday: day.yesterday };
+}
+
+async function writeTodayParents(client: Client, fixture: Fixture) {
+  const { businessId, providerAccountId, providerAccountRefId, asOfDate: date } = fixture;
+  // The single-day Meta dashboard writers use these same upserts without a run.
+  // The parent IDs match the closed days' ads, but no ad fact exists today.
+  const parent = { businessId, providerAccountId, date, campaignId: CAMPAIGN, accountTimezone: "UTC", accountCurrency: "USD",
+    spend: 5000, impressions: 1000, clicks: 20, reach: 900, frequency: 1.11, conversions: 0, revenue: 0, roas: 0,
+    cpa: null, ctr: 2, cpc: 250, sourceSnapshotId: null, optimizationGoal: "OFFSITE_CONVERSIONS",
+    bidStrategyType: null, bidStrategyLabel: null, manualBidAmount: null, bidValue: null, bidValueFormat: null,
+    dailyBudget: null, lifetimeBudget: null, isBudgetMixed: false, isConfigMixed: false,
+    isOptimizationGoalMixed: false, isBidStrategyMixed: false, isBidValueMixed: false };
+  await upsertMetaCampaignDailyRows([{ ...parent, campaignNameCurrent: null, campaignNameHistorical: null,
+    campaignStatus: "ACTIVE", objective: "OUTCOME_SALES", buyingType: null }]);
+  await upsertMetaAdSetDailyRows([{ ...parent, adsetId: AD_SET, adsetNameCurrent: null, adsetNameHistorical: null,
+    adsetStatus: "ACTIVE" }]);
+
+  for (const table of ["meta_campaign_daily", "meta_adset_daily"]) {
+    const { rows } = await client.query(`SELECT source_run_id,source_snapshot_id,truth_state,truth_version,validation_status,finalized_at FROM ${table}
+      WHERE business_ref_id=$1 AND provider_account_ref_id=$2 AND date=$3::date`, [businessId, providerAccountRefId, date]);
+    assert.deepEqual(rows, [{ source_run_id: null, source_snapshot_id: null, truth_state: "finalized", truth_version: 1,
+      validation_status: "passed", finalized_at: null }]);
+  }
 }
 
 async function seedConfig(client: Client, fixture: Fixture) {
@@ -164,8 +193,8 @@ async function seedConfig(client: Client, fixture: Fixture) {
   }
 }
 
-function replaceUnpublishedFacts(fixture: Fixture, sourceRunId: string, count = AD_COUNT, spend = 135) {
-  const { businessId, providerAccountId, yesterday: date } = fixture;
+function replaceUnpublishedFacts(fixture: Fixture, sourceRunId: string, count = AD_COUNT, spend = 135, date = fixture.yesterday) {
+  const { businessId, providerAccountId } = fixture;
   const rows: MetaAdDailyRow[] = Array.from({ length: count }, (_, index) => ({
     businessId, providerAccountId, date, sourceRunId, sourceSnapshotId: null, accountTimezone: "UTC", accountCurrency: "USD",
     campaignId: CAMPAIGN, adsetId: AD_SET, adId: `publication-fact-ad-${index + 1}`, adStatus: "ACTIVE",
@@ -237,7 +266,19 @@ async function runProducers(fixture: Fixture) {
   return { ...receipt, ...await readProducedAd(db, fixture, decisions.jobRunId) };
 }
 
-async function verifyAdapterRefusal(fixture: Fixture, scope: NativePublicationActionScope, replacementRun: string) {
+async function callEvidenceRoute(scope: NativePublicationActionScope, cookie: string) {
+  const params = new URLSearchParams({ businessId: scope.businessId, providerAccountId: scope.providerAccountId,
+    adId: scope.adId, asOf: scope.asOfDate, clickedJobRunId: scope.jobRunId, clickedSnapshotId: scope.snapshotId,
+    clickedEvaluationId: scope.evaluationId, clickedProviderAccountRefId: scope.providerAccountRefId,
+    clickedInputHash: scope.inputHash, clickedDecisionHash: scope.decisionHash });
+  const response = await readCurrentEvidence(new NextRequest(`http://localhost/api/creatives/decision-engine-v3/evidence?${params}`, {
+    headers: { cookie },
+  }));
+  assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+  return { status: response.status, body: await response.json() };
+}
+
+async function verifyAdapterRefusal(fixture: Fixture, scope: NativePublicationActionScope) {
   const previousFetch = globalThis.fetch;
   const methods: string[] = [];
   let replaced = false;
@@ -254,7 +295,8 @@ async function verifyAdapterRefusal(fixture: Fixture, scope: NativePublicationAc
     const result = await pauseAd({ businessId: fixture.businessId, providerAccountId: fixture.providerAccountId,
       accessToken: TEST_TOKEN, connectionGeneration: "1:connected" }, AD, {
       beforeMutationAttempt: async () => {
-        await replaceUnpublishedFacts(fixture, replacementRun);
+        // The previously unused parents now share a day and entity IDs with a real Ad fact.
+        await replaceUnpublishedFacts(fixture, randomUUID(), 1, 135, fixture.asOfDate);
         replaced = true;
       },
       nativePublication: { scope, request: { contractVersion: DECISION_ORIGIN_AD_EXECUTION_CONTRACT_VERSION,
@@ -279,7 +321,8 @@ export async function verifyNativePublicationFactProducerSeam(databaseUrl: strin
   assert(url.hostname === "127.0.0.1" && url.pathname === `/${DATABASE}` && port > 1024 && ![5432, 15432].includes(port));
   const client = new Client({ connectionString: url.href });
   const env = { DATABASE_URL: url.href, DATABASE_URL_UNPOOLED: url.href, META_AUTOMATION_LIVE_WRITES: "true",
-    ENGINE_V3_NATIVE_PUBLICATION_RECEIPTS_ENABLED: "true", ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED: "true" };
+    DECISION_ENGINE_V3_ENABLED: "true", ENGINE_V3_NATIVE_PUBLICATION_RECEIPTS_ENABLED: "true",
+    ENGINE_V3_NATIVE_PUBLICATION_READ_GATE_ENABLED: "true", ENGINE_V3_NATIVE_PUBLICATION_ACTION_GATE_ENABLED: "true" };
   const previous = Object.keys(env).map((key) => [key, process.env[key]] as const);
   await client.connect();
   try {
@@ -292,6 +335,12 @@ export async function verifyNativePublicationFactProducerSeam(databaseUrl: strin
     const db = getDb();
     const fixture = await seed(client);
     await seedConfig(client, fixture);
+    const requestScope = { ...fixture, cutoff: new Date().toISOString() };
+    const beforeParents = await readNativePublicationObservation(db, requestScope);
+    assert.equal(beforeParents.status, "observed");
+    await writeTodayParents(client, fixture);
+    assert.deepEqual(await readNativePublicationObservation(db, { ...requestScope, cutoff: new Date().toISOString() }), beforeParents,
+      "unpublished parents with matching Ad IDs on older dates must preserve the selected publication fingerprint");
     const baseline = await runProducers(fixture);
     assert.equal(baseline.calibration.source_publication.status, "observed");
     assert.equal(baseline.decision.status, "matched");
@@ -299,8 +348,42 @@ export async function verifyNativePublicationFactProducerSeam(databaseUrl: strin
     assert.equal(await verifyNativePublicationRead(db, baseline.scope), null);
     assert.equal(await verifyNativePublicationAction(db, baseline.scope), null);
 
+    const session = await createSession({ userId: fixture.ownerId, activeBusinessId: fixture.businessId });
+    const cookieResponse = new NextResponse();
+    attachSessionCookie(cookieResponse, session.token, session.expiresAt);
+    const cookie = cookieResponse.headers.get("set-cookie")?.split(";", 1)[0];
+    assert(cookie);
+    const evidence = await callEvidenceRoute(baseline.scope, cookie);
+    assert.equal(evidence.status, 200, JSON.stringify(evidence.body));
+    assert.equal(evidence.body.status, "available");
+    assert.equal(evidence.body.lineage.snapshot.id, baseline.scope.snapshotId);
+    assert.equal(evidence.body.lineage.evaluation.id, baseline.scope.evaluationId);
+
+    await verifyAdapterRefusal(fixture, baseline.scope);
+    const refused = await callEvidenceRoute(baseline.scope, cookie);
+    assert.equal(refused.status, 409, JSON.stringify(refused.body));
+    assert.equal(refused.body.reason, "native_publication_unavailable");
+    const deleted = await client.query(`DELETE FROM meta_ad_daily WHERE business_ref_id=$1 AND provider_account_ref_id=$2
+      AND date=$3::date AND ad_id=$4`, [fixture.businessId, fixture.providerAccountRefId, fixture.asOfDate, AD]);
+    assert.equal(deleted.rowCount, 1);
+    assert.equal((await callEvidenceRoute(baseline.scope, cookie)).status, 200);
+
+    for (const table of ["meta_campaign_daily", "meta_adset_daily"]) {
+      const target = [fixture.businessId, fixture.providerAccountRefId, fixture.yesterday];
+      const original = await client.query<{ source_run_id: string }>(`SELECT source_run_id FROM ${table}
+        WHERE business_ref_id=$1 AND provider_account_ref_id=$2 AND date=$3::date`, target);
+      assert.equal(original.rowCount, 1);
+      assert(original.rows[0]?.source_run_id);
+      await client.query(`UPDATE ${table} SET source_run_id=$4
+        WHERE business_ref_id=$1 AND provider_account_ref_id=$2 AND date=$3::date`, [...target, randomUUID()]);
+      assert.equal(await verifyNativePublicationRead(db, baseline.scope), "native_publication_unavailable");
+      assert.equal(await verifyNativePublicationAction(db, baseline.scope), "native_publication_unavailable");
+      await client.query(`UPDATE ${table} SET source_run_id=$4 WHERE business_ref_id=$1 AND provider_account_ref_id=$2
+        AND date=$3::date`, [...target, original.rows[0].source_run_id]);
+    }
+
     const replacementRun = randomUUID();
-    await verifyAdapterRefusal(fixture, baseline.scope, replacementRun);
+    await replaceUnpublishedFacts(fixture, replacementRun);
     const [count] = await db.query<{ replacement: number; still_published: number }>(`SELECT
       count(*) FILTER (WHERE d.source_run_id=$4)::int AS replacement,
       count(*) FILTER (WHERE d.source_run_id=p.published_by_run_id)::int AS still_published
@@ -352,7 +435,7 @@ export async function verifyNativePublicationFactProducerSeam(databaseUrl: strin
     assert.equal(restored.decision.status, "matched");
     assert.equal(await verifyNativePublicationRead(db, restored.scope), null);
     assert.equal(await verifyNativePublicationAction(db, restored.scope), null);
-    console.log("[native-publication-fact-producer-seam] PASS real calibration and Ad producers, full and partial unpublished replacements, zero provider POST, and recovery after all three surfaces republish");
+    console.log("[native-publication-fact-producer-seam] PASS real producers and exact HTTP evidence with unused Today parents, fail-closed consumed parents and full/partial unpublished Ad facts, zero provider POST, and recovery after all three surfaces republish");
   } finally {
     resetDbClientCache();
     for (const [key, value] of previous) {

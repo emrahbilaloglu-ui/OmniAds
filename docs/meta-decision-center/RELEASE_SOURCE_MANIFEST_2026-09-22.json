@@ -1,5 +1,5 @@
 {
-  "manifestHash": "86672302efe6e69c2472d501a0db283521a9d16292abc4a51deb88975b7fa835",
+  "manifestHash": "dcd4f5bb63c59f5a98cbbea48fd293bf8ddfbc02dae531cef8a22d45f9824d5f",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1260,7 +1260,7 @@
     },
     {
       "path": "docs/architecture/native-decision-publication-observation.md",
-      "sha256": "d500254a37977777fb22cfbbaee3d77e4b5e0efc88c428c9645c01e608bcfb4f"
+      "sha256": "94c3d254fc938c11fc4cdae3e045212f3a903e575e209bad83519aca52abdd14"
     },
     {
       "path": "docs/architecture/native-evidence-archive-contract.md",
@@ -1296,7 +1296,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "afe8e095d47b5ba1ad27b50ba68e70f78f66d041fd4e60794b9c008dc784362f"
+      "sha256": "a668421717bf62b2b79b8c2b74f6b5fc65a928628ef89ed0985668f56a4ef2fb"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -2172,7 +2172,7 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
-      "sha256": "0b74165ffe0cd2508e26d33b7561e9bd909c133cfe880524810266ee96f7112f"
+      "sha256": "703b583ab2f14e922bee8f41d30ade41d64161e5b3452758bed53e90d434deaa"
     },
     {
       "path": "lib/creative-decision-engine/jobs/operator-response-job.ts",
@@ -4444,7 +4444,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "3eaf7b5690732fd2b6451db0ea36b2912a8677d29738a341b04ae2f3b9185390"
+      "sha256": "4c47cb0d39dc5c958f4b8b12ddc2b7a3c5bdf23d0643a2f6d9f5cfaec89a15ad"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4468,7 +4468,7 @@
     },
     {
       "path": "scripts/native-publication-authority-seam.ts",
-      "sha256": "9aacbfb3e96751c085147cd70ccdd2ff93436559bd39c8596fe0fe7d89098137"
+      "sha256": "aee72fbf7302a9565fe7459468e2c13439fe446e29eabf0e3c35a01d72391059"
     },
     {
       "path": "scripts/native-publication-automation-seam.ts",
@@ -4476,7 +4476,7 @@
     },
     {
       "path": "scripts/native-publication-fact-producer-seam.ts",
-      "sha256": "41b93d4c353db3c375bfe2ea127430312e6d1de4d4cd93fbc25124c50b2f0352"
+      "sha256": "30d8e09a7d57914a79ead2ebf361e46cc3c5300105c8a0a91461fec7d68b945a"
     },
     {
       "path": "scripts/native-publication-fingerprint-benchmark.ts",
@@ -4672,7 +4672,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "51c6afe10c462f3d08a551c2356c3db42da78cab107c415c2f4e60f1faa31225"
+      "sha256": "7ca22f3ada3c2e58a34ae911800ab403d26431e15f6525383f3142d95d778eb7"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

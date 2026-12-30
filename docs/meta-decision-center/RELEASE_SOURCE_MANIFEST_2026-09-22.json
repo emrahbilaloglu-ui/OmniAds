@@ -1,5 +1,5 @@
 {
-  "manifestHash": "b806560c200148d98f91469d034638222750f35a0cad9f6217bf92748f095922",
+  "manifestHash": "cff9300bcfebbd2078db9bc2bfd8cc42ac3bba80f323dc2b7ccf9036cd9c4b11",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -648,7 +648,7 @@
     },
     {
       "path": "app/globals.css",
-      "sha256": "2be6cc6f802380363ce21f06da177e850d4618c16b4f0d8fe365eff3b327474c"
+      "sha256": "e5a12ec6df7b22e88fd54822d93de4bc803417722c55dbd5467a04c5593d1501"
     },
     {
       "path": "app/layout.tsx",
@@ -919,6 +919,14 @@
       "sha256": "937750a8f1e2b28216f40e3177c6171efa33f5bd8881d5e5eefc052744a439e6"
     },
     {
+      "path": "components/layout/global-search.test.tsx",
+      "sha256": "699b138d1af410fcde2db9e37141376b42b51430af4593094f1431d2d9941040"
+    },
+    {
+      "path": "components/layout/GlobalSearch.tsx",
+      "sha256": "5fad3109ec561a5ff3f8a0d2c4adfad0db35976110cba69d133b55475b61c225"
+    },
+    {
       "path": "components/layout/v2/app-rail.test.tsx",
       "sha256": "e412fe6cc96c57e1afec87a695475fbc94a185e73352f6527d4e2d3d07b17d43"
     },
@@ -928,11 +936,11 @@
     },
     {
       "path": "components/layout/v2/app-topbar.test.tsx",
-      "sha256": "6fd25ad25a5ea0d5da15025cd8f84015d9c67223ab5a0cd615bbddb9dcc8abc2"
+      "sha256": "dc51817ca47325f136a4b9c7965c45815423a2ae6886ca006acfdaaf1ad91875"
     },
     {
       "path": "components/layout/v2/app-topbar.tsx",
-      "sha256": "ebbe889c0153de548f8d04df278640dba44c8a3c006e3cf10dc19f9ac29f9855"
+      "sha256": "58a9353919c6371ced628e2eaa706be0c680fc26be3e601e0efbc5eb0161dcf9"
     },
     {
       "path": "components/layout/v2/mobile-scope.test.tsx",

@@ -26,6 +26,9 @@ describe("canonical command launcher", () => {
 
     expect(html).toContain('<button type="button"');
     expect(html).toContain('aria-label="Jump or act"');
+    expect(html).toContain('aria-keyshortcuts="Meta+K Control+K"');
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).not.toContain('hidden md:inline-flex');
     expect(html).toContain("Jump or act…");
     expect(html).toContain("⌘K");
     expect(html).not.toContain("<input");

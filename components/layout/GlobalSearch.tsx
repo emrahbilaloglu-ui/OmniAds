@@ -43,8 +43,10 @@ export function GlobalSearch({
   return (
     <button
       type="button"
-      className="adv-search hidden md:inline-flex"
+      className="adv-search"
       aria-label="Jump or act"
+      aria-keyshortcuts="Meta+K Control+K"
+      title="Jump or act (⌘K / Ctrl+K)"
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-controls="dashboard-command-palette"

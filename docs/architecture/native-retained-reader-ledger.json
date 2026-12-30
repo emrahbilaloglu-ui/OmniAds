@@ -107,8 +107,8 @@
     {
       "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
       "role": "serving-and-history",
-      "sha256": "0b74165ffe0cd2508e26d33b7561e9bd909c133cfe880524810266ee96f7112f",
-      "retention": "Opt-in read-only check on exact account, current job and all scoped snapshot owners against the immutable calibration receipt in the current publication snapshot. Preserve every retained row and historical lineage. The action gate uses the same typed SQL proof for the exact clicked lineage and a fresh Read Committed statement. This check establishes no new decision, archive or removal authority. V2 digests the same manifest evidence once per selected manifest in the statement. The scheduler may veto an existing calibration reuse claim against its exact receipts. V3 checks present warehouse fact ownership and staged counts within the bounded current account scope. Original archive and retained snapshot ownership are unchanged."
+      "sha256": "703b583ab2f14e922bee8f41d30ade41d64161e5b3452758bed53e90d434deaa",
+      "retention": "Opt-in read-only check on exact account, current job and all scoped snapshot owners against the immutable calibration receipt in the current publication snapshot. Preserve every retained row and historical lineage. The action gate uses the same typed SQL proof for the exact clicked lineage and a fresh Read Committed statement. This check establishes no new decision, archive or removal authority. V2 digests the same manifest evidence once per selected manifest in the statement. The scheduler may veto an existing calibration reuse claim against its exact receipts. V3 checks present warehouse fact ownership and staged counts within the bounded current account scope. Original archive and retained snapshot ownership are unchanged. The daily proof excludes unused Today parent view rows on the verified open date. Ad facts and complete closed-day authority retain their full census."
     },
     {
       "path": "lib/creative-decision-engine/native-archive-pin-census.ts",
@@ -425,8 +425,8 @@
     {
       "path": "scripts/native-publication-authority-seam.ts",
       "role": "owned-fixture",
-      "sha256": "9aacbfb3e96751c085147cd70ccdd2ff93436559bd39c8596fe0fe7d89098137",
-      "retention": "Migrated owned PostgreSQL fixtures exercise selected snapshot and calibration ownership, complete closed publication coverage and concurrently changed observations. The owned PostgreSQL test exercises concurrent publication, atomic claim/withdraw predicates and the real manual and automation entry points. The owned v2 checks add legacy receipt refusal and scheduled calibration comparison without changing fixture ownership. V3 checks owned daily fact clocks, identities, staged counts and committed replacement visibility."
+      "sha256": "f3b47feb38e095dff4078d47896cfef269f25a30e0beb8c0da3ca4e173ce61b8",
+      "retention": "Migrated owned PostgreSQL fixtures exercise selected snapshot and calibration ownership, complete closed publication coverage and concurrently changed observations. The owned PostgreSQL test exercises concurrent publication, atomic claim/withdraw predicates and the real manual and automation entry points. The owned v2 checks add legacy receipt refusal and scheduled calibration comparison without changing fixture ownership. V3 checks owned daily fact clocks, identities, staged counts and committed replacement visibility. Owned coverage now exercises unused open parents with absent and provisional pointers, matched and unmatched Ad scope, invalid timezone, and account-local close. Each open parent shape predicate has an independent migrated refusal check."
     },
     {
       "path": "scripts/native-publication-automation-seam.ts",
@@ -437,8 +437,8 @@
     {
       "path": "scripts/native-publication-fact-producer-seam.ts",
       "role": "owned-fixture",
-      "sha256": "41b93d4c353db3c375bfe2ea127430312e6d1de4d4cd93fbc25124c50b2f0352",
-      "retention": "Owned migrated fixture only. Executes both native jobs around an unpublished daily replacement, checks original rows and exact lineage, and intercepts dispatch before a provider POST."
+      "sha256": "30d8e09a7d57914a79ead2ebf361e46cc3c5300105c8a0a91461fec7d68b945a",
+      "retention": "Owned migrated fixture only. Executes both native jobs around an unpublished daily replacement, checks original rows and exact lineage, and intercepts dispatch before a provider POST. Exercises Today parent warehouse writes and the exact current HTTP evidence route before and after refused dispatch through fake provider transport."
     },
     {
       "path": "scripts/native-publication-manual-claim-seam.ts",
@@ -537,5 +537,5 @@
       "retention": "Preserve declared original date/account/job/tenant selections; operator source hash is not proof of live or transitive closure."
     }
   ],
-  "sourceInventorySha256": "d665a14387ac12875630e5ed558ea84dc8482cd004849740d2497a496b896992"
+  "sourceInventorySha256": "76d95012d4a8343ddfdb92622693916c07e98afa4241a05439bff79f9e4c1f65"
 }

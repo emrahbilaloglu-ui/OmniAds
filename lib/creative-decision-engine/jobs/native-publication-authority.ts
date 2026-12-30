@@ -130,6 +130,20 @@ function dailyFactOwnershipSql(surface: PublicationSurface): string {
   const businessScope = surface === "ad_daily" ? "fact.business_id = metadata.business_id" : `
       (fact.business_id = metadata.business_id OR (fact.business_ref_id = metadata.business_id::uuid
         AND fact.provider_account_ref_id = metadata.provider_account_ref_id))`;
+  const entityKey = surface === "campaign_daily" ? "campaign_id" : "adset_id";
+  // Today views store daily parent rows without publication lineage. A row
+  // with this shape can be excluded only on the account's open date and only
+  // if neither native daily join can reach it. Keep all Ad rows as potential
+  // witnesses, including rows outside the readers' state and clock filters.
+  const excludeUnconsumedOpenParent = surface === "ad_daily" ? "" : `
+        AND NOT coalesce((metadata.state IN ('absent', 'provisional')
+          AND metadata.day = metadata.local_open_day
+          AND fact.business_id = metadata.business_id AND fact.business_ref_id = metadata.business_id::uuid
+          AND fact.provider_account_ref_id = metadata.provider_account_ref_id
+          AND nullif(btrim(fact.account_timezone), '') = metadata.assigned_timezone
+          AND fact.truth_state = 'finalized' AND fact.validation_status = 'passed'
+          AND fact.source_run_id IS NULL AND fact.source_snapshot_id IS NULL AND fact.finalized_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM open_ad_parent_keys ad WHERE ad.${entityKey} = fact.${entityKey})), false)`;
   return `
     SELECT metadata.surface, metadata.day, stored.fact_count, stored.owns_facts
     FROM metadata_chain metadata
@@ -142,6 +156,7 @@ function dailyFactOwnershipSql(surface: PublicationSurface): string {
         AND fact.finalized_at <= metadata.slice_published_at, false)) AS owns_facts
       FROM meta_${surface} fact
       WHERE fact.provider_account_id = metadata.provider_account_id AND fact.date = metadata.day AND ${businessScope}
+        ${excludeUnconsumedOpenParent}
     ) stored
     WHERE metadata.surface = '${surface}' AND metadata.state <> 'invalid'`;
 }
@@ -153,15 +168,24 @@ function dailyFactOwnershipSql(surface: PublicationSurface): string {
 // clock-only republish a new source identity. The materialized manifest proof
 // hashes the canonical fields once per scoped manifest in this statement.
 export const READ_NATIVE_PUBLICATION_OBSERVATION_SQL = `
-WITH scope AS MATERIALIZED (
+WITH timezone_names AS MATERIALIZED (
+  SELECT name FROM pg_timezone_names
+), scope AS MATERIALIZED (
   SELECT b.business_id, b.provider_account_ref_id, b.provider_account_id,
     $4::date AS as_of_date, coalesce($5::timestamptz, statement_timestamp()) AS cutoff,
-    nullif(btrim(a.timezone), '') AS assigned_timezone
+    nullif(btrim(a.timezone), '') AS assigned_timezone,
+    (coalesce($5::timestamptz, statement_timestamp()) AT TIME ZONE assigned_tz.name)::date AS local_open_day
   FROM business_provider_accounts b
   JOIN provider_accounts a ON a.id = b.provider_account_ref_id
     AND a.provider = b.provider AND a.external_account_id = b.provider_account_id
+  LEFT JOIN timezone_names assigned_tz ON assigned_tz.name = nullif(btrim(a.timezone), '')
   WHERE b.business_id = $1::text AND b.provider = 'meta' AND b.is_selected
     AND b.provider_account_ref_id = $2::uuid AND b.provider_account_id = $3::text
+), open_ad_parent_keys AS MATERIALIZED (
+  SELECT DISTINCT ad.campaign_id, ad.adset_id
+  FROM scope s JOIN meta_ad_daily ad ON ad.business_id = s.business_id
+    AND ad.provider_account_id = s.provider_account_id AND ad.date = s.local_open_day
+  WHERE s.local_open_day BETWEEN s.as_of_date - 89 AND s.as_of_date
 ), surfaces(surface, ordinal) AS (
   VALUES ('campaign_daily', 1), ('adset_daily', 2), ('ad_daily', 3)
 ), pointers AS MATERIALIZED (
@@ -188,11 +212,9 @@ WITH scope AS MATERIALIZED (
     AND m.provider_account_ref_id = s.provider_account_ref_id AND m.provider_account_id = s.provider_account_id
     AND m.day BETWEEN s.as_of_date - 89 AND s.as_of_date AND m.surface = 'account_daily'
     AND m.created_at <= s.cutoff AND m.updated_at <= s.cutoff
-), timezone_names AS MATERIALIZED (
-  SELECT name FROM pg_timezone_names
 ), metadata_chain AS MATERIALIZED (
   SELECT s.business_id, s.provider_account_ref_id, s.provider_account_id, s.as_of_date, s.cutoff,
-    s.assigned_timezone, tz.name AS manifest_timezone,
+    s.assigned_timezone, s.local_open_day, tz.name AS manifest_timezone,
     g.surface, g.ordinal, (s.as_of_date - offset_days.n)::date AS day,
     CASE
       WHEN p.id IS NULL THEN 'absent'

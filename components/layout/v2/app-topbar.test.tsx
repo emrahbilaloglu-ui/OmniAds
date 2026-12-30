@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WorkspaceContextProvider } from "@/components/workspace/workspace-context-provider";
 import type { WorkspaceContextEnvelope } from "@/lib/workspace/workspace-context";
+import { GlobalSearch } from "@/components/layout/GlobalSearch";
 import { SYNC_AGE_UNKNOWN_LABEL } from "@/lib/provider-sync-vocabulary";
 
 const state = vi.hoisted(() => ({
@@ -263,6 +264,33 @@ describe("business-scoped Dashboard v2 topbar", () => {
     expect(pill).toHaveAttribute("title", sync.label);
     expect(pill).toHaveAttribute("data-freshness-state", sync.freshnessState);
     expect(pill.querySelector(".adv-pill-dot")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("keeps the single search launcher, full freshness and notifications together", () => {
+    const onOpen = vi.fn();
+    const onRetry = vi.fn();
+    state.sync = { tone: "attention", label: "Sync needs attention", freshnessState: "error", onRetry };
+    const { container } = render(
+      <WorkspaceContextProvider value={envelopeA}>
+        <AppTopbar
+          userName="Operator"
+          onOpenNav={vi.fn()}
+          search={<GlobalSearch open={false} onOpen={onOpen} />}
+          notifications={<button type="button" aria-label="Notifications" />}
+        />
+      </WorkspaceContextProvider>,
+    );
+    const tools = container.querySelector(".adv-topbar-tools");
+    const launcher = screen.getByRole("button", { name: "Jump or act" });
+    expect(tools).toContainElement(launcher);
+    expect(tools).toContainElement(screen.getByTestId("tier-zero-freshness"));
+    expect(tools).toContainElement(screen.getByRole("button", { name: "Notifications" }));
+    expect(tools).not.toContainElement(screen.getByTestId("date-range-picker"));
+    expect(screen.getAllByRole("button", { name: "Jump or act" })).toHaveLength(1);
+    fireEvent.click(launcher);
+    expect(onOpen).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Retry data refresh" }));
+    expect(onRetry).toHaveBeenCalledOnce();
   });
 
   it("preserves the existing refresh retry interaction", () => {

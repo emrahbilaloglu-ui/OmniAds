@@ -1,5 +1,5 @@
 {
-  "manifestHash": "c85724bd9306f57438d75e5b2fb77763d5d7beca19cd731004c43b1857c7822b",
+  "manifestHash": "3180875867f98a3240e531024a4069a51889afde62b8ec9fa04d112a319e935d",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -604,7 +604,7 @@
     },
     {
       "path": "app/globals.css",
-      "sha256": "5c8a560bdbe0fa565f1efa9f0234d3767b436958ad95e9992b79f0437fa21876"
+      "sha256": "2be6cc6f802380363ce21f06da177e850d4618c16b4f0d8fe365eff3b327474c"
     },
     {
       "path": "app/layout.tsx",
@@ -812,15 +812,15 @@
     },
     {
       "path": "components/google-ads/google-overview-exact-adapter.test.ts",
-      "sha256": "8e549ffb741538568e0499ecb3510829e0f7b85e2ba096631c84f2dc3e507080"
+      "sha256": "af548b97b32b5636d8a9068f130b5d56a4c3d9b799553a7bad76662b194dbc54"
     },
     {
       "path": "components/google-ads/google-overview-exact-adapter.ts",
-      "sha256": "72f0841cd22bc0236a604ca0a285584c7794993d7ab11269028446193533c51c"
+      "sha256": "ea1f2f823195a40fdd66a279211573a2e734cd9b4bb155484cb0447672ad9321"
     },
     {
       "path": "components/google-ads/google-overview-exact-model.ts",
-      "sha256": "2b754f7cab6d574a7531ca29cf0d6afe3a0fbfa63ec5dde21c8ddbdab4f2d5d7"
+      "sha256": "fcaa26dd7e12927fa8b953efdbc0535da35fe8ebc7e7d617fcc066c53aec5354"
     },
     {
       "path": "components/google-ads/GoogleAdsIntelligenceDashboard.tsx",
@@ -828,15 +828,15 @@
     },
     {
       "path": "components/google-ads/GoogleOverviewExact.module.css",
-      "sha256": "11fc9ded24f8cf874afaef04047e0f10b09cb5ef79bde9566b867c952a413173"
+      "sha256": "acc9e0a9cf5a04557447b357a61b277cd401607b953f6db86b1df993d482d968"
     },
     {
       "path": "components/google-ads/GoogleOverviewExact.test.tsx",
-      "sha256": "c34b25cb8431a58efb0c65135c8d4a17090da7a154a73c2e9f87b49a4a8ffa38"
+      "sha256": "68a275826fa23a9f84fc4cdc8ec7b2416936cb99778efaf1a311a2e168f79fc8"
     },
     {
       "path": "components/google-ads/GoogleOverviewExact.tsx",
-      "sha256": "79b19d2b21eb5102d2020c955d493b32717797a3e375be8e32fe499cc043a93c"
+      "sha256": "9137772dfd21cadb077f26723099d2e22b38f4e32f48ece13fcc3810b41ef7a8"
     },
     {
       "path": "components/integrations/integrations-exact-adapter.test.ts",
@@ -877,6 +877,14 @@
     {
       "path": "components/layout/v2/app-topbar.tsx",
       "sha256": "ebbe889c0153de548f8d04df278640dba44c8a3c006e3cf10dc19f9ac29f9855"
+    },
+    {
+      "path": "components/layout/v2/mobile-scope.test.tsx",
+      "sha256": "018ab4d507ccbd1205e5023d9acc2ba3b69f11112728e0d215e873fc2b8f02a1"
+    },
+    {
+      "path": "components/layout/v2/mobile-scope.tsx",
+      "sha256": "886d8553d4ba188d1b2911ee4ad3115bbbed47b81ba0ac49795840eff4784ebb"
     },
     {
       "path": "components/meta/decision-center/buyer-language-dom.test.tsx",

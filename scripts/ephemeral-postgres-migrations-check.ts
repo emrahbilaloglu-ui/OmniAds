@@ -63,6 +63,7 @@ import { createControlledExperimentRegistryStore } from "@/lib/meta/controlled-e
 import { D086_REQUIRED_PROFILE_COLUMNS } from "@/lib/meta/budget-readiness-retention";
 import { readPrivateRestoreTemplateMarker } from "./native-cold-lifecycle/private-restore";
 import { verifyNativePublicationAuthoritySeam } from "./native-publication-authority-seam";
+import { verifyNativePublicationFactProducerSeam } from "./native-publication-fact-producer-seam";
 
 const FORBIDDEN_PORTS = new Set([15432, 5432]);
 const EPHEMERAL_DB_NAME = "adsecute_migrations_from_zero";
@@ -3305,6 +3306,7 @@ async function main() {
     const run1Tables = await assertSchema(databaseUrl);
     if (process.env.ADSECUTE_EPHEMERAL_ONLY_NATIVE_PUBLICATION_SEAM === "1") {
       await verifyNativePublicationAuthoritySeam(databaseUrl);
+      await verifyNativePublicationFactProducerSeam(databaseUrl);
       if (process.env.ADSECUTE_EPHEMERAL_BENCHMARK_NATIVE_PUBLICATION === "1") {
         await runChildScript(repoRoot, databaseUrl, "scripts/native-publication-fingerprint-benchmark.ts",
           "native publication fingerprint benchmark");
@@ -4512,6 +4514,7 @@ async function main() {
     );
 
     await verifyNativePublicationAuthoritySeam(databaseUrl);
+    await verifyNativePublicationFactProducerSeam(databaseUrl);
     log("PASS: migrations build the schema from zero and are idempotent.");
   } catch (error) {
     if (fs.existsSync(logFile)) {

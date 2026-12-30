@@ -32,8 +32,27 @@ that names an inadmissible manifest still enters the classifier and fails its
 proof. The work scales with the bytes of distinct eligible manifests and the
 bounded set of 270 surface-days.
 
-A v1 receipt stays in its original history. Current v2 authority requires
-matching v2 calibration and decision receipts. Producer receipt capture must
+`native-selected-publication.v3` also requires the daily warehouse rows that
+the calibration and decision jobs read to belong to the active published
+slice. The observation counts each selected account's rows at campaign,
+ad set and ad grain for each of the 90 days. Every finalized slice needs its
+exact staged row count and run ID, both business and account identities, the
+manifest timezone, finalized and passed state, and fact clocks no later than
+the slice publication. Campaign and ad set scans include rows that a legacy
+physical-key calibration join could see despite conflicting text ownership.
+An empty slice with a published zero count is valid. Unexpected rows on an
+absent or provisional day, missing or partial rows, and contradictory
+ownership all make the observation unavailable.
+
+The counts and ownership checks run inside the same statement and transaction
+snapshot as publication observation. They use one aggregate per bounded
+account, date and surface. A fresh dispatch proof repeats the account scope.
+The check proves published row ownership and clocks. Mutations that preserve
+those fields, such as the separate audited configuration repair path, and
+activity lookups before the 90-day evidence window need their own proof.
+
+V1 and V2 receipts stay in their original history. Current authority requires
+matching V3 calibration and decision receipts. Producer receipt capture must
 precede any separate rollout of the enforcement switches. Older receipts
 produce the unverified result even if their digest strings match.
 
@@ -130,12 +149,16 @@ before activating this gate or reconsidering cadence.
 ## Owned verification
 
 `ADSECUTE_EPHEMERAL_ONLY_NATIVE_PUBLICATION_SEAM=1 npm run test:migrations-from-zero`
-runs the publication seam after the real deployment migration entry point.
-The normal migrated database suite includes it. The test database is a
-disposable loopback PostgreSQL 16 cluster. No provider request is needed.
+runs the publication seams after the real deployment migration entry point.
+The normal migrated database suite includes both. The producer fixture uses
+the real calibration and decision jobs and commits an unpublished warehouse
+replacement. The dispatch check observes an intercepted provider GET and
+refuses before POST. The test database is a disposable loopback PostgreSQL
+16 cluster.
 
-Add `ADSECUTE_EPHEMERAL_BENCHMARK_NATIVE_PUBLICATION=1` to compare the pinned v1
-and current v2 query on three synthetic accounts. The benchmark alternates 15
-warm observations per version and reports p50, p95 and actual PostgreSQL plan
-rows and buffers. Fixture row counts describe manifests and slices. The
-benchmark measures proof work with synthetic metadata sizes.
+Add `ADSECUTE_EPHEMERAL_BENCHMARK_NATIVE_PUBLICATION=1` to compare pinned V2
+and current V3. The benchmark alternates 15 warm observations per version
+and reports p50, p95, actual PostgreSQL plan rows and buffers. It seeds real
+synthetic warehouse rows and varies manifest metadata sizes. Production
+latency, a full account rollout budget and bulk dispatch latency remain
+separate measurements.

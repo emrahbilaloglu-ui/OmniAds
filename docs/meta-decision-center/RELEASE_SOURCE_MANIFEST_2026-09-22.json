@@ -1,5 +1,5 @@
 {
-  "manifestHash": "fd02ff64a2e995dfea0668e8990ea6fc29f74a8c383ec28c587a084ddb1a8e87",
+  "manifestHash": "4000e7fa12be87b276ade1c9d4b04773924bff6159353aa35ed4c2f61b70ca11",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -4025,6 +4025,18 @@
     {
       "path": "scripts/ephemeral-postgres-sync-retention-seam.ts",
       "sha256": "376441151d6a282b501b74487ffab6dcac41a5bf5fba990684f16c4fd114714d"
+    },
+    {
+      "path": "scripts/experiments/native-r1c-immutable/fixture.sql",
+      "sha256": "90a914d80c3562fdc4a695670d738363531f3c35b39dd4bef4726d0bafde36fa"
+    },
+    {
+      "path": "scripts/experiments/native-r1c-immutable/README.md",
+      "sha256": "5d075ba53adb50062db996c482444bd33aef57c672d42b19acf9e826bbe1cf39"
+    },
+    {
+      "path": "scripts/experiments/native-r1c-immutable/run.cjs",
+      "sha256": "695c622c30c4d6f03032dbb1b62744fa8a62a85d3be4d1cefb7959c22dde4165"
     },
     {
       "path": "scripts/fixtures/business-archive-erasure.ts",

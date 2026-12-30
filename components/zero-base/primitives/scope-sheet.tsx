@@ -225,7 +225,7 @@ export function ScopeSheet({
               >
                 {/* The fact carries the region marker; the picker is a sibling,
                     so it belongs to the sheet rather than to one row's label. */}
-                <div data-el={`scope-f-${row.id}`} style={{ minWidth: 0 }}>
+                <div data-el={`scope-f-${row.id}`} style={{ minWidth: 0, maxWidth: "100%" }}>
                   <dt
                     style={{
                       fontSize: 12,
@@ -238,6 +238,9 @@ export function ScopeSheet({
                   <dd
                     style={{
                       margin: 0,
+                      // Provider identifiers and names can be unbroken. Show the
+                      // whole value inside the sheet rather than clipping it.
+                      overflowWrap: "anywhere",
                       fontSize: 13,
                       lineHeight: "19px",
                       color: "var(--ledger-ink-primary)",

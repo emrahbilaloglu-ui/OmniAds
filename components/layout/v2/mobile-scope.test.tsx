@@ -113,6 +113,26 @@ describe("the compact scope opener is purposeful without concealing evidence", (
     expect(trigger).toHaveFocus();
   });
 
+  it("keeps an unbroken account name readable and its picker keyboard accessible", async () => {
+    const account = "SyntheticAccountName".repeat(12);
+    const onOpen = vi.fn();
+    mount(<FakeControl id="account" onOpen={onOpen} />, {
+      ...FACTS, providerAccountLabel: account,
+    });
+    await openSheet();
+    const dialog = screen.getByRole("dialog");
+    const value = dialog.querySelector('[data-scope-fact="account"] dd');
+    expect(value).toHaveTextContent(account);
+    expect(value).toHaveStyle({ overflowWrap: "anywhere" });
+    const picker = screen.getByRole("button", { name: `Choose account — ${account}` });
+    picker.focus();
+    expect(picker).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("topbar-account")).toHaveFocus();
+  });
+
   it("names stale, mixed currency and timezone disagreement without implying proof", () => {
     mount(null, { ...FACTS, freshness: "stale", currencyProof: "mixed", timezoneProof: "disagreement" });
     expect(screen.getByRole("button", { name: /^Scope — / })).toHaveTextContent("Source stale · Currency sources disagree · Timezone mismatch");

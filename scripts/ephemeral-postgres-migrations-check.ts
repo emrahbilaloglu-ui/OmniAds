@@ -26,6 +26,8 @@
  *     child seams for a focused repair verification.
  *   ADSECUTE_EPHEMERAL_ONLY_NATIVE_PUBLICATION_SEAM=1 — run the publication
  *     observation seam with the real migrated schema.
+ *   ADSECUTE_EPHEMERAL_BENCHMARK_NATIVE_PUBLICATION=1 — additionally benchmark
+ *     publication fingerprint versions in that focused, disposable cluster.
  */
 
 import fs from "node:fs";
@@ -3303,6 +3305,10 @@ async function main() {
     const run1Tables = await assertSchema(databaseUrl);
     if (process.env.ADSECUTE_EPHEMERAL_ONLY_NATIVE_PUBLICATION_SEAM === "1") {
       await verifyNativePublicationAuthoritySeam(databaseUrl);
+      if (process.env.ADSECUTE_EPHEMERAL_BENCHMARK_NATIVE_PUBLICATION === "1") {
+        await runChildScript(repoRoot, databaseUrl, "scripts/native-publication-fingerprint-benchmark.ts",
+          "native publication fingerprint benchmark");
+      }
       return;
     }
     const duplicateJournalRun1Oids =

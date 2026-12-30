@@ -18,6 +18,8 @@ const ledger = [
   ["scripts/ephemeral-postgres-native-ad-decision-seam.ts", "fixture", 2],
   ["scripts/ephemeral-postgres-native-ad-fact-ownership-seam-child.ts", "fixture", 1],
   ["scripts/ephemeral-postgres-state-history-compaction-seam-child.ts", "fixture", 1],
+  // Owned temporary-table round-trip only; never a native reader or authority.
+  ["scripts/experiments/native-legacy-stored-row-pg-seam.ts", "owned-synthetic-stored-row-fixture", 1],
   ["scripts/manual-cut-refusal-seam.ts", "fixture", 1],
   ["scripts/native-archive-production-schema-seam.ts", "fixture", 1],
   ["scripts/native-calibration-parent-archive-seam.ts", "fixture", 1],
@@ -45,6 +47,13 @@ function validate(actual: Map<string, string>): string[] {
     if (!declared || count !== declared.count) issues.push(`${path}: unclassified/changed column references`);
     if (declared?.role === "reader" && (!content.includes('nativeCampaignContextSql("evaluation")') ||
       /\b(?:evaluation|ev|e)\.campaign_context_json\b/.test(content))) issues.push(`${path}: raw native SQL read`);
+    if (declared?.role === "owned-synthetic-stored-row-fixture" &&
+        (!content.includes('assert.equal(url.hostname,"127.0.0.1")') ||
+         !content.includes('assert.equal(url.pathname,"/native_legacy_fixture")') ||
+         !content.includes("CREATE TEMP TABLE legacy_evaluation") ||
+         !content.includes("CREATE TEMP TABLE restored_evaluation") ||
+         /\b(?:engine_v3_ad_decision_evaluations|DATABASE_URL|getDb)\b/.test(content)))
+      issues.push(`${path}: owned fixture must not read native runtime tables or configuration`);
     if (declared?.role === "historical-original-storage-validator" &&
         (!content.includes('originalJsonbMemberText(raw, "campaign_context_json")') ||
          /\bSELECT\b/.test(content))) issues.push(`${path}: archive must validate copied original bytes without live SQL`);
@@ -69,6 +78,17 @@ describe("campaign context column consumers", () => {
     const content = actual.get("lib/creative-decision-engine/jobs/ad-decision-outcomes-job.ts")!;
     expect(content).toContain("campaignContext: requireNativeCampaignContext(row.campaign_context_json)");
     expect(content).not.toContain("record(row.campaign_context_json) ?? {}");
+  });
+  it("an owned stored-row fixture cannot silently become a live native reader", () => {
+    const path = "scripts/experiments/native-legacy-stored-row-pg-seam.ts";
+    for (const source of [
+      actual.get(path)!.replace("CREATE TEMP TABLE legacy_evaluation", "CREATE TABLE legacy_evaluation"),
+      actual.get(path)!.replace("CREATE TEMP TABLE legacy_evaluation", "CREATE TEMP TABLE engine_v3_ad_decision_evaluations"),
+      actual.get(path)!.replace('assert.equal(url.hostname,"127.0.0.1")','assert.equal(url.hostname,"example.invalid")'),
+    ]) {
+      const changed = new Map(actual); changed.set(path, source);
+      expect(validate(changed)).toContain(`${path}: owned fixture must not read native runtime tables or configuration`);
+    }
   });
   it("the historical original-byte validator cannot introduce a live fallback", () => {
     const changed = new Map(actual), path = "lib/creative-decision-engine/native-campaign-context-archive.ts";

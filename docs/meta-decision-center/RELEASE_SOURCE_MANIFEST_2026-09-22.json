@@ -1,5 +1,5 @@
 {
-  "manifestHash": "d2b5ecc6b89485c638071e25afa031d2583a293292e1500873b5906ab5319549",
+  "manifestHash": "4d8020aa7aef9ccbfb40a48090d00ad623eb0d82880ea9f2998ba6a173b21aa9",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1784,7 +1784,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/native-campaign-context-consumer-closure.test.ts",
-      "sha256": "0208abd2cb0f54517ac6123f3c26684b00676e38426cf991ed23ff414e725ac6"
+      "sha256": "371607db7f9d4c0ae3d6b38199ccff9ff790454b732d9d16766445a70cbfab6d"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/native-campaign-context-storage.test.ts",

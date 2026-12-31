@@ -153,8 +153,8 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
-      "sha256": "0b74165ffe0cd2508e26d33b7561e9bd909c133cfe880524810266ee96f7112f",
-      "bytes": 33445
+      "sha256": "703b583ab2f14e922bee8f41d30ade41d64161e5b3452758bed53e90d434deaa",
+      "bytes": 35173
     },
     {
       "path": "lib/creative-decision-engine/jobs/scheduled-write-admission.ts",
@@ -723,8 +723,8 @@
     },
     {
       "path": "scripts/native-publication-authority-seam.ts",
-      "sha256": "9aacbfb3e96751c085147cd70ccdd2ff93436559bd39c8596fe0fe7d89098137",
-      "bytes": 50957
+      "sha256": "f3b47feb38e095dff4078d47896cfef269f25a30e0beb8c0da3ca4e173ce61b8",
+      "bytes": 55671
     },
     {
       "path": "scripts/native-publication-automation-seam.ts",
@@ -733,8 +733,8 @@
     },
     {
       "path": "scripts/native-publication-fact-producer-seam.ts",
-      "sha256": "41b93d4c353db3c375bfe2ea127430312e6d1de4d4cd93fbc25124c50b2f0352",
-      "bytes": 25619
+      "sha256": "30d8e09a7d57914a79ead2ebf361e46cc3c5300105c8a0a91461fec7d68b945a",
+      "bytes": 31877
     },
     {
       "path": "scripts/native-publication-manual-claim-seam.ts",
@@ -877,5 +877,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "5dfd274a0f26388c58cb2780755e0ad6846e93b02b94d3ec179f4255445a7395"
+  "sourceInventorySha256": "417c6d7e4b94ebca80da1768ad7bc8bbda567c1af10b7780d48a8f8103b0a361"
 }

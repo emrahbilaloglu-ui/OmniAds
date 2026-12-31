@@ -1,5 +1,5 @@
 {
-  "manifestHash": "fbdc902431ac291bb735bc25ba706d24aa488ad807fc918317c347ba2c17b590",
+  "manifestHash": "16831e1c67e39881378e75c089594388677ff558605295365a9e2b1e75e0a6e7",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -648,7 +648,7 @@
     },
     {
       "path": "app/globals.css",
-      "sha256": "2be6cc6f802380363ce21f06da177e850d4618c16b4f0d8fe365eff3b327474c"
+      "sha256": "065ecd4118c6a4c5e56ce1c296779de7ea829059fe2d540325ce2f74a647b220"
     },
     {
       "path": "app/layout.tsx",
@@ -919,6 +919,14 @@
       "sha256": "937750a8f1e2b28216f40e3177c6171efa33f5bd8881d5e5eefc052744a439e6"
     },
     {
+      "path": "components/layout/global-search.test.tsx",
+      "sha256": "699b138d1af410fcde2db9e37141376b42b51430af4593094f1431d2d9941040"
+    },
+    {
+      "path": "components/layout/GlobalSearch.tsx",
+      "sha256": "5fad3109ec561a5ff3f8a0d2c4adfad0db35976110cba69d133b55475b61c225"
+    },
+    {
       "path": "components/layout/v2/app-rail.test.tsx",
       "sha256": "e412fe6cc96c57e1afec87a695475fbc94a185e73352f6527d4e2d3d07b17d43"
     },
@@ -928,11 +936,11 @@
     },
     {
       "path": "components/layout/v2/app-topbar.test.tsx",
-      "sha256": "6fd25ad25a5ea0d5da15025cd8f84015d9c67223ab5a0cd615bbddb9dcc8abc2"
+      "sha256": "dc51817ca47325f136a4b9c7965c45815423a2ae6886ca006acfdaaf1ad91875"
     },
     {
       "path": "components/layout/v2/app-topbar.tsx",
-      "sha256": "ebbe889c0153de548f8d04df278640dba44c8a3c006e3cf10dc19f9ac29f9855"
+      "sha256": "58a9353919c6371ced628e2eaa706be0c680fc26be3e601e0efbc5eb0161dcf9"
     },
     {
       "path": "components/layout/v2/mobile-scope.test.tsx",
@@ -1264,7 +1272,7 @@
     },
     {
       "path": "docs/architecture/native-decision-publication-observation.md",
-      "sha256": "d500254a37977777fb22cfbbaee3d77e4b5e0efc88c428c9645c01e608bcfb4f"
+      "sha256": "94c3d254fc938c11fc4cdae3e045212f3a903e575e209bad83519aca52abdd14"
     },
     {
       "path": "docs/architecture/native-evidence-archive-contract.md",
@@ -1304,7 +1312,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "c814f16a4f10687e772fc9d355a0a747d40a72b942ecbf64e308cde40ae124c4"
+      "sha256": "c218942b273dd303b35743f23821e8232aa84c100d54620119fbb4cabec2bfee"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -2192,7 +2200,7 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-publication-authority.ts",
-      "sha256": "0b74165ffe0cd2508e26d33b7561e9bd909c133cfe880524810266ee96f7112f"
+      "sha256": "703b583ab2f14e922bee8f41d30ade41d64161e5b3452758bed53e90d434deaa"
     },
     {
       "path": "lib/creative-decision-engine/jobs/operator-response-job.ts",
@@ -3751,6 +3759,10 @@
       "sha256": "c1923345e1f104398c6ec6ca34a66289f3937c80ec351308c8b903b7eb0a9a27"
     },
     {
+      "path": "lib/tier-zero-freshness-coverage.test.ts",
+      "sha256": "8671ecbfe7856991941c50c387d917689da5d0747b71e6f04af02c8239569036"
+    },
+    {
       "path": "lib/zero-base/copy.ts",
       "sha256": "1ece6862c27068cf7f54023b97294b9f39a2f2d735b6b8e9fdaed2c7f4ff45fd"
     },
@@ -4512,7 +4524,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "351846cce566925ea88bccf5bffa5d7435f4e1d574be0fb4d3b65e2adca669b7"
+      "sha256": "cf9aa2a089b0ffdea9c51953d69583e7b75d588fc7c6ddda4c38521783c93eea"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4536,7 +4548,7 @@
     },
     {
       "path": "scripts/native-publication-authority-seam.ts",
-      "sha256": "9aacbfb3e96751c085147cd70ccdd2ff93436559bd39c8596fe0fe7d89098137"
+      "sha256": "f3b47feb38e095dff4078d47896cfef269f25a30e0beb8c0da3ca4e173ce61b8"
     },
     {
       "path": "scripts/native-publication-automation-seam.ts",
@@ -4544,7 +4556,7 @@
     },
     {
       "path": "scripts/native-publication-fact-producer-seam.ts",
-      "sha256": "41b93d4c353db3c375bfe2ea127430312e6d1de4d4cd93fbc25124c50b2f0352"
+      "sha256": "30d8e09a7d57914a79ead2ebf361e46cc3c5300105c8a0a91461fec7d68b945a"
     },
     {
       "path": "scripts/native-publication-fingerprint-benchmark.ts",
@@ -4740,7 +4752,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "268ddacde2069f54aa20112a2723593a3196a7ec3d94b9821b0b6cad137db943"
+      "sha256": "452350986e6ccbd7f27d255ab9fdce7410f0cced95c865a81032e7a0b01c69f7"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

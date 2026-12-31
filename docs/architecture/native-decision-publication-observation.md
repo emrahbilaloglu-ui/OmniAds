@@ -40,16 +40,31 @@ exact staged row count and run ID, both business and account identities, the
 manifest timezone, finalized and passed state, and fact clocks no later than
 the slice publication. Campaign and ad set scans include rows that a legacy
 physical-key calibration join could see despite conflicting text ownership.
-An empty slice with a published zero count is valid. Unexpected rows on an
-absent or provisional day, missing or partial rows, and contradictory
-ownership all make the observation unavailable.
+An empty slice with a published zero count is valid. Missing or partial rows,
+contradictory ownership, and unexpected rows on absent or provisional slices
+make the observation unavailable.
+
+Campaign and Ad Set Today views can store parent rows without a source run,
+source snapshot or finalization timestamp. On the open day in the verified
+account timezone, an absent or provisional parent slice can ignore a row with
+that shape, the exact account and business binding, and the Today view's
+finalized/passed defaults. A same-date Ad under the same account and business
+keeps a parent in the census when the entity key matches either daily join.
+This includes Ad rows the jobs would exclude by state or cutoff. The separate
+scheduled campaign-context producer reads campaign daily rows through the
+last closed day. Ad rows, closed dates and finalized slices retain their full
+census. A previously observed V3 fingerprint keeps the same encoding.
 
 The counts and ownership checks run inside the same statement and transaction
 snapshot as publication observation. They use one aggregate per bounded
 account, date and surface. A fresh dispatch proof repeats the account scope.
 The check proves published row ownership and clocks. Mutations that preserve
-those fields, such as the separate audited configuration repair path, and
-activity lookups before the 90-day evidence window need their own proof.
+those fields need their own proof before activation. The audited configuration
+repair and `scripts/meta/link-click-repair-backfill.ts` can update daily
+facts in place. The link-click repair guards its pre-image and source snapshot
+but changes `link_clicks` while retaining the run ID and row clocks, so V3
+cannot detect the metric change. Activity lookups before the 90-day evidence
+window also need their own proof.
 
 V1 and V2 receipts stay in their original history. Current authority requires
 matching V3 calibration and decision receipts. Producer receipt capture must
@@ -150,11 +165,12 @@ before activating this gate or reconsidering cadence.
 
 `ADSECUTE_EPHEMERAL_ONLY_NATIVE_PUBLICATION_SEAM=1 npm run test:migrations-from-zero`
 runs the publication seams after the real deployment migration entry point.
-The normal migrated database suite includes both. The producer fixture uses
-the real calibration and decision jobs and commits an unpublished warehouse
-replacement. The dispatch check observes an intercepted provider GET and
-refuses before POST. The test database is a disposable loopback PostgreSQL
-16 cluster.
+The normal migrated database suite includes both. The producer fixture runs
+the calibration and decision jobs through the actual Today warehouse writes
+and the current evidence GET. It also checks unpublished replacement and a
+new Ad that makes the open parent rows reachable after the provider
+preflight GET. The intercepted dispatch refuses before POST. The test
+database is a disposable loopback PostgreSQL 16 cluster.
 
 Add `ADSECUTE_EPHEMERAL_BENCHMARK_NATIVE_PUBLICATION=1` to compare pinned V2
 and current V3. The benchmark alternates 15 warm observations per version

@@ -122,10 +122,21 @@ async function verifyDailyFactOwnership(client: Client, peer: Client) {
   for (const surface of NATIVE_PUBLICATION_SURFACES) await seed(surface, scope.businessId, FOCAL_DAY);
   const baseline = await read();
   assert.equal(baseline.status, "observed", "run-bound warehouse rows must admit the exact published slice");
-  const invalid = async (surface: (typeof NATIVE_PUBLICATION_SURFACES)[number], observationScope = scope) => {
+  const openScope = { ...scope, cutoff: `${AS_OF}T19:00:00.000Z` };
+  const readOpen = () => readNativePublicationObservation(db, openScope);
+  const seedOpenParents = async () => {
+    for (const surface of ["campaign_daily", "adset_daily"] as const) {
+      await client.query(`INSERT INTO meta_${surface}
+        (business_id,business_ref_id,provider_account_ref_id,provider_account_id,date,
+         ${entityForSurface[surface]},account_timezone,account_currency,truth_state,validation_status,created_at,updated_at)
+        VALUES ($1::text,$1::uuid,$2::uuid,$3,$4::date,'preview-parent','Europe/Istanbul','USD','finalized','passed',$5,$5)`,
+      [scope.businessId, scope.providerAccountRefId, scope.providerAccountId, AS_OF, `${AS_OF}T18:59:00.000Z`]);
+    }
+  };
+  const invalid = async (surface: (typeof NATIVE_PUBLICATION_SURFACES)[number], observationScope = scope, message?: string) => {
     const observation = await readNativePublicationObservation(db, observationScope);
-    assert.equal(observation.status, "unavailable");
-    assert.equal(observation.surfaces.find(row => row.surface === surface)?.invalid, 1);
+    assert.equal(observation.status, "unavailable", message);
+    assert.equal(observation.surfaces.find(row => row.surface === surface)?.invalid, 1, message);
   };
   for (const surface of NATIVE_PUBLICATION_SURFACES) {
     await withRolledBack(client, async () => {
@@ -154,6 +165,74 @@ async function verifyDailyFactOwnership(client: Client, peer: Client) {
     await invalid("ad_daily");
   });
   await withRolledBack(client, async () => {
+    const before = await readOpen();
+    assert.equal(before.status, "observed");
+    await seedOpenParents();
+    assert.deepEqual(await readOpen(), before, "an absent open slice with only unused Today parents keeps its exact V3 identity");
+    await invalid("campaign_daily", { ...scope, cutoff: `${AS_OF}T21:01:00.000Z` });
+    await invalid("adset_daily", { ...scope, cutoff: `${AS_OF}T21:01:00.000Z` });
+
+    await client.query(`UPDATE meta_campaign_daily SET business_id=$2 WHERE business_ref_id=$1::uuid AND date=$3::date`,
+      [scope.businessId, foreign.businessId, AS_OF]);
+    await invalid("campaign_daily", openScope);
+  });
+  const rawSnapshot = randomUUID();
+  await client.query(`INSERT INTO meta_raw_snapshots
+    (id,business_id,business_ref_id,provider_account_ref_id,provider_account_id,endpoint_name,start_date,end_date,payload_hash)
+    VALUES ($1::uuid,$2::text,$2::uuid,$3::uuid,$4,'owned_today_shape_fixture',$5::date,$5::date,$1::text)`,
+  [rawSnapshot, scope.businessId, scope.providerAccountRefId, scope.providerAccountId, AS_OF]);
+  const conflictingOpenParentShape = [
+    ["business_ref_id", foreign.businessId],
+    ["provider_account_ref_id", foreign.providerAccountRefId],
+    ["account_timezone", "UTC"],
+    ["truth_state", "provisional"],
+    ["validation_status", "pending"],
+    ["source_run_id", randomUUID()],
+    ["source_snapshot_id", rawSnapshot],
+    ["finalized_at", openScope.cutoff],
+  ] as const;
+  for (const surface of ["campaign_daily", "adset_daily"] as const) {
+    for (const [column, value] of conflictingOpenParentShape) {
+      await withRolledBack(client, async () => {
+        await seedOpenParents();
+        const changed = await client.query(`UPDATE meta_${surface} SET ${column}=$3
+          WHERE business_id=$1 AND date=$2::date`, [scope.businessId, AS_OF, value]);
+        assert.equal(changed.rowCount, 1);
+        await invalid(surface, openScope, `Today ${surface} with conflicting ${column} must stay in the census`);
+      });
+    }
+  }
+  await withRolledBack(client, async () => {
+    const before = await readOpen();
+    await seedOpenParents();
+    await seed("ad_daily", foreign.businessId, AS_OF);
+    await client.query(`UPDATE meta_ad_daily SET campaign_id='preview-parent',adset_id='preview-parent'
+      WHERE business_id=$1 AND date=$2::date`, [foreign.businessId, AS_OF]);
+    assert.deepEqual(await readOpen(), before, "a different tenant's Ad cannot use the Today parents");
+
+    await seed("ad_daily", scope.businessId, AS_OF);
+    const openAd = [scope.businessId, AS_OF];
+    await client.query(`UPDATE meta_ad_daily SET campaign_id='unrelated', adset_id='unrelated',
+      updated_at=$3::timestamptz + interval '1 minute' WHERE business_id=$1 AND date=$2::date`,
+    [...openAd, openScope.cutoff]);
+    await invalid("ad_daily", openScope);
+    const unrelated = await readOpen();
+    assert.equal(unrelated.surfaces.find(row => row.surface === "campaign_daily")?.invalid, 0);
+    assert.equal(unrelated.surfaces.find(row => row.surface === "adset_daily")?.invalid, 0);
+
+    await client.query(`UPDATE meta_ad_daily SET adset_id='preview-parent' WHERE business_id=$1 AND date=$2::date`, openAd);
+    await invalid("adset_daily", openScope);
+    assert.equal((await readOpen()).surfaces.find(row => row.surface === "campaign_daily")?.invalid, 0);
+    await client.query(`UPDATE meta_ad_daily SET campaign_id='preview-parent' WHERE business_id=$1 AND date=$2::date`, openAd);
+    await invalid("campaign_daily", openScope);
+  });
+  await withRolledBack(client, async () => {
+    await seedOpenParents();
+    await client.query("UPDATE provider_accounts SET timezone='Invalid/Fixture' WHERE id=$1::uuid", [scope.providerAccountRefId]);
+    await invalid("campaign_daily", openScope);
+    await invalid("adset_daily", openScope);
+  });
+  await withRolledBack(client, async () => {
     const open = await publishFixtureDay(client, scope, AS_OF, "provisional");
     const provisionalClock = `${AS_OF}T11:00:00.000Z`;
     await client.query(`UPDATE meta_authoritative_source_manifests
@@ -163,10 +242,11 @@ async function verifyDailyFactOwnership(client: Client, peer: Client) {
     await client.query(`UPDATE meta_authoritative_publication_pointers
       SET created_at=$2, updated_at=$2, published_at=$2 WHERE active_slice_version_id=ANY($1::uuid[])`,
     [[...open.slices.values()], provisionalClock]);
-    const openScope = { ...scope, cutoff: `${AS_OF}T19:00:00.000Z` };
-    const before = await readNativePublicationObservation(db, openScope);
+    const before = await readOpen();
     assert.equal(before.status, "observed");
     assert.equal(before.surfaces.find(row => row.surface === "ad_daily")?.provisional, 1);
+    await seedOpenParents();
+    assert.deepEqual(await readOpen(), before, "unused Today parents keep the existing provisional pointer identity");
     await seed("ad_daily", scope.businessId, AS_OF);
     await invalid("ad_daily", openScope);
   });

@@ -18,6 +18,7 @@ import {
 } from "../types";
 import { hashAdvisoryLock } from "./calibration-job";
 import { engineV3JobsDisabled } from "./job-switch";
+import { LEGACY_JOB_RUN_OWNER_ADMISSION_SQL, LegacyJobOwnerAdmissionRefused } from "./legacy-job-owner-admission";
 import { admitScheduledDecisionWrite, SCHEDULED_DECISION_CAPACITY_DEFERRED } from "./scheduled-write-admission";
 import { ENGINE_V3_JOB_TRANSACTION_TIMEOUT_MS } from "./job-runtime";
 
@@ -48,6 +49,7 @@ export interface DecisionOutcomesJobResult {
   status: JobStatus;
   outcomesWritten: number;
   durationMs: number;
+  reason?: "business_not_found";
   errorMessage?: string;
 }
 
@@ -130,6 +132,14 @@ interface OutcomePayloadRow {
   computed_at: string;
 }
 
+// business_ref_id is a snapshot's required owner; business_id is only a nullable
+// compatibility copy. A copy that names anyone else makes the row contradictory,
+// so no job may turn it into an outcome: neither its owner's nor its alias's.
+// Whole-business erasure applies the same rule to these tables. With the guard
+// the OR selects by owner alone; it stays because the planner sizes this read by it.
+// Stored outcomes and daily facts follow the same rule. The coverage check counts
+// facts by owner alone, so an owner's contradictory day must also void its window:
+// leaving it out of the sums only would judge a partial window as complete.
 export const READ_OUTCOME_SOURCE_ROWS_QUERY = `
 WITH windows AS (
   SELECT unnest($3::integer[]) AS outcome_window_days
@@ -138,6 +148,7 @@ eligible_snapshots AS (
   SELECT s.*
   FROM engine_v3_decision_snapshots_daily s
   WHERE (s.business_ref_id::text = $1 OR s.business_id = $1)
+    AND COALESCE(s.business_id = s.business_ref_id::text, TRUE)
     AND s.engine_version = $7::text
     AND s.computed_at <= $8::timestamptz
     AND s.scope_type = 'account'
@@ -169,6 +180,8 @@ candidate_windows AS (
    AND existing.outcome_window_days = w.outcome_window_days
    AND existing.computed_at <= $8::timestamptz
   WHERE s.as_of_date <= ($2::date - (w.outcome_window_days * INTERVAL '1 day'))
+    AND COALESCE(existing.business_ref_id = s.business_ref_id, TRUE)
+    AND COALESCE(existing.business_id = existing.business_ref_id::text, TRUE)
     AND (
       existing.id IS NULL
       OR existing.realized_outcome = 'unknown'
@@ -199,10 +212,18 @@ SELECT
     WHEN COALESCE(SUM(d.spend), 0) > 0
     THEN COALESCE(SUM(d.revenue), 0) / NULLIF(SUM(d.spend), 0)
   END AS outcome_roas,
-  ${creativeDayOutcomeSourceCoverageSql("c", "$2", "$8")} AS outcome_source_complete
+  (${creativeDayOutcomeSourceCoverageSql("c", "$2", "$8")} AND NOT EXISTS (
+    SELECT 1 FROM meta_creative_daily contradictory
+    WHERE contradictory.business_ref_id = c.business_ref_id
+      AND contradictory.business_id <> contradictory.business_ref_id::text
+      AND contradictory.creative_id = c.creative_id
+      AND contradictory.date > c.decision_as_of_date
+      AND contradictory.date <= (c.decision_as_of_date + (c.outcome_window_days * INTERVAL '1 day'))::date
+  )) AS outcome_source_complete
 FROM candidate_windows c
 LEFT JOIN meta_creative_daily d
-  ON (d.business_ref_id::text = $1 OR d.business_id = $1)
+  ON d.business_ref_id = c.business_ref_id
+ AND COALESCE(d.business_id = d.business_ref_id::text, TRUE)
  AND d.creative_id = c.creative_id
  AND d.date > c.decision_as_of_date
  AND d.date <= (c.decision_as_of_date + (c.outcome_window_days * INTERVAL '1 day'))::date
@@ -231,6 +252,8 @@ ORDER BY c.decision_as_of_date ASC, c.creative_id ASC, c.outcome_window_days ASC
 LIMIT $5::integer
 `;
 
+// The read above skips a stored outcome that names another owner. The conflict
+// guard repeats that check because one can also be stored after the read.
 const INSERT_OUTCOMES_QUERY = `
 WITH payload AS (
   SELECT *
@@ -336,6 +359,8 @@ DO UPDATE SET
   computed_at = EXCLUDED.computed_at,
   updated_at = now()
 WHERE engine_v3_decision_outcomes_daily.computed_at <= EXCLUDED.computed_at
+  AND engine_v3_decision_outcomes_daily.business_ref_id = EXCLUDED.business_ref_id
+  AND COALESCE(engine_v3_decision_outcomes_daily.business_id = engine_v3_decision_outcomes_daily.business_ref_id::text, TRUE)
 RETURNING id
 `;
 
@@ -390,6 +415,8 @@ export async function runDecisionOutcomesJobForActiveBusinessesIfDue(
 
   const readiness = await getDbSchemaReadiness({
     tables: [
+      "businesses",
+      "business_deletion_jobs",
       "engine_v3_decision_snapshots_daily",
       "engine_v3_decision_outcomes_daily",
       "engine_v3_job_runs",
@@ -443,7 +470,7 @@ export async function runDecisionOutcomesJob(
   const startedAt = Date.now();
   const lockKey = decisionOutcomesJobAdvisoryLockKey(input);
 
-  return runDbTransaction(
+  return runDbTransaction<DecisionOutcomesJobResult>(
     async () => {
       const db = getDb();
       const [lockRow] = await db.query<AdvisoryLockRow>(
@@ -555,7 +582,17 @@ export async function runDecisionOutcomesJob(
       }
     },
     { timeoutMs: ENGINE_V3_JOB_TRANSACTION_TIMEOUT_MS },
-  );
+  ).catch((error: unknown): DecisionOutcomesJobResult => {
+    if (!(error instanceof LegacyJobOwnerAdmissionRefused)) throw error;
+    return {
+      jobRunId: "",
+      status: "failed",
+      outcomesWritten: 0,
+      durationMs: Date.now() - startedAt,
+      reason: "business_not_found",
+      errorMessage: error.message,
+    };
+  });
 }
 
 async function insertJobRun(input: {
@@ -572,11 +609,11 @@ async function insertJobRun(input: {
       job_name, business_ref_id, business_id, as_of_date, engine_version,
       status, finished_at, duration_ms, row_count, error_message
     )
-    VALUES (
+    SELECT
       $1, $2::uuid, $3, $4::date, $5,
       $6, CASE WHEN $6 = 'running' THEN NULL ELSE now() END,
       $7::integer, $8::integer, $9
-    )
+    ${LEGACY_JOB_RUN_OWNER_ADMISSION_SQL}
     RETURNING id
     `,
     [
@@ -594,7 +631,7 @@ async function insertJobRun(input: {
 
   const id = toStringOrNull(row?.id);
   if (id === null) {
-    throw new Error("Decision outcomes job run insert did not return an id.");
+    throw new LegacyJobOwnerAdmissionRefused();
   }
   return id;
 }

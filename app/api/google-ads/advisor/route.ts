@@ -4,9 +4,10 @@ import { isDemoBusiness } from "@/lib/business-mode.server";
 import { getDemoGoogleAdsAdvisor } from "@/lib/demo-business";
 import { buildActionClusters } from "@/lib/google-ads/action-clusters";
 import { hydrateAdvisorRecommendationsFromMemory } from "@/lib/google-ads/advisor-memory";
-import { getOrCreateGoogleAdsAdvisorSnapshot } from "@/lib/google-ads/advisor-snapshots";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
+import { getLatestGoogleAdsAdvisorSnapshot, getOrCreateGoogleAdsAdvisorSnapshot } from "@/lib/google-ads/advisor-snapshots";
 import { isGoogleAdsDecisionEngineV2Enabled } from "@/lib/google-ads/decision-engine-config";
-import type { GoogleRecommendation } from "@/lib/google-ads/growth-advisor-types";
+import type { GoogleAdvisorResponse, GoogleRecommendation } from "@/lib/google-ads/growth-advisor-types";
 import { parseGoogleAdsRequestParams } from "@/lib/google-ads-request-params";
 import {
   buildGoogleAdsSelectedRangeContext,
@@ -53,22 +54,30 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const payload = debug
-    ? await getGoogleAdsAdvisorReport({
-        businessId,
-        accountId,
-        dateRange,
-        customStart,
-        customEnd,
-        debug,
-      })
-    : (
-        await getOrCreateGoogleAdsAdvisorSnapshot({
-          businessId,
-          accountId,
-          forceRefresh: request.nextUrl.searchParams.get("refresh") === "1",
-        })
-      ).advisorPayload;
+  const recovering = ingestionRecoveryActive();
+  let payload: GoogleAdvisorResponse;
+  if (recovering) {
+    // An account-less snapshot lookup can return another account's saved advice.
+    const stored = accountId && accountId !== "all"
+      ? await getLatestGoogleAdsAdvisorSnapshot({ businessId, accountId })
+      : null;
+    if (!stored) {
+      return NextResponse.json(
+        { error: "New Google Ads advice is paused during data recovery.", code: INGESTION_RECOVERY_BLOCK.code },
+        { status: 503 },
+      );
+    }
+    payload = stored.advisorPayload;
+  } else if (debug) {
+    payload = await getGoogleAdsAdvisorReport({ businessId, accountId, dateRange, customStart, customEnd, debug });
+  } else {
+    const snapshot = await getOrCreateGoogleAdsAdvisorSnapshot({
+      businessId,
+      accountId,
+      forceRefresh: request.nextUrl.searchParams.get("refresh") === "1",
+    });
+    payload = snapshot.advisorPayload;
+  }
 
   const hydratedRecommendations = await hydrateAdvisorRecommendationsFromMemory({
     businessId,
@@ -104,7 +113,7 @@ export async function GET(request: NextRequest) {
     .slice(0, 3)
     .map((recommendation) => recommendation.title);
 
-  if (!debug && payload.metadata && customStart && customEnd) {
+  if (!recovering && !debug && payload.metadata && customStart && customEnd) {
     const selectedCampaigns = await getGoogleAdsCampaignsReport({
       businessId,
       accountId,

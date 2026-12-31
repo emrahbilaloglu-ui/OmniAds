@@ -49,6 +49,7 @@ import {
   readEffectiveMetaWriteGovernance,
   type MetaEffectiveWriteGovernance,
 } from "@/lib/meta/automation-control-plane";
+import { INGESTION_RECOVERY_BLOCK } from "@/lib/sync/ingestion-recovery";
 import {
   buildMetaOsDecisionsPresentation,
   revalidateMetaStructureLanesForAccountProfile,
@@ -1443,6 +1444,14 @@ function workspaceBanners(input: {
       detail:
         input.executionGovernance.killSwitchReason ??
         "All active Meta write endpoints are blocked by a verified kill switch.",
+      blocking: true,
+    });
+  } else if (input.executionGovernance.blockReason === INGESTION_RECOVERY_BLOCK.code) {
+    banners.push({
+      id: "meta_execution_governance_unavailable",
+      tone: "warning",
+      title: "Data recovery in progress.",
+      detail: INGESTION_RECOVERY_BLOCK.message,
       blocking: true,
     });
   } else if (

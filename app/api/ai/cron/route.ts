@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runDailyInsights } from "@/lib/ai/run-daily-insights";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 
 /**
  * POST /api/ai/cron
@@ -25,6 +26,9 @@ export async function POST(request: NextRequest) {
 
   if (token !== cronSecret) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+  if (ingestionRecoveryActive()) {
+    return NextResponse.json({ ok: true, skipped: true, reason: INGESTION_RECOVERY_BLOCK.code });
   }
 
   try {

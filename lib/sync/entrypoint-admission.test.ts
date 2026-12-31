@@ -75,6 +75,16 @@ const ENTRYPOINTS: Array<{
     },
   },
   {
+    name: "forceReplayGoogleAdsPoisonedPartitions",
+    lane: "ADSECUTE_SYNC_LANE_GOOGLE_SYNC_ENABLED",
+    call: async () => {
+      const { forceReplayGoogleAdsPoisonedPartitions } = await import(
+        "@/lib/google-ads/warehouse"
+      );
+      return forceReplayGoogleAdsPoisonedPartitions({ businessId: "biz-1" });
+    },
+  },
+  {
     name: "cleanupMetaPartitionOrchestration",
     lane: "ADSECUTE_SYNC_LANE_META_SYNC_ENABLED",
     call: async () => {

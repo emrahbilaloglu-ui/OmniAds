@@ -1,3 +1,4 @@
+import { ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 import { getDb } from "@/lib/db";
 import {
   generateDailyInsights,
@@ -195,6 +196,16 @@ export async function runDailyInsightForBusiness(params: {
 }): Promise<SingleBusinessInsightResult> {
   const insightDate = params.insightDate ?? new Date().toISOString().split("T")[0];
   const locale = params.locale ?? "en";
+  if (ingestionRecoveryActive()) {
+    return {
+      businessId: params.businessId,
+      insightDate,
+      status: "skipped",
+      error: locale === "tr"
+        ? "Veri kurtarma sırasında yapay zekâ özetleri duraklatıldı."
+        : "AI briefs are paused during data recovery.",
+    };
+  }
   const business = await fetchBusinessById(params.businessId);
 
   if (!business || business.is_demo_business) {

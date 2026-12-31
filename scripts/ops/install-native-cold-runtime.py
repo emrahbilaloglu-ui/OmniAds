@@ -9,7 +9,7 @@ import json
 import os
 import re
 import sys
-RUNTIME_INVENTORY = 'cd82882edca218f0d102f970134777d8e1d4a6821414ceba239c5caf7f37347e'
+RUNTIME_INVENTORY = 'dd1696a33c3224e2c0df30e6b05c685d20c2ec84d4541a5d46faf027e1527fa5'
 sys.path.insert(0, "/opt/adsecute-native-cold/" + RUNTIME_INVENTORY)
 import time
 import subprocess

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "e514c5fc149db3418e256dee0457133c42d70e07a60db97932dd21d09b92bfec",
+  "manifestHash": "cf2c32976ba4cb2d6f0b15cc6acff1576893ea31671dfbab2aa0cdfd863e47c6",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -195,6 +195,10 @@
       "sha256": "2248aa4249e4b0995d7565b3c41cc22d4da5db599a1576c051c8c4b562d6d4f3"
     },
     {
+      "path": "app/api/ai/cron/route.ts",
+      "sha256": "fdfa671f4e01159c4db3b8142eebebf801357c8a548f107e4cead2251d977939"
+    },
+    {
       "path": "app/api/business-commercial-settings/route.test.ts",
       "sha256": "171b5ef370a6bd4238f011eb77392427a52f322b3d7bea14f9ed322596c525a2"
     },
@@ -279,6 +283,26 @@
       "sha256": "6e09321d04492babaee5a20c02764e97dee78b09c0d5613cd0d69c41ac2d609a"
     },
     {
+      "path": "app/api/google-ads/advisor-memory/route.ts",
+      "sha256": "0c128370b1e5df5bdf2751dced58caba444794071bcfdef24f444fc105fb7abe"
+    },
+    {
+      "path": "app/api/google-ads/advisor/route.test.ts",
+      "sha256": "abdc72f2651bc6abdb1361b9132a6950c0d3abc9bdfa80cb7a40fddd4cf2eee5"
+    },
+    {
+      "path": "app/api/google-ads/advisor/route.ts",
+      "sha256": "c9b7b2ccaf56c58c1cc28d5978088b79c48a53db552eb07b9dc3dc3ae2d6d61a"
+    },
+    {
+      "path": "app/api/google-ads/repair-recent-gap/route.test.ts",
+      "sha256": "5d72d57b2f05f81c7d361b2e33205c66589a2164ee76e5f576fffba251a9ecdc"
+    },
+    {
+      "path": "app/api/google-ads/repair-recent-gap/route.ts",
+      "sha256": "b68fe99ff1dd13288b1412e6fc1ce0db5a98d45983ccce828409fbe9a8a5275c"
+    },
+    {
       "path": "app/api/google-analytics/select-property/route.test.ts",
       "sha256": "a1de1293bc71fbc1ca0190b333c49db2dfc4bd7f2272b60df1e7e19f9791b13d"
     },
@@ -347,6 +371,10 @@
       "sha256": "2b6b25530c823c06407ae8988786ca9e97127197e1029465e6a0b63bae152b40"
     },
     {
+      "path": "app/api/meta/automation/route.ts",
+      "sha256": "f1a2179e44e0f319834d5722221876f49279e4d51f060705b1c17d54fb7ac763"
+    },
+    {
       "path": "app/api/meta/bootstrap-account-population.db.test.ts",
       "sha256": "990ae2ada3df79e6b09b46684fe259a46d41a4f1beeb70308008d3ccc65a14c8"
     },
@@ -371,6 +399,14 @@
       "sha256": "994d337ed8c00c667dbb4fb49b3e81f9312a1a7c8ba8f21888736c39e629e5bb"
     },
     {
+      "path": "app/api/meta/decision-action/preflight/route.test.ts",
+      "sha256": "8c3b89892d8ebb938e6f4c50a81ea3b67a1b6d4a28527c6c994208564577f38f"
+    },
+    {
+      "path": "app/api/meta/decision-action/preflight/route.ts",
+      "sha256": "62630805c118ba1f12b1d8a5214b6ebb78b25287da7f4495494e1f90ad383672"
+    },
+    {
       "path": "app/api/meta/decision-as-of-scope.golden.test.ts",
       "sha256": "cd488bd0e8bba42ea8b58b4107232297900a7b77cb6b3fcf9565df97c7d02580"
     },
@@ -392,11 +428,11 @@
     },
     {
       "path": "app/api/meta/decisions-workspace/route.test.ts",
-      "sha256": "0e014c2506ed29678faf7b95a9c1a078bc947590acfc47815bda182056d94206"
+      "sha256": "b514bf0cd0ef56d292321134cdfa6361a2b37544d8b3eb462bbfa7d40a97ee75"
     },
     {
       "path": "app/api/meta/decisions-workspace/route.ts",
-      "sha256": "031435bf0fc4f59f6faa52a862cd7fc0f521b47a7dd93845da40ea914a21a37b"
+      "sha256": "db7582f2d5b119e281742cd32ac472c9f08d9ec008255965eca7a417b36a22bb"
     },
     {
       "path": "app/api/meta/entity-role-declarations/route.ts",
@@ -1120,7 +1156,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "71d76a10793566d7997475b02b15e332646e08edeecf2536f9665310528a257c"
+      "sha256": "878577e6a706b94b2f4e2e69d202a89e6d288d9f8b51992993a203fe7b229c29"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -1260,7 +1296,7 @@
     },
     {
       "path": "lib/ai/run-daily-insights.ts",
-      "sha256": "db8166afb9b3c8cca2cca4c38729c1f2e8fd5b7aa6932b83fee0b4320fd1a30e"
+      "sha256": "bd81684cbcb352aab77e1c5b17311f322b7d738484ea1348a8270a88f7a4d26d"
     },
     {
       "path": "lib/api/meta-link-click-source.test.ts",
@@ -1963,6 +1999,10 @@
       "sha256": "d70f34011e2d51020f779db7cf3c40ba363e4f6b473277a6fdb17f499394fe18"
     },
     {
+      "path": "lib/creative-decision-engine/jobs/job-switch.ts",
+      "sha256": "e0e146617644e5c82ae2175d3d3ddf8fb16eccb7914a0641a69caed5d9f29089"
+    },
+    {
       "path": "lib/creative-decision-engine/jobs/lifecycle-job.ts",
       "sha256": "f449eace3512b169c02526d98be248c971925c0cce76b5c82dbc898b48b8f283"
     },
@@ -1980,7 +2020,7 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/scheduled-write-admission.ts",
-      "sha256": "d05224ec02c13f58c3e91fd78ed1d16dc1bef4c787dae0b427c7a80924ac9130"
+      "sha256": "5aa3111ad8f414106e1e0767415fa4bf35420f1b51573707da2170f25c96e20a"
     },
     {
       "path": "lib/creative-decision-engine/jobs/scheduled.ts",
@@ -2203,6 +2243,18 @@
       "sha256": "cc4938e16d3fc75e1b52e7163fdb29a98a6756ee051810abec4c3e088385e551"
     },
     {
+      "path": "lib/google-ads/advisor-mutate-authority.test.ts",
+      "sha256": "df17aab12051fa81baf84b3b31b46ee4d32859df8bce396c7bed76fe867794aa"
+    },
+    {
+      "path": "lib/google-ads/advisor-mutate.ts",
+      "sha256": "8e8c238e52a720b2cd0ac7598c56289f303981cbbbf6127ebcf6a5e7f4874865"
+    },
+    {
+      "path": "lib/google-ads/advisor-snapshots.ts",
+      "sha256": "d77fc837fd0de5ef9359ae59e4ea8b98c31606f4e81340aa25c760412bcba8f9"
+    },
+    {
       "path": "lib/google-ads/asset-performance-label.test.ts",
       "sha256": "ccaab2aae96c5a7872367f79b0fdfa514fb418c0c1574b64665ea1c5dbc29cc3"
     },
@@ -2213,6 +2265,10 @@
     {
       "path": "lib/google-ads/control-plane-runtime.ts",
       "sha256": "f2970fb4b17534ed9dac46f225ddd9fef04b5fcf44bbb44dc5ef04181dce25ef"
+    },
+    {
+      "path": "lib/google-ads/decision-engine-config.ts",
+      "sha256": "00043f70780f9d0617901aae520d87168eea359aa6292bcfffdd86022debdccc"
     },
     {
       "path": "lib/google-ads/query-builders.ts",
@@ -2236,7 +2292,7 @@
     },
     {
       "path": "lib/google-ads/warehouse.ts",
-      "sha256": "95fa090021902b8a2ea8e682942f22b2a194347893f360f5eb39e64f768c7a61"
+      "sha256": "926ab856fd2d5c3dfc572e2683d7ab478197ad17de6c1881ec215490813ea71c"
     },
     {
       "path": "lib/launchpad/meta-store.ts",
@@ -2281,6 +2337,10 @@
     {
       "path": "lib/meta/__tests__/decision-release-source-manifest.test.ts",
       "sha256": "4caf1a14f4ae0c6d67aa1861a33e99938c210abdc3d473a6dc0b5b158ccff125"
+    },
+    {
+      "path": "lib/meta/__tests__/launch-write.test.ts",
+      "sha256": "113a5c3d6e9f929df10fd25dc6dbb3e8f67f69ffda4c7ecddaa14809efcdfdcb"
     },
     {
       "path": "lib/meta/__tests__/migration-receipt-noop.test.ts",
@@ -2343,12 +2403,24 @@
       "sha256": "1ba6c4c9cf955f2dbadd4282d8005551d10a830454c16b26b299f14c7bfa7006"
     },
     {
+      "path": "lib/meta/ads-write.test.ts",
+      "sha256": "1ee0d8859251390bd2c9651d3950e0ac25860065c3c62b96654c34df511ef779"
+    },
+    {
+      "path": "lib/meta/ads-write.ts",
+      "sha256": "9a05314daba0190e4f1aa0987416e062386273dd40d1cec51e8ee90f469d8e56"
+    },
+    {
       "path": "lib/meta/assigned-account-states.ts",
       "sha256": "d2a66e55c68b2468c610097b38b7362b42644a190b30454ab90e81026ee1bfd1"
     },
     {
+      "path": "lib/meta/automation-control-plane.test.ts",
+      "sha256": "7f521c418c6bb1326853dffe6e63734caad2ffdec79ea1d2e51bbfaadf278eb2"
+    },
+    {
       "path": "lib/meta/automation-control-plane.ts",
-      "sha256": "e2405e9c0844e40bcb41be55130ef12d61409e151d0ffc543397c738c3834bac"
+      "sha256": "6dd9b20d89b61651998479ab651dee70e739c714109324e9d2080a63441c1642"
     },
     {
       "path": "lib/meta/automation-proposal-reconcile-slot.db.test.ts",
@@ -2361,6 +2433,10 @@
     {
       "path": "lib/meta/automation-readiness.ts",
       "sha256": "4095b02049b2f186eadee6380791d512e4a5d3b50ddb7db8603c99a2d1fd55bf"
+    },
+    {
+      "path": "lib/meta/automation-rules-evaluation.ts",
+      "sha256": "7f34b7f0e37ad8ddf697a051e57b8baf40066c9cae7ccd7b99753c6e44ad40a6"
     },
     {
       "path": "lib/meta/automation-spend-ceiling-scale.test.ts",
@@ -2396,7 +2472,7 @@
     },
     {
       "path": "lib/meta/budget-automation-scheduled.ts",
-      "sha256": "5a83c562d999c0de26cae6b363c4a3f5c0dfe5080b38ca4acf9db303570c677a"
+      "sha256": "5354afc3ac0ad54d47a446bf697c5fe7889ff4d39a2f95e5cc4c4f1a49cb1624"
     },
     {
       "path": "lib/meta/budget-declared-role-authority.test.ts",
@@ -2736,7 +2812,7 @@
     },
     {
       "path": "lib/meta/decision-responses.ts",
-      "sha256": "584ace6521965f06ca5939dc0236f96669ce1fbcaa4570a9ecd8a4d3e6af9434"
+      "sha256": "0cd5b6f2654260e2f15bb8b2e914c70682db967b52e414c05ddc22159388cb14"
     },
     {
       "path": "lib/meta/decision-semantics.test.ts",
@@ -2863,6 +2939,10 @@
       "sha256": "f38330f1d95711df4231f4764ba2769bfb1186e8c34e00debb9652d3c2868f02"
     },
     {
+      "path": "lib/meta/launch-write.ts",
+      "sha256": "accc8b506945a0dffcc3b970e03cc4c36d4ca9d8994fc4c20a965baae7473de0"
+    },
+    {
       "path": "lib/meta/link-click-parse.test.ts",
       "sha256": "29ea8ceb3204a356e86944ad8f7ff994f6732293663e80c799f43717d1c6e073"
     },
@@ -2909,6 +2989,10 @@
     {
       "path": "lib/meta/operator-apply-authority-matrix.test.ts",
       "sha256": "e59b9ed288954f3cad796f9e5bbf3074c0ecf107a39f9e3e7853ce9dbd85abd6"
+    },
+    {
+      "path": "lib/meta/outcome-accrual.ts",
+      "sha256": "2a0b4cf5bc18cc6af562c5428ce456793fe6be2298a1862dc6928adbba4470d3"
     },
     {
       "path": "lib/meta/parent-spend-report.test.ts",
@@ -2976,7 +3060,7 @@
     },
     {
       "path": "lib/meta/release-gates.ts",
-      "sha256": "54a78738cff499c5aa40bdcfcf8c76867c12c258f0b34c0b9626bd954bc24a0c"
+      "sha256": "f569ab46159a245ced3e8fb8ae150bf19d2672e2ccbe4943dca2b35bacf6dfea"
     },
     {
       "path": "lib/meta/repair.test.ts",
@@ -3007,6 +3091,10 @@
       "sha256": "eaf63fc16ccf83e0f3d284f0eece92af6fe5892f9b213ecc46c3627f63d67ffd"
     },
     {
+      "path": "lib/meta/scheduled.ts",
+      "sha256": "9bd514e29317c107139f3361247e0580792b62763c2f71f2e9fcfbaa0312899c"
+    },
+    {
       "path": "lib/meta/serving.test.ts",
       "sha256": "41f6670daab659c6b0da8ce0d1196d83ad75ebbde09d62793fa60a818a8f6651"
     },
@@ -3020,7 +3108,7 @@
     },
     {
       "path": "lib/meta/snapshot-refresh.ts",
-      "sha256": "f251eebc47255f57024e7cf3d0c875291a9a473dd5231c8da90310ae2a9f049b"
+      "sha256": "f78310702e67eaba13af8fb9574ea3cb6cf9856ccf0efb24ba77e16391cf3395"
     },
     {
       "path": "lib/meta/snapshot.test.ts",
@@ -3073,6 +3161,10 @@
     {
       "path": "lib/meta/warehouse.ts",
       "sha256": "48d07f37d564081fda7235e68f925d1c38ff58d3b8c0278fe089048e164bbe25"
+    },
+    {
+      "path": "lib/meta/write-blocked-codes.ts",
+      "sha256": "3a97ce4dd6f5eccc9a840f1e850b8aba96592c7739b484b2d29f59512a4693f0"
     },
     {
       "path": "lib/meta/write-safety-contract.test.ts",
@@ -3184,11 +3276,15 @@
     },
     {
       "path": "lib/sync/db-growth-fence.test.ts",
-      "sha256": "d4093531aa7ced1e15545500abfac8f414227448bda9b71c8408973c06e3ae52"
+      "sha256": "6a9bd6c861209593104f299f752a9fc1e6a209b4a5386aa33d98ce3124477597"
     },
     {
       "path": "lib/sync/db-growth-fence.ts",
-      "sha256": "0190c8c2ce38f798a0dcecc12de3f11884756682d5b530153b159741a75c367f"
+      "sha256": "fff907794b2d4b9d617c0ecdf5e0799539051d05d8e8fad9e5161c2169ef0564"
+    },
+    {
+      "path": "lib/sync/entrypoint-admission.test.ts",
+      "sha256": "673edcb96ee1eb4c2ed9791a94cec4ce7e929a4682e0c5fdaeb0e951b45de8e5"
     },
     {
       "path": "lib/sync/global-kill-switch.test.ts",
@@ -3213,6 +3309,14 @@
     {
       "path": "lib/sync/google-ads-sync.ts",
       "sha256": "19716a7f0c517ee566be6718d77cdbde28ea42b7a1a717da85e784f1a6e2a3ff"
+    },
+    {
+      "path": "lib/sync/ingestion-recovery-derived-writers.test.ts",
+      "sha256": "e03d0b61e8a917fa8ffcaa5d108c14ee131689ee5e6f8c9d5f476f16d9c83d8d"
+    },
+    {
+      "path": "lib/sync/ingestion-recovery.ts",
+      "sha256": "7e632c2292b510675a5ece41f0a11940af153ff8b814e19daba6a4855985a0a3"
     },
     {
       "path": "lib/sync/legacy-cleanup-planner.ts",
@@ -3272,11 +3376,11 @@
     },
     {
       "path": "lib/sync/raw-payload-reusable-space.test.ts",
-      "sha256": "c2a570605e138abaa00728e2399e2a4992fc0bd4f00b06d32da8823d2b002136"
+      "sha256": "29aed890512402b781145c29b14bceb8afa82867440dc8e6bb87c913cd93d137"
     },
     {
       "path": "lib/sync/raw-payload-reusable-space.ts",
-      "sha256": "badf84aa829031eb7373d3209efde186a0d377e99c752c3d0a0d7d8c838ce50d"
+      "sha256": "f431d243096a40e90b31da60535386b3afb74d5a02e4297d09e1f8013d46566b"
     },
     {
       "path": "lib/sync/raw-payload-storage.ts",
@@ -3715,6 +3819,10 @@
       "sha256": "f314176234cde17997ba7299a0206d8d896c86db81d9b3a6c33cb33fc6ac5583"
     },
     {
+      "path": "scripts/ephemeral-postgres-decision-launch-chain-seam-child.ts",
+      "sha256": "eff58939d09cafe7c1c383823654d187dfcd6b8474c99aec6d9bf79d54a0c828"
+    },
+    {
       "path": "scripts/ephemeral-postgres-economics-bid-chain-seam-child.ts",
       "sha256": "189228cd6297e81eebdf349ebcd0b88a3170f24e4a1678c8c6deddc65f9f4bfa"
     },
@@ -3740,7 +3848,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "9213d25d48511959fb86c2b0bee8a83b9340dda6bef6ccd1ec6987350076004b"
+      "sha256": "37b5afd5871364e18076734959aa4f8300eceba97b63262c0ef2408ef8ea6fd4"
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -3752,7 +3860,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-provider-fixture-seam.ts",
-      "sha256": "d99612cb0c7ba506a6e84ae5a1f10f350c3bb4bd30af069fc04c93585296ad67"
+      "sha256": "c9ebaef8769dfe8c6baa89b5bfbdb865a001568eb53a2be57fa862016dca97b0"
     },
     {
       "path": "scripts/ephemeral-postgres-receipt-noop-seam-child.ts",
@@ -4028,7 +4136,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "004ddad772291fe069eb47c269507186c346297bd74dfe06be159ecd434fa6d4"
+      "sha256": "8baf0065dee725e8251af23315710e161985ab1dfffd1d9405c29606340defeb"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4196,7 +4304,7 @@
     },
     {
       "path": "scripts/native-storage-batch/source-pack.ts",
-      "sha256": "24df049ea57b042746f2924b49bd4e1af731bf218719957404d1ecb796134c84"
+      "sha256": "14a1ad6709c9a6f19017e7b38b971a75884c64941062edb4f35d8ebe4697cf9f"
     },
     {
       "path": "scripts/native-storage-batch/stage-entry.ts",
@@ -4236,7 +4344,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "61c5b72bf1e27bc18db1fd3dc981e6d1b2a9ba8683326045d44706f192b95682"
+      "sha256": "0eda87a2553589e2d293cbf60c5f4194a1dc3f79f629c00df09c8df300535b01"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

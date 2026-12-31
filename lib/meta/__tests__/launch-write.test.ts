@@ -167,6 +167,21 @@ describe("Meta launch write client", () => {
     });
   });
 
+  it("refuses the create POST if recovery activates during the awaited launch hook", async () => {
+    try {
+      const result = await createCampaign(ctx, campaignInput(), {
+        beforeMutationAttempt: async () => { vi.stubEnv("ADSECUTE_INGESTION_RECOVERY", "true"); },
+      });
+      expect(result).toMatchObject({
+        ok: false, providerMutationAttempted: false, error: { code: "ingestion_recovery_active" },
+      });
+      expect(result).not.toHaveProperty("mutationAttempt");
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("createCampaign returns Meta HTTP errors without verification", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse(

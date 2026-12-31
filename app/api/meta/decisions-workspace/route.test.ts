@@ -1875,6 +1875,29 @@ describe("GET /api/meta/decisions-workspace", () => {
     );
   });
 
+  it("serves recovery as blocked execution while leaving the workspace readable", async () => {
+    governanceMock.readEffectiveMetaWriteGovernance.mockResolvedValue({
+      verified: true,
+      controlsConfigured: true,
+      writeBlocked: true,
+      blockReason: "ingestion_recovery_active",
+      killSwitchEngaged: false,
+      killSwitchReason: null,
+    });
+    stubWorkspaceHttpUpstreams();
+
+    const response = await GET(new NextRequest("http://localhost/api/meta/decisions-workspace?businessId=biz_1"));
+    const payload = await response.json();
+    expect(response.status).toBe(200);
+    expect(payload.system).toMatchObject({
+      executionGovernanceState: "unavailable",
+      executionGovernanceReason: "ingestion_recovery_active",
+    });
+    expect(payload.banners).toContainEqual(expect.objectContaining({
+      title: "Data recovery in progress.", blocking: true,
+    }));
+  });
+
   it("serves live pipeline blockage as a blocking banner and withholds execution readiness", async () => {
     const blocked = {
       ...healthyPipelineHealth(),

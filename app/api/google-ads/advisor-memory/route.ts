@@ -662,6 +662,7 @@ export async function POST(request: NextRequest) {
         {
           error: capabilityGate.reason,
           capabilityGate,
+          ...(capabilityGate.code ? { code: capabilityGate.code } : {}),
         },
         { status: 403 }
       );

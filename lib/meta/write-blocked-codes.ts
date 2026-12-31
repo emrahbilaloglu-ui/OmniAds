@@ -22,6 +22,7 @@
 export const META_WRITE_BLOCKED_CODES: readonly string[] = Object.freeze([
   "kill_switch_engaged",
   "kill_switch_state_unavailable",
+  "ingestion_recovery_active",
   "META_ADS_WRITE_KILL_SWITCH",
   "business_kill_switch",
   "demo_business_read_only",

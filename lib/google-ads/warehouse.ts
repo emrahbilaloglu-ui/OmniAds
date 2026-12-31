@@ -7270,6 +7270,8 @@ export async function forceReplayGoogleAdsPoisonedPartitions(input: {
   endDate?: string | null;
   recoveryKinds?: GoogleAdsDeadLetterRecoveryKind[] | null;
 }): Promise<GoogleAdsRecoveryActionResult> {
+  assertSyncLaneEnabled("google_sync");
+  await assertSyncGrowthBoundary("google_poisoned_partition_replay", { fresh: true });
   await assertGoogleAdsMutationTablesReady("google_ads_warehouse");
   const sql = getDb();
   const matchedRows = (await sql`

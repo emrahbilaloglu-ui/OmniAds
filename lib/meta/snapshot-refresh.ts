@@ -1,6 +1,7 @@
 import { runMetaSnapshotForBusiness } from "@/lib/meta/snapshot";
 import { getProviderAccountAssignments } from "@/lib/provider-account-assignments";
 import { assertDbGrowthFenceAdmits, describeGrowthFenceRefusal } from "@/lib/sync/db-growth-fence";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 
 export type MetaSnapshotRefreshReason =
   | "manual"
@@ -64,6 +65,9 @@ export async function requestMetaSnapshotRefreshForBusiness(input: {
     ok: false, status: "blocked", businessId, snapshotDate, reason: input.reason,
     cooldownUntil: null, blockedReason, message,
   });
+  if (ingestionRecoveryActive()) {
+    return blocked(INGESTION_RECOVERY_BLOCK.code, "Meta decision refresh is paused during data recovery.");
+  }
   // Selected scope and admission precede cooldown, inflight success and the
   // calibration/backfill writes. force cannot bypass either boundary. Typed
   // refusal also lets callers report settings saved / refresh blocked.

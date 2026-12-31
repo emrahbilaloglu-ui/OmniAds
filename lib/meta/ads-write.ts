@@ -2,6 +2,7 @@ import { resolveMetaAccountAuthority } from "@/lib/meta/account-context";
 import { assertProviderWriteAuthorityUnchanged } from "@/lib/provider-write-authority";
 import { createHash } from "node:crypto";
 import { getMetaWriteBlockState } from "@/lib/meta/automation-control-plane";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 import { recordAutomationGuardBlock } from "@/lib/meta/automation-rules-store";
 import type { DecisionOriginAdExecutionBlocker } from "@/lib/creative-decision-engine/execution-safety";
 import {
@@ -353,7 +354,7 @@ export async function getMetaAdsWriteBlockFailure(
       httpStatus: 503,
       providerMutationAttempted: false,
       error: {
-        code: "kill_switch_engaged",
+        code: block.reason === INGESTION_RECOVERY_BLOCK.code ? block.reason : "kill_switch_engaged",
         message: block.message ?? "Meta writes are disabled by kill switch.",
       },
       responsePayload: null,
@@ -434,7 +435,7 @@ export async function getMetaAdsWriteBlockFailure(
 }
 
 function metaWriteErrorStatus(error: MetaAdsWriteError) {
-  return error.code === "kill_switch_engaged" ? 503 : 502;
+  return error.code === "kill_switch_engaged" || error.code === INGESTION_RECOVERY_BLOCK.code ? 503 : 502;
 }
 
 export function isMetaProviderOutcomeAmbiguous(
@@ -1042,6 +1043,9 @@ async function metaFetchWriteOnce(input: {
       error: boundaryFailure,
       mutationAttempt: null,
     };
+  }
+  if (ingestionRecoveryActive()) {
+    return { response: null, payload: null, error: INGESTION_RECOVERY_BLOCK, mutationAttempt: null };
   }
   // Provider POSTs have no provider-side idempotency contract. A transport
   // exception after request upload can hide a committed mutation, so never

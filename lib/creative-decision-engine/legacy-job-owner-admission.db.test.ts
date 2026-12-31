@@ -4,6 +4,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { getDb, resetDbClientCache, runDbTransaction } from "@/lib/db";
 import { enqueueBusinessDeletion } from "@/lib/business-deletion-jobs";
 import { deleteBusinessWithData } from "@/lib/business-deletion";
+import { META_CREATIVE_DAY_SOURCE_IDENTITY_VERSION } from "@/lib/meta/creatives-types";
 import { GLOBAL_SYNC_ENABLED_ENV, GLOBAL_SYNC_ENABLED_VALUE, laneEnvVar } from "@/lib/sync/global-kill-switch";
 import { runCalibrationJob } from "./jobs/calibration-job";
 import { runCampaignContextJob } from "./jobs/campaign-context-job";
@@ -114,6 +115,71 @@ async function seedSnapshot(ownerId: string, textAlias: string | null, creativeI
   );
   return snapshot.id;
 }
+// An outcome an earlier run already stored for the seven-day window. It is still
+// due for re-evaluation.
+async function seedStoredOutcome(
+  snapshotId: string, ownerId: string, textAlias: string | null,
+  db: { query(text: string, values: unknown[]): Promise<unknown> } = getDb(),
+) {
+  await db.query(
+    `INSERT INTO engine_v3_decision_outcomes_daily (
+       decision_snapshot_id, business_ref_id, business_id, creative_id, decision_as_of_date, evaluation_date,
+       outcome_window_days, engine_version, label, confidence, effective_target_roas, realized_outcome,
+       severity, classifier_version, computed_at
+     ) SELECT id, $2::uuid, $3::text, creative_id, as_of_date, '2026-05-08', 7, engine_version,
+       label, confidence, effective_target_roas, 'unknown', 'low', 'earlier', '2026-05-09T00:00:00Z'
+     FROM engine_v3_decision_snapshots_daily WHERE id = $1::uuid`,
+    [snapshotId, ownerId, textAlias],
+  );
+}
+// Seven closed days after the decision, 140 spend and 280 revenue per creative with
+// all revenue on May 5. Ad facts, creative facts and published receipts agree, so
+// the window may be judged: it returns exactly the target, which is "neutral".
+async function seedClosedWindow(ownerId: string, creativeIds: string[]) {
+  await getDb().query(
+    `WITH day AS (
+       SELECT '2026-05-02'::date + n AS date, ('2026-05-04'::date + n)::timestamp AT TIME ZONE 'UTC' AS known_at,
+         CASE n WHEN 3 THEN 280 ELSE 0 END AS revenue FROM generate_series(0, 6) n
+     ), fact AS (
+       SELECT day.*, creative_id FROM day, unnest($2::text[]) creative_id
+     ), ads AS (
+       INSERT INTO meta_ad_daily (
+         business_id, business_ref_id, provider_account_id, date, ad_id, account_timezone, account_currency, spend,
+         conversions, revenue, truth_state, validation_status, source_run_id, finalized_at, created_at, updated_at
+       ) SELECT $1::text, $1::text::uuid, 'act_' || $1::text, date, 'ad_' || creative_id, 'UTC', 'USD', 20,
+         1, revenue, 'finalized', 'passed', 'run_' || date, known_at, known_at, known_at FROM fact
+     ), creatives AS (
+       INSERT INTO meta_creative_daily (
+         business_id, business_ref_id, provider_account_id, date, creative_id, account_timezone, account_currency,
+         spend, conversions, revenue, created_at, updated_at, payload_json
+       ) SELECT $1::text, $1::text::uuid, 'act_' || $1::text, date, creative_id, 'UTC', 'USD',
+         20, 1, revenue, known_at, known_at, jsonb_build_object(
+           'source_identity_version', $3::text, 'source_ad_ids_complete', true, 'source_parent_grain_complete', true,
+           'associated_ads_count', 1, 'source_ad_ids', jsonb_build_array('ad_' || creative_id),
+           'source_creative_ids', jsonb_build_array(creative_id)) FROM fact
+     ), manifest AS (
+       INSERT INTO meta_authoritative_source_manifests (
+         business_id, provider_account_id, day, surface, account_timezone, source_kind, source_window_kind,
+         run_id, fetch_status, started_at, completed_at, created_at, updated_at
+       ) SELECT $1::text, 'act_' || $1::text, date, 'account_daily', 'UTC', 'meta_insights', 'complete_day',
+         'run_' || date, 'completed', known_at, known_at, known_at, known_at FROM day
+       RETURNING id, provider_account_id, day, run_id, completed_at
+     ), slice AS (
+       INSERT INTO meta_authoritative_slice_versions (
+         business_id, provider_account_id, day, surface, manifest_id, candidate_version, state, truth_state,
+         validation_status, status, source_run_id, staged_row_count, published_at, created_at, updated_at
+       ) SELECT $1::text, provider_account_id, day, 'ad_daily', id, 1, 'finalized_verified', 'finalized',
+         'passed', 'published', run_id, cardinality($2::text[]), completed_at, completed_at, completed_at FROM manifest
+       RETURNING id, provider_account_id, day, source_run_id, published_at
+     )
+     INSERT INTO meta_authoritative_publication_pointers (
+       business_id, provider_account_id, day, surface, active_slice_version_id, published_by_run_id,
+       publication_reason, published_at, created_at, updated_at
+     ) SELECT $1::text, provider_account_id, day, 'ad_daily', id, source_run_id, 'owned_seam',
+       published_at, published_at, published_at FROM slice`,
+    [ownerId, creativeIds, META_CREATIVE_DAY_SOURCE_IDENTITY_VERSION],
+  );
+}
 async function outcomesFor(snapshotIds: string[]) {
   return getDb().query<{ creative_id: string; owner: string; alias: string | null; days: number; run: string | null }>(
     `SELECT creative_id, business_ref_id::text AS owner, business_id AS alias,
@@ -127,6 +193,7 @@ async function waitForOutcomeInsert(client: Client) {
   for (let i = 0; i < 100; i++) {
     const { rows } = await client.query<{ blocked: boolean }>(`SELECT EXISTS(
       SELECT 1 FROM pg_locks WHERE NOT granted
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
         AND relation = 'engine_v3_decision_outcomes_daily'::regclass) AS blocked`);
     if (rows[0]?.blocked) return;
     await new Promise(resolve => setTimeout(resolve, 20));
@@ -345,18 +412,8 @@ describe.skipIf(!seam)("legacy job owner admission on a migrated disposable data
       await seedSnapshot(live, absent, "alias-of-absent"),
     ];
     const othersOwn = await seedSnapshot(other, other, "others-own");
-    // An outcome an earlier job version already stored for the absent owner. It
-    // is still due for re-evaluation, and must be neither refreshed nor removed.
-    await getDb().query(
-      `INSERT INTO engine_v3_decision_outcomes_daily (
-         decision_snapshot_id, business_ref_id, business_id, creative_id, decision_as_of_date, evaluation_date,
-         outcome_window_days, engine_version, label, confidence, effective_target_roas, realized_outcome,
-         severity, classifier_version, computed_at
-       ) SELECT id, business_ref_id, business_id, creative_id, as_of_date, '2026-05-08', 7, engine_version,
-         label, confidence, effective_target_roas, 'unknown', 'low', 'earlier', '2026-05-09T00:00:00Z'
-       FROM engine_v3_decision_snapshots_daily WHERE id = $1::uuid`,
-      [contradictory[0]],
-    );
+    // Already stored for the absent owner: must be neither refreshed nor removed.
+    await seedStoredOutcome(contradictory[0], absent, live);
     const evidence = () => getDb().query(
       `SELECT to_jsonb(s) AS snapshot, (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id)
          FROM engine_v3_decision_outcomes_daily o WHERE o.decision_snapshot_id = s.id
@@ -387,9 +444,99 @@ describe.skipIf(!seam)("legacy job owner admission on a migrated disposable data
     expect(await getDb().query("SELECT 1 FROM businesses WHERE id = $1::uuid", [absent])).toHaveLength(0);
   });
 
-  for (const removeSource of [false, true]) {
-    it(`keeps the owner locked while an outcome write waits, then ${removeSource ? "rolls every outcome back when a source is gone" : "writes them all"}`, async () => {
+  it("measures an outcome from the owner's own daily facts and leaves a window with a contradictory one unjudged", async () => {
+    const live = await seed(false);
+    const other = await seed(false);
+    const creativeIds = ["contradictory-day", "other-owners-fact", "own", "ownerless-fact"];
+    await seedClosedWindow(live, creativeIds);
+    // Facts that share only the owner's text copy: one belongs to another business, one to nobody.
+    await getDb().query(
+      `INSERT INTO meta_creative_daily (
+         business_id, business_ref_id, provider_account_id, date, creative_id, account_timezone, account_currency,
+         spend, created_at, updated_at, payload_json
+       ) SELECT business_id, CASE creative_id WHEN 'other-owners-fact' THEN $2::uuid END, 'act_other', date, creative_id,
+         account_timezone, account_currency, 256, created_at, updated_at, payload_json
+       FROM meta_creative_daily WHERE business_ref_id = $1::uuid AND date = '2026-05-04'
+         AND creative_id IN ('other-owners-fact', 'ownerless-fact')`,
+      [live, other],
+    );
+    // The day that holds all of this creative's revenue carries another business's text copy.
+    await getDb().query(
+      `UPDATE meta_creative_daily SET business_id = $2::text
+       WHERE business_ref_id = $1::uuid AND creative_id = 'contradictory-day' AND date = '2026-05-05'`,
+      [live, other],
+    );
+    const snapshots: string[] = [];
+    for (const creativeId of creativeIds) snapshots.push(await seedSnapshot(live, live, creativeId));
+    const othersOwn = await seedSnapshot(other, other, "contradictory-day");
+    const facts = () => getDb().query(
+      "SELECT to_jsonb(d) AS fact FROM meta_creative_daily d WHERE business_id = ANY($1::text[]) ORDER BY id",
+      [[live, other]],
+    );
+    const before = await facts();
+    expect(before).toHaveLength(30);
+
+    for (const [owner, written] of [[live, 4], [other, 1]] as const) {
+      const result = await runDecisionOutcomesJob({ ...args(owner), windowsDays: [7] });
+      expect(result, result.errorMessage).toMatchObject({ status: "success", outcomesWritten: written });
+    }
+    const measured = (snapshotIds: string[]) => getDb().query(
+      `SELECT creative_id, outcome_spend AS spend, outcome_revenue AS revenue, realized_outcome AS outcome
+       FROM engine_v3_decision_outcomes_daily WHERE decision_snapshot_id = ANY($1::uuid[]) ORDER BY creative_id`,
+      [snapshotIds],
+    );
+    expect(await measured(snapshots)).toEqual([
+      { creative_id: "contradictory-day", spend: 120, revenue: 0, outcome: "unknown" },
+      { creative_id: "other-owners-fact", spend: 140, revenue: 280, outcome: "neutral" },
+      { creative_id: "own", spend: 140, revenue: 280, outcome: "neutral" },
+      { creative_id: "ownerless-fact", spend: 140, revenue: 280, outcome: "neutral" },
+    ]);
+    expect(await measured([othersOwn])).toEqual([{ creative_id: "contradictory-day", spend: 0, revenue: 0, outcome: "unknown" }]);
+    expect(await facts()).toEqual(before);
+  });
+
+  it("refreshes only stored outcomes that name the job owner, without spending batch slots on the others", async () => {
+    const live = await seed(false);
+    const other = await seed(false);
+    const absent = randomUUID();
+    const refused: string[] = [];
+    for (const [creativeId, owner, alias] of [
+      ["a-other", other, other], ["b-other-own-alias", other, live], ["c-other-no-alias", other, null],
+      ["d-absent", absent, live], ["e-alias-of-other", live, other],
+    ] as const) {
+      const snapshot = await seedSnapshot(live, live, creativeId);
+      await seedStoredOutcome(snapshot, owner, alias);
+      refused.push(snapshot);
+    }
+    const valid = [await seedSnapshot(live, live, "own"), await seedSnapshot(live, live, "own-without-alias")];
+    await seedStoredOutcome(valid[0], live, live);
+    await seedStoredOutcome(valid[1], live, null);
+    const stored = () => getDb().query(
+      "SELECT to_jsonb(o) AS outcome FROM engine_v3_decision_outcomes_daily o WHERE decision_snapshot_id = ANY($1::uuid[]) ORDER BY id",
+      [refused],
+    );
+    const before = await stored();
+    expect(before).toHaveLength(refused.length);
+
+    // The refused rows sort first, so a batch of two reaches the valid ones only past them.
+    const result = await runDecisionOutcomesJob({ ...args(live), windowsDays: [7], batchLimit: 2 });
+    expect(result, result.errorMessage).toMatchObject({ status: "success", outcomesWritten: 2 });
+    expect(await outcomesFor(valid)).toEqual([
+      { creative_id: "own", owner: live, alias: live, days: 7, run: result.jobRunId },
+      { creative_id: "own-without-alias", owner: live, alias: null, days: 7, run: result.jobRunId },
+    ]);
+    expect(await stored()).toEqual(before);
+  });
+
+  for (const meanwhile of ["nothing", "source removed", "contradictory ones stored"] as const) {
+    const removeSource = meanwhile === "source removed";
+    it(`keeps the owner locked while an outcome write waits, then ${{
+      "nothing": "writes them all",
+      "source removed": "rolls every outcome back when a source is gone",
+      "contradictory ones stored": "leaves contradictory outcomes stored meanwhile unchanged",
+    }[meanwhile]}`, async () => {
       const id = await seed(false);
+      const other = await seed(false);
       const kept = await seedSnapshot(id, id, "kept");
       const removed = await seedSnapshot(id, id, "removed");
       const blocker = new Client({ connectionString: process.env.DATABASE_URL });
@@ -407,6 +554,10 @@ describe.skipIf(!seam)("legacy job owner admission on a migrated disposable data
         if (removeSource) {
           await blocker.query("DELETE FROM engine_v3_decision_snapshots_daily WHERE id = $1::uuid", [removed]);
         }
+        if (meanwhile === "contradictory ones stored") {
+          await seedStoredOutcome(kept, other, other, blocker);
+          await seedStoredOutcome(removed, id, other, blocker);
+        }
         await blocker.query("COMMIT");
 
         const result = await job;
@@ -417,6 +568,14 @@ describe.skipIf(!seam)("legacy job owner admission on a migrated disposable data
           expect(await outcomesFor([kept, removed])).toEqual([]);
           expect(await runDecisionOutcomesJob(args(id))).toMatchObject({ status: "success", outcomesWritten: 2 });
           expect(await outcomesFor([kept, removed])).toHaveLength(2);
+        } else if (meanwhile === "contradictory ones stored") {
+          expect(result, result.errorMessage).toMatchObject({ status: "success", outcomesWritten: 2 });
+          expect(await outcomesFor([kept, removed])).toEqual([
+            { creative_id: "kept", owner: other, alias: other, days: 7, run: null },
+            { creative_id: "kept", owner: id, alias: id, days: 14, run: result.jobRunId },
+            { creative_id: "removed", owner: id, alias: other, days: 7, run: null },
+            { creative_id: "removed", owner: id, alias: id, days: 14, run: result.jobRunId },
+          ]);
         } else {
           expect(result, result.errorMessage).toMatchObject({ status: "success", outcomesWritten: 4 });
           expect(receipts).toEqual([{ id: result.jobRunId, status: "success", row_count: 4 }]);

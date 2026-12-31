@@ -37,6 +37,10 @@ describe("decision outcomes job SQL contracts", () => {
     // A snapshot's text owner copy may be missing, but it can never name anyone else.
     expect(READ_OUTCOME_SOURCE_ROWS_QUERY).toContain(`WHERE (s.business_ref_id::text = $1 OR s.business_id = $1)
     AND COALESCE(s.business_id = s.business_ref_id::text, TRUE)`);
+    // The same holds for daily facts and for an outcome that is already stored.
+    expect(READ_OUTCOME_SOURCE_ROWS_QUERY).toContain(`ON d.business_ref_id = c.business_ref_id
+ AND COALESCE(d.business_id = d.business_ref_id::text, TRUE)`);
+    expect(source).toContain("AND engine_v3_decision_outcomes_daily.business_ref_id = EXCLUDED.business_ref_id");
     expect(source).toContain("AND s.engine_version = $7::text");
     expect(source).toContain("AND s.computed_at <= $8::timestamptz");
     expect(source).toContain("AND existing.computed_at <= $8::timestamptz");

@@ -1,5 +1,5 @@
 {
-  "manifestHash": "9c28c966abf3caddd0186fe802d4fb8ad2b26f554b8c504d016e56200b37be18",
+  "manifestHash": "fbdc902431ac291bb735bc25ba706d24aa488ad807fc918317c347ba2c17b590",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1800,7 +1800,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/calibration-job.test.ts",
-      "sha256": "198939081d975c7ed0c144aefbebdc035394777e5a16e433b2e6653de16fb412"
+      "sha256": "873421f72532abd00cf59d015ffc1e4398552db53eb04e5f8deea8810fff97c8"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/campaign-context-job.role-authority-savepoint.test.ts",
@@ -1812,7 +1812,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/decisions-job.test.ts",
-      "sha256": "8f30ddd78745c2f2454117ca2b8678e7068f7dc433458a5564db3b8f2140450b"
+      "sha256": "e8707552f5217d62542e216ad32f5e30349c6d70bc85283de3c1f1c84d6ebec2"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/lifecycle-job.failure.test.ts",
@@ -1820,7 +1820,7 @@
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/lifecycle-job.test.ts",
-      "sha256": "b1b7ab04a9c648ac3114c99228483e66db2ff4e69e86db73460598706ebb92cd"
+      "sha256": "6192d5e7def3f9208d980deacbf8d2892d7f5a94fa6bf28118765a5950f8211c"
     },
     {
       "path": "lib/creative-decision-engine/__tests__/jobs/mixed-objective-fixture.ts",
@@ -2151,12 +2151,16 @@
       "sha256": "8efc2124a15dcc5e8125140bc063a9e97a781f48068e0aa7004bf3afdbe3b1d7"
     },
     {
+      "path": "lib/creative-decision-engine/jobs/business-guard.ts",
+      "sha256": "bf7ce3e8d7d16b365d7e0188519a9fe2f019414ac0ac9abbe1cd8187b737721f"
+    },
+    {
       "path": "lib/creative-decision-engine/jobs/calibration-job.ts",
-      "sha256": "fefb511cf4df6bf93653da837d22c10c5ca2e90657190518dadaac8588e9ba73"
+      "sha256": "57c6ad4af853f5077929048521d054528af52088772252e10fc419312cddeff8"
     },
     {
       "path": "lib/creative-decision-engine/jobs/campaign-context-job.ts",
-      "sha256": "93e2b4d64f110cb4782ae7c54e2387e5b34f82f9d4a3a6ff9639aaeca2f8e2ce"
+      "sha256": "dd3e915ce7a386b9201d9db228254d8b422dd8bdc6f2283193c40ee4e9858f74"
     },
     {
       "path": "lib/creative-decision-engine/jobs/creative-producer-completion.ts",
@@ -2168,11 +2172,15 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/decisions-job.ts",
-      "sha256": "d70f34011e2d51020f779db7cf3c40ba363e4f6b473277a6fdb17f499394fe18"
+      "sha256": "2d4c3fbd71b4200ef1a2a7c097019cd040ebcb52d008c50af51242e3581a1ad3"
+    },
+    {
+      "path": "lib/creative-decision-engine/jobs/legacy-job-owner-admission.ts",
+      "sha256": "4c58e484537be53ade78404d4920407a4003c09978f41e8a032ae9a6a4a1c331"
     },
     {
       "path": "lib/creative-decision-engine/jobs/lifecycle-job.ts",
-      "sha256": "f449eace3512b169c02526d98be248c971925c0cce76b5c82dbc898b48b8f283"
+      "sha256": "c2a8654fa3bd2d4efc9345ea277b211a991812ef58bd0d13a4a2070da89139d9"
     },
     {
       "path": "lib/creative-decision-engine/jobs/native-ad-scheduled.ts",
@@ -2197,6 +2205,10 @@
     {
       "path": "lib/creative-decision-engine/jobs/scheduled.ts",
       "sha256": "221b1d6f80547ed0d165451d9704a082712ef5af3fa6e442b30444522f244b32"
+    },
+    {
+      "path": "lib/creative-decision-engine/legacy-job-owner-admission.db.test.ts",
+      "sha256": "4cfa33201be54a8c81a6121569cd312b1708b7fe49d549547ac7e6b231c7676c"
     },
     {
       "path": "lib/creative-decision-engine/lifecycle-materialization.ts",
@@ -4148,7 +4160,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "e8d62b9fef35f4e22a183017fed30b29f4a93238bb07a4ccd55a3fb29154fc64"
+      "sha256": "f7713a687e81e104a03bb809177a3a2a3e64c86746ac95cbdc132f8c17fb3fa1"
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -4500,7 +4512,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "543b41f9a650aae0ea93eccdd018421868313a4cac20237f21c232e0a910339f"
+      "sha256": "351846cce566925ea88bccf5bffa5d7435f4e1d574be0fb4d3b65e2adca669b7"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4728,7 +4740,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "160674a81ffdc8f0971f571f4ff028d22843d115cb79f2b1acdbd1628fdf85a5"
+      "sha256": "268ddacde2069f54aa20112a2723593a3196a7ec3d94b9821b0b6cad137db943"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

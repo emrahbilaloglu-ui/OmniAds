@@ -1556,7 +1556,7 @@ describe.skipIf(!process.env.DATABASE_URL)("decisions job", () => {
     expect(jobRun?.error_message).toBe("simulated decisions failure");
   });
 
-  it("records a failed job run when the business id does not exist", async () => {
+  it("reports a failed result without persisting a nonexistent business", async () => {
     const result = await runDecisionsJob({
       businessId: UNKNOWN_BUSINESS_ID,
       asOf: AS_OF,
@@ -1564,6 +1564,7 @@ describe.skipIf(!process.env.DATABASE_URL)("decisions job", () => {
     });
 
     expect(result).toMatchObject({
+      jobRunId: "",
       status: "failed",
       snapshotsWritten: 0,
       changeEventsWritten: 0,
@@ -1571,11 +1572,10 @@ describe.skipIf(!process.env.DATABASE_URL)("decisions job", () => {
       errorMessage: `Business not found: ${UNKNOWN_BUSINESS_ID}`,
     });
 
-    const jobRun = await fetchJobRun(result.jobRunId);
-    expect(jobRun?.status).toBe("failed");
-    expect(toNumber(jobRun?.row_count)).toBe(0);
-    expect(jobRun?.error_message).toBe(
-      `Business not found: ${UNKNOWN_BUSINESS_ID}`,
+    const rows = await getDb().query(
+      "SELECT 1 FROM engine_v3_job_runs WHERE business_ref_id=$1::uuid OR business_id=$1::text",
+      [UNKNOWN_BUSINESS_ID],
     );
+    expect(rows).toHaveLength(0);
   });
 });

@@ -9,6 +9,7 @@ import { canonicalSha256 } from "../canonical-evaluation";
 import { ENGINE_VERSION } from "../types";
 import { resolveEngineV3Flags } from "../feature-flags";
 import { getBusinessGuardFailure } from "./business-guard";
+import { LEGACY_JOB_RUN_OWNER_ADMISSION_SQL, LegacyJobOwnerAdmissionRefused } from "./legacy-job-owner-admission";
 import { hashAdvisoryLock } from "./calibration-job";
 import { ENGINE_V3_JOB_TRANSACTION_TIMEOUT_MS } from "./job-runtime";
 import {
@@ -234,11 +235,11 @@ async function insertJobRun(input: {
       job_name, business_ref_id, business_id, as_of_date, engine_version,
       status, finished_at, duration_ms, row_count, error_message, error_json
     )
-    VALUES (
+    SELECT
       $1, $2::uuid, $3, $4::date, $5,
       $6, CASE WHEN $6 = 'running' THEN NULL ELSE now() END,
       $7::integer, $8::integer, $9, $10::jsonb
-    )
+    ${LEGACY_JOB_RUN_OWNER_ADMISSION_SQL}
     RETURNING id
     `,
     [
@@ -257,7 +258,7 @@ async function insertJobRun(input: {
 
   const id = toStringOrNull(row?.id);
   if (id === null) {
-    throw new Error("Campaign context job run insert did not return an id.");
+    throw new LegacyJobOwnerAdmissionRefused();
   }
   return id;
 }
@@ -424,34 +425,33 @@ export async function runCampaignContextJob(
   input: CampaignContextJobInput,
 ): Promise<CampaignContextJobResult> {
   const startedAt = Date.now();
-  const businessGuardFailure = await getBusinessGuardFailure(input.businessId);
-  if (businessGuardFailure?.reason === "invalid_business_id") {
+  try {
+    return await runCampaignContextJobAdmitted(input);
+  } catch (error) {
+    if (!(error instanceof LegacyJobOwnerAdmissionRefused)) throw error;
     return {
       jobRunId: "",
       status: "failed",
       rowsWritten: 0,
       durationMs: Date.now() - startedAt,
-      reason: "invalid_business_id",
-      errorMessage: businessGuardFailure.message,
+      reason: "business_not_found",
+      errorMessage: error.message,
     };
   }
+}
+
+async function runCampaignContextJobAdmitted(
+  input: CampaignContextJobInput,
+): Promise<CampaignContextJobResult> {
+  const startedAt = Date.now();
+  const businessGuardFailure = await getBusinessGuardFailure(input.businessId);
   if (businessGuardFailure) {
-    const durationMs = Date.now() - startedAt;
-    const jobRunId = await insertJobRun({
-      businessId: input.businessId,
-      asOf: input.asOf,
-      status: "failed",
-      durationMs,
-      rowCount: 0,
-      errorMessage: businessGuardFailure.message,
-      errorJson: businessGuardFailure.errorJson,
-    });
     return {
-      jobRunId,
+      jobRunId: "",
       status: "failed",
       rowsWritten: 0,
-      durationMs,
-      reason: "business_not_found",
+      durationMs: Date.now() - startedAt,
+      reason: businessGuardFailure.reason,
       errorMessage: businessGuardFailure.message,
     };
   }

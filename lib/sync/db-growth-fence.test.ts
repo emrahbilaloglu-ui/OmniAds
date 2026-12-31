@@ -1231,6 +1231,23 @@ describe("read-only capacity observation", () => {
       const raw=query.mock.calls.filter(([text])=>text.includes("pg_visibility_map")).length;
       expect({metadata,stateHistory,native,raw}).toEqual({metadata:1,stateHistory:1,native:1,raw:2});expect(query).toHaveBeenCalledTimes(5);
       console.log("owned-capacity-proof-reuse",JSON.stringify({metadata,stateHistory,native,raw,total:query.mock.calls.length,originalClockPreserved:observed.evaluatedAt===written.evaluatedAt,actualSql:true,productionAccess:false}));
+      // The same explicit owned cluster exercises real extended SQL and actual
+      // external TOAST. No production storage or physical-capacity claim.
+      await client.query("ALTER TABLE public.meta_raw_snapshots ADD COLUMN payload text; ALTER TABLE public.meta_raw_snapshots ALTER payload SET STORAGE EXTERNAL; ALTER TABLE public.meta_raw_snapshots SET (autovacuum_enabled=false)");
+      await client.query("INSERT INTO public.meta_raw_snapshots SELECT i,(SELECT string_agg(md5(i::text||':'||j::text),'') FROM generate_series(1,640) j) FROM generate_series(1,600) i");
+      await client.query("DELETE FROM public.meta_raw_snapshots WHERE id%2=0");
+      const extEnv={...env,SYNC_GROWTH_FENCE_RAW_TOAST_PREFIX_V2_ENABLED:"true"};
+      const dead=await evaluateDbGrowthFence({env:extEnv});
+      expect(dead.rawPayloadReuse?.meta_raw_snapshots.reusableBytes).toBe(0);
+      await client.query("VACUUM public.meta_raw_snapshots");
+      const ext=await evaluateDbGrowthFence({env:extEnv});
+      expect(ext.allowed).toBe(true);
+      expect(ext.rawPayloadReuse?.meta_raw_snapshots.metric).toBe("visible_map_free");
+      expect(ext.rawPayloadReuse?.meta_raw_snapshots.heaps.find(h=>h.kind==="toast")?.visibleFreeBytes).toBeGreaterThan(1024**2);
+      const legacy=await evaluateDbGrowthFence({env});
+      expect(ext.rawPayloadReuse?.meta_raw_snapshots.reusableBytes).toBe(legacy.rawPayloadReuse?.meta_raw_snapshots.reusableBytes);
+      console.log("owned-extended-toast-proof",JSON.stringify({actualSql:true,toast:ext.rawPayloadReuse?.meta_raw_snapshots.heaps.find(h=>h.kind==="toast"),noDeadCredit:dead.rawPayloadReuse?.meta_raw_snapshots.reusableBytes===0,productionAccess:false}));
+
     }finally{await client.end();}
   });
 
@@ -1249,4 +1266,76 @@ describe("read-only capacity observation", () => {
     expect(observed).toBe(written);expect(first).toHaveBeenCalledTimes(1);expect(second).not.toHaveBeenCalled();
   });
 
+});
+
+describe("fresh opt-in extended TOAST proof against observed capacity arithmetic",()=>{
+ const raw=180352457751,cap=175019917312,available=44688670720,oldCredit=5316380288,MiB=1024**2;
+ const env={SYNC_GROWTH_FENCE_DATABASE_BYTES:String(cap),SYNC_GROWTH_FENCE_REUSABLE_NATIVE_HEAP_ENABLED:"true",SYNC_GROWTH_FENCE_RAW_REUSE_ENABLED:"true"};
+ const flag="SYNC_GROWTH_FENCE_RAW_TOAST_PREFIX_V2_ENABLED";
+ function setup(failure=false,free=available){
+  const meta=23460000000,shop=16810000000,native=oldCredit-(410820512+3160642400-2*MiB);
+  const query=vi.fn(async(text:string,args?:unknown[])=>{
+   if(text.includes("public.pg_freespace")){
+    const m=args?.[0]==="public.meta_raw_snapshots",ext=text.includes("720896"),o=m?100:200,old=m?410820512:3160642400,more=m?298275968:1447191360;
+    if(ext&&failure&&!m)throw Error("owned mock timeout");
+    const size=m?21537095680:16264044544;
+    const main={kind:"main",oid:o,heap_bytes:32*MiB,visible_free_bytes:0,filenode:o,after_filenode:o,after_heap_bytes:32*MiB,page_limit:524288,pages:32*MiB/8192,eligible_pages:0};
+    const toast={kind:"toast",oid:o+1,heap_bytes:size,visible_free_bytes:old+(ext?more:0),filenode:o+1,after_filenode:o+1,after_heap_bytes:size,page_limit:720896,pages:720896,eligible_pages:m?92828:566685};
+    return [{raw_bytes:m?meta:shop,database_bytes:raw,owner_name:m?"meta_raw_snapshots":"shopify_raw_snapshots",owner_oid:o,toast_oid:o+1,after_toast_oid:o+1,after_owner_filenode:o,block_size:8192,heaps:[main,toast]}];
+   }
+   if(text.includes("approx_free_space")&&text.includes("engine_v3_ad_decision_evaluations"))return [{database_bytes:raw,total_bytes:70*GiB,heap_bytes:20*GiB,table_len:20*GiB,approx_free_space:native}];
+   return sizes({database_bytes:raw,meta_raw_snapshots:meta,shopify_raw_snapshots:shop},{capacity_payload:capacityPayload({disks:[{path:PHYSICAL_DATA_PATH,totalBytes:400*GiB,usedBytes:400*GiB-free,availableBytes:free}]})});
+  });vi.mocked(db.getDbWithTimeout).mockReturnValue({query} as never);return query;
+ }
+ it("default refuses; opt-in may admit only fresh measured proof, preserving the 512MiB physical reserve",async()=>{
+  const query=setup();const baseline=await evaluateDbGrowthFence({env});
+  expect(baseline).toMatchObject({allowed:false,reason:"database_budget_exceeded",databaseAccounting:{accountedDatabaseBytes:175036077463}});
+  const next=await evaluateDbGrowthFence({env:{...env,[flag]:"true"}});
+  expect(next).toMatchObject({allowed:true,reason:"ready",overridden:false,databaseBudgetBytes:cap});
+  expect(cap-next.databaseAccounting!.accountedDatabaseBytes).toBe(available-MIN_FREE-512*MiB);
+  expect(next.physical!.projectedFreeBytes).toBe(MIN_FREE+512*MiB);
+  expect(cap-next.databaseAccounting!.accountedDatabaseBytes-GiB).toBe(128385024);
+  expect(query.mock.calls.filter(([text])=>text.includes("720896"))).toHaveLength(2);
+ });
+ it("timeout cannot borrow stale additional credit or bypass aggregate refusal",async()=>{
+  const query=setup(true);const d=await evaluateDbGrowthFence({env:{...env,[flag]:"true"}});
+  expect(d.allowed).toBe(false);expect(d.rawPayloadReuse?.shopify_raw_snapshots.metric).toBe("raw_fallback");
+  expect(query.mock.calls.filter(([text])=>text.includes("720896"))).toHaveLength(2);
+ });
+ it("preserves actual provider and scheduled-derived write admission distinction",async()=>{
+  const {admitScheduledDecisionWrite}=await import("@/lib/creative-decision-engine/jobs/scheduled-write-admission");
+  for(const [k,v] of Object.entries({...env,[flag]:"true"}))vi.stubEnv(k,v);
+  try {
+   setup();resetDbGrowthFenceCache();
+   await expect(assertSyncGrowthBoundary("shopify_business_cycle",{fresh:true})).resolves.toMatchObject({allowed:true});
+   // At the observed 1.12GiB effective room the existing 1GiB reserve admits
+   // derived work too. This is a deployment canary blocker, not a changed gate.
+   expect(await admitScheduledDecisionWrite("native_ad_decisions_shadow_job")).toBe(true);
+   setup(false,MIN_FREE+512*MiB+768*MiB);resetDbGrowthFenceCache();
+   await expect(assertSyncGrowthBoundary("shopify_business_cycle",{fresh:true})).resolves.toMatchObject({allowed:true});
+   expect(await admitScheduledDecisionWrite("native_ad_decisions_shadow_job")).toBe(false);
+  }finally{vi.unstubAllEnvs();resetDbGrowthFenceCache();}
+ });
+ it("existing scheduler-off flag prevents native and creative scheduled writes before DB work without blocking provider admission",async()=>{
+  for(const [k,v] of Object.entries({...env,[flag]:"true",DECISION_ENGINE_V3_JOBS_DISABLED:"1"}))vi.stubEnv(k,v);
+  try{
+   const query=setup();resetDbGrowthFenceCache();
+   const {runNativeAdShadowChainForActiveBusinessesIfDue}=await import("@/lib/creative-decision-engine/jobs/native-ad-scheduled");
+   const {runEngineV3ProducerChainForActiveBusinessesIfDue}=await import("@/lib/creative-decision-engine/jobs/scheduled");
+   const now=new Date("2026-12-31T20:00:00Z");
+   expect(await runNativeAdShadowChainForActiveBusinessesIfDue(now)).toMatchObject({skipped:true,reason:"jobs_disabled"});
+   expect(await runEngineV3ProducerChainForActiveBusinessesIfDue(now)).toMatchObject({skipped:true,reason:"jobs_disabled"});
+   expect(query).not.toHaveBeenCalled();
+   await expect(assertSyncGrowthBoundary("shopify_business_cycle",{fresh:true})).resolves.toMatchObject({allowed:true});
+  }finally{vi.unstubAllEnvs();resetDbGrowthFenceCache();}
+ });
+ it("status-only readers reuse one exact extended proof in the existing bounded observation window",async()=>{
+  resetDbGrowthFenceReadObservationCache();const query=setup();
+  const input={env:{...env,[flag]:"true"},nowMs:Date.now()};
+  const a=await readDbGrowthFenceObservation(input);
+  const b=await readDbGrowthFenceObservation({...input,nowMs:input.nowMs+1000});
+  expect(a.allowed).toBe(true);expect(b).toBe(a);expect(query.mock.calls.filter(([text])=>text.includes("720896"))).toHaveLength(2);
+  const legacy=await readDbGrowthFenceObservation({env,nowMs:input.nowMs+1000});
+  expect(legacy.allowed).toBe(false);
+ });
 });

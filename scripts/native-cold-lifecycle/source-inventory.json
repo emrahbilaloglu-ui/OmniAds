@@ -393,8 +393,8 @@
     },
     {
       "path": "lib/sync/db-growth-fence.ts",
-      "sha256": "0190c8c2ce38f798a0dcecc12de3f11884756682d5b530153b159741a75c367f",
-      "bytes": 64651
+      "sha256": "3d2ac748d702ae4d273d053a8fc8d465c1ec00d9864d8ccb408de4b78cc5759e",
+      "bytes": 64830
     },
     {
       "path": "lib/sync/global-kill-switch.ts",
@@ -418,8 +418,8 @@
     },
     {
       "path": "lib/sync/raw-payload-reusable-space.ts",
-      "sha256": "badf84aa829031eb7373d3209efde186a0d377e99c752c3d0a0d7d8c838ce50d",
-      "bytes": 7069
+      "sha256": "522f9acfd0957d44d1d06b9a892a13412418b5565ad98082ce5d87e5aefc6fee",
+      "bytes": 12061
     },
     {
       "path": "lib/sync/raw-payload-storage.ts",
@@ -847,5 +847,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "cd82882edca218f0d102f970134777d8e1d4a6821414ceba239c5caf7f37347e"
+  "sourceInventorySha256": "c22bf6c4816e530cf4fe464972eaaad66f1da9807aa30ef169dc552a746a289e"
 }

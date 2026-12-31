@@ -1,5 +1,5 @@
 {
-  "manifestHash": "e514c5fc149db3418e256dee0457133c42d70e07a60db97932dd21d09b92bfec",
+  "manifestHash": "84176d13d3e3c45ab10947b4280f4e63b8becb8f0bb7d7d4e66708357af66453",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1120,7 +1120,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "71d76a10793566d7997475b02b15e332646e08edeecf2536f9665310528a257c"
+      "sha256": "d1d26d966ec77851f4fc017f30d0ecc21dfe83b977d9dbe4ec9240f0d1803b96"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -3184,11 +3184,11 @@
     },
     {
       "path": "lib/sync/db-growth-fence.test.ts",
-      "sha256": "d4093531aa7ced1e15545500abfac8f414227448bda9b71c8408973c06e3ae52"
+      "sha256": "f242b6a0af70701747ae4248781be0824b9e130fa54d49020a141cb56ac27180"
     },
     {
       "path": "lib/sync/db-growth-fence.ts",
-      "sha256": "0190c8c2ce38f798a0dcecc12de3f11884756682d5b530153b159741a75c367f"
+      "sha256": "3d2ac748d702ae4d273d053a8fc8d465c1ec00d9864d8ccb408de4b78cc5759e"
     },
     {
       "path": "lib/sync/global-kill-switch.test.ts",
@@ -3272,11 +3272,11 @@
     },
     {
       "path": "lib/sync/raw-payload-reusable-space.test.ts",
-      "sha256": "c2a570605e138abaa00728e2399e2a4992fc0bd4f00b06d32da8823d2b002136"
+      "sha256": "f5331443cb9e60a3f6113b1c17040ef1a95d701e8fab478f12890cb57efbf752"
     },
     {
       "path": "lib/sync/raw-payload-reusable-space.ts",
-      "sha256": "badf84aa829031eb7373d3209efde186a0d377e99c752c3d0a0d7d8c838ce50d"
+      "sha256": "522f9acfd0957d44d1d06b9a892a13412418b5565ad98082ce5d87e5aefc6fee"
     },
     {
       "path": "lib/sync/raw-payload-storage.ts",
@@ -4028,7 +4028,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "004ddad772291fe069eb47c269507186c346297bd74dfe06be159ecd434fa6d4"
+      "sha256": "8e8cac421e120348c478b096391b88d28185581d4e5ae391345c5d8ef9601c97"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4236,7 +4236,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "61c5b72bf1e27bc18db1fd3dc981e6d1b2a9ba8683326045d44706f192b95682"
+      "sha256": "10081caa8ecd46328d1f1b885d562ae3c426a10c28744bbe81c1a8f23ec56efc"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

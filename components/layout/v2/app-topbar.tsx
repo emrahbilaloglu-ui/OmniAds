@@ -519,43 +519,46 @@ export function AppTopbar({
           </>
         ) : null}
 
-        <span className="flex-1" />
+        {/* Keep the utility cluster together when scope consumes the first
+            row. Its search launcher compacts to an icon before the cluster
+            wraps, without sacrificing the reporting window or freshness. */}
+        <div className="adv-topbar-tools">
+          {search}
 
-        {search}
+          <span
+            className="adv-pill"
+            data-tone={SYNC_TONE[sync.tone]}
+            data-freshness-state={sync.freshnessState}
+            data-freshness-error={
+              sync.freshnessState === "error"
+                ? (sync.errorCode ?? "unknown")
+                : undefined
+            }
+            data-testid="tier-zero-freshness"
+            title={sync.label}
+          >
+            <span className="adv-pill-dot" aria-hidden="true" />
+            {/* Freshness is evidence, not secondary chrome. Keep its words at
+                every viewport; the dot has no meaning without the label. */}
+            <span data-topbar-freshness-label role="status">{sync.label}</span>
+            {sync.onRetry ? (
+              <button
+                aria-label="Retry data refresh"
+                className="inline-flex h-6 items-center rounded border border-current px-2 text-[12px] font-semibold"
+                onClick={sync.onRetry}
+                type="button"
+              >
+                Retry
+              </button>
+            ) : null}
+          </span>
 
-        <span
-          className="adv-pill"
-          data-tone={SYNC_TONE[sync.tone]}
-          data-freshness-state={sync.freshnessState}
-          data-freshness-error={
-            sync.freshnessState === "error"
-              ? (sync.errorCode ?? "unknown")
-              : undefined
-          }
-          data-testid="tier-zero-freshness"
-          title={sync.label}
-        >
-          <span className="adv-pill-dot" aria-hidden="true" />
-          {/* Freshness is evidence, not secondary chrome. Keep its words at
-              every viewport; the dot has no meaning without the label. */}
-          <span data-topbar-freshness-label role="status">{sync.label}</span>
-          {sync.onRetry ? (
-            <button
-              aria-label="Retry data refresh"
-              className="inline-flex h-6 items-center rounded border border-current px-2 text-[12px] font-semibold"
-              onClick={sync.onRetry}
-              type="button"
-            >
-              Retry
-            </button>
-          ) : null}
-        </span>
+          {notifications}
 
-        {notifications}
-
-        <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[9999px] bg-[var(--adv-accent)] text-[12px] font-semibold text-white">
-          {initials(userName)}
-        </span>
+          <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[9999px] bg-[var(--adv-accent)] text-[12px] font-semibold text-white">
+            {initials(userName)}
+          </span>
+        </div>
       </header>
     </>
   );

@@ -128,6 +128,18 @@ describe("every Tier-0 surface reports its data age", () => {
     });
   }
 
+  it("reserves a fixed sync slot even when retry appears, without clipping freshness", () => {
+    const css = readFileSync("app/globals.css", "utf8");
+    const pill = css.match(/\.adv-topbar-tools \.adv-pill\s*\{([^}]+)\}/)?.[1];
+    const label = css.match(/\.adv-topbar-tools \[data-topbar-freshness-label\]\s*\{([^}]+)\}/)?.[1];
+    // A min-width alone grows on error and changes the header row count.
+    expect(pill).toMatch(/flex:\s*0\s+0\s+156px;/);
+    expect(pill).toContain("height: auto");
+    expect(pill).toContain("white-space: normal");
+    expect(label).toContain("overflow-wrap: anywhere");
+    expect(label).not.toMatch(/overflow:\s*hidden|text-overflow:\s*ellipsis/);
+  });
+
   it("mounts the shared freshness contract in the reference topbar", () => {
     // Dashboard v2 keeps one canonical topbar status pill. It may expose only
     // the retry handler registered by the active surface; it must not invent a

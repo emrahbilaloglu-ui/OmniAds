@@ -1,5 +1,5 @@
 {
-  "manifestHash": "16831e1c67e39881378e75c089594388677ff558605295365a9e2b1e75e0a6e7",
+  "manifestHash": "d7df1347814fd4ac852c235a965ba98218fff15bb97dfdb83bf1f88e0d3c6bbe",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1312,7 +1312,7 @@
     },
     {
       "path": "docs/architecture/native-retained-reader-ledger.json",
-      "sha256": "c218942b273dd303b35743f23821e8232aa84c100d54620119fbb4cabec2bfee"
+      "sha256": "b2c0706928337b8ac504bb8a3027aa01452055b0b5d43cc63dfe3d9445825a4e"
     },
     {
       "path": "docs/architecture/native-retained-reader-lifecycle.md",
@@ -2216,7 +2216,7 @@
     },
     {
       "path": "lib/creative-decision-engine/legacy-job-owner-admission.db.test.ts",
-      "sha256": "4cfa33201be54a8c81a6121569cd312b1708b7fe49d549547ac7e6b231c7676c"
+      "sha256": "51ad364570f9a880c013db1c3b1d7066a186fad16b16e214b2e03e0eb9c00370"
     },
     {
       "path": "lib/creative-decision-engine/lifecycle-materialization.ts",

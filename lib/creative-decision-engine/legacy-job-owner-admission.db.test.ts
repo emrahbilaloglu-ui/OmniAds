@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { getDb, resetDbClientCache, runDbTransaction } from "@/lib/db";
 import { enqueueBusinessDeletion } from "@/lib/business-deletion-jobs";
 import { deleteBusinessWithData } from "@/lib/business-deletion";
+import { GLOBAL_SYNC_ENABLED_ENV, GLOBAL_SYNC_ENABLED_VALUE, laneEnvVar } from "@/lib/sync/global-kill-switch";
 import { runCalibrationJob } from "./jobs/calibration-job";
 import { runCampaignContextJob } from "./jobs/campaign-context-job";
 import { runDecisionsJob } from "./jobs/decisions-job";
@@ -15,6 +16,25 @@ if (seam) {
   if (url.hostname !== "127.0.0.1" || ["5432", "15432", ""].includes(url.port)
     || !["/adsecute_legacy_job_owner", "/legacy_job_owner_seam"].includes(url.pathname)) {
     throw new Error("Unsafe legacy job-owner seam database");
+  }
+}
+
+// Removal stays off unless both switches are set, and CI sets neither. Only this
+// fixture's own hide/erase calls are admitted, for exactly their duration; the
+// four jobs under test need no switch. Absence is restored as absence.
+const removalSwitches = [GLOBAL_SYNC_ENABLED_ENV, laneEnvVar("assignment_mutation")];
+const readRemovalSwitches = () => removalSwitches.map(name => process.env[name]);
+const inheritedRemovalSwitches = readRemovalSwitches();
+async function withFixtureRemovalAdmitted<T>(removal: () => Promise<T>): Promise<T> {
+  const previous = readRemovalSwitches();
+  try {
+    for (const name of removalSwitches) process.env[name] = GLOBAL_SYNC_ENABLED_VALUE;
+    return await removal();
+  } finally {
+    removalSwitches.forEach((name, index) => {
+      const value = previous[index];
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    });
   }
 }
 
@@ -57,6 +77,7 @@ async function waitForJobInsert(client: Client) {
 }
 
 describe.skipIf(!seam)("legacy job owner admission on a migrated disposable database", () => {
+  afterEach(() => expect(readRemovalSwitches()).toEqual(inheritedRemovalSwitches));
   afterAll(() => resetDbClientCache());
 
   it("returns all four absent-owner failures without writing an identifying run", async () => {
@@ -73,7 +94,7 @@ describe.skipIf(!seam)("legacy job owner admission on a migrated disposable data
       expect(await run(args(id))).toMatchObject({status:"skipped",reason:"engine_v3_disabled"});
     }
     expect(await countRows(id)).toEqual({runs:4,calibrations:0});
-    await enqueueBusinessDeletion(id);
+    await withFixtureRemovalAdmitted(() => enqueueBusinessDeletion(id));
     for (const run of jobs) {
       expect(await run(args(id))).toMatchObject({status:"failed",jobRunId:"",reason:"business_not_found"});
     }
@@ -120,7 +141,7 @@ describe.skipIf(!seam)("legacy job owner admission on a migrated disposable data
       await blocker.query("LOCK TABLE engine_v3_job_runs IN SHARE ROW EXCLUSIVE MODE");
       job = runCalibrationJob(args(id));
       await waitForJobInsert(blocker);
-      await enqueueBusinessDeletion(id);
+      await withFixtureRemovalAdmitted(() => enqueueBusinessDeletion(id));
       await blocker.query("COMMIT");
       expect(await job).toMatchObject({status:"failed",jobRunId:"",reason:"business_not_found"});
       expect(await countRows(id)).toEqual({runs:0,calibrations:0});
@@ -157,12 +178,12 @@ describe.skipIf(!seam)("legacy job owner admission on a migrated disposable data
     const before = await countRows(id);
     expect(before.runs).toBe(1);
     expect(before.calibrations).toBeGreaterThan(0);
-    await enqueueBusinessDeletion(id);
+    await withFixtureRemovalAdmitted(() => enqueueBusinessDeletion(id));
     await getDb().query(`UPDATE business_deletion_jobs SET
       hidden_at=statement_timestamp()-interval '361 hours',
       restore_until_at=statement_timestamp()-interval '1 hour'
       WHERE business_ref_id=$1::uuid`,[id]);
-    await deleteBusinessWithData(id);
+    await withFixtureRemovalAdmitted(() => deleteBusinessWithData(id));
     expect(await getDb().query("SELECT 1 FROM businesses WHERE id=$1::uuid",[id])).toHaveLength(0);
     expect(await countRows(id)).toEqual({runs:0,calibrations:0});
     expect(await runCalibrationJob(args(id))).toMatchObject({status:"failed",jobRunId:"",reason:"business_not_found"});

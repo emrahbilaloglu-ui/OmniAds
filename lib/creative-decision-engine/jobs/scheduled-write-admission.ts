@@ -1,4 +1,5 @@
 import { assertSyncGrowthBoundary } from "@/lib/sync/db-growth-fence";
+import { ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 
 export const SCHEDULED_DECISION_CAPACITY_DEFERRED = "capacity_deferred" as const;
 
@@ -11,6 +12,7 @@ function knownBytes(value: number | null | undefined): value is number {
 }
 
 export async function admitScheduledDecisionWrite(operation: string): Promise<boolean> {
+  if (ingestionRecoveryActive()) return false;
   const proof = await assertSyncGrowthBoundary(operation, { fresh: true }).catch(() => null);
   if (!proof?.allowed || proof.overridden || !proof.physical?.admitted) return false;
 

@@ -1,3 +1,4 @@
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 import { getDb } from "@/lib/db";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import { buildOperatorInstruction } from "@/lib/operator-prescription";
@@ -332,6 +333,7 @@ export async function runMetaDecisionIgnoredMarker(input?: {
 
 export async function runMetaDecisionIgnoredMarkerIfDue(now = new Date()) {
   const snapshotDate = now.toISOString().slice(0, 10);
+  if (ingestionRecoveryActive()) return { skipped: true, reason: INGESTION_RECOVERY_BLOCK.code, snapshotDate };
   if (now.getUTCHours() !== 4) {
     return {
       skipped: true,

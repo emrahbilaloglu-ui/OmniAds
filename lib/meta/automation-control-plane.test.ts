@@ -777,6 +777,24 @@ describe("meta automation control plane", () => {
         "Meta writes are blocked because this business has no persisted automation control state.", rehearsal: true });
   });
 
+  it("keeps a configured workspace readable and blocks its write governance during recovery", async () => {
+    const sql = vi.fn().mockResolvedValue([{ business_id: BUSINESS_ID, kill_switch_engaged: false }]);
+    vi.mocked(db.getDb).mockReturnValue(sql as never);
+    const input = {
+      businessId: BUSINESS_ID,
+      env: { NODE_ENV: "test" as const, ADSECUTE_INGESTION_RECOVERY: "true", META_AUTOMATION_LIVE_WRITES: "true" },
+    };
+    await expect(getMetaWriteBlockState(input)).resolves.toMatchObject({ blocked: true, reason: "ingestion_recovery_active" });
+    expect(db.getDb).not.toHaveBeenCalled();
+    await expect(readEffectiveMetaWriteGovernance(input)).resolves.toMatchObject({
+      verified: true, controlsConfigured: true, killSwitchEngaged: false,
+      writeBlocked: true, blockReason: "ingestion_recovery_active",
+    });
+    await expect(readEffectiveMetaWriteGovernance({ businessId: BUSINESS_ID, env: { NODE_ENV: "test" } })).resolves.toMatchObject({
+      writeBlocked: false, blockReason: null,
+    });
+  });
+
   it("fails closed when business kill-switch state cannot be verified", async () => {
     vi.stubEnv("META_AUTOMATION_WRITE_GUARD_TEST_READS", "1");
     const dbError = Object.assign(new Error("database unavailable"), {

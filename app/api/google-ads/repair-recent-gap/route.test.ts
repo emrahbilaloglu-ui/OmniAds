@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 vi.mock("@/lib/access", () => ({
@@ -134,9 +134,10 @@ function unavailableSnapshot(reason: string) {
 describe("POST /api/google-ads/repair-recent-gap", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubEnv("ADSECUTE_INGESTION_RECOVERY", undefined);
     vi.mocked(access.requireBusinessAccess).mockResolvedValue({
       session: {} as never,
-      membership: {} as never,
+      membership: { businessId: "biz" } as never,
     });
     vi.mocked(schemaReadiness.getDbSchemaReadiness).mockResolvedValue({
       ready: true,
@@ -149,6 +150,8 @@ describe("POST /api/google-ads/repair-recent-gap", () => {
     );
     vi.mocked(db.getDb).mockReturnValue(vi.fn().mockResolvedValue([]) as never);
   });
+
+  afterEach(() => vi.unstubAllEnvs());
 
   it("fails fast when repair tables are not ready", async () => {
     vi.mocked(schemaReadiness.getDbSchemaReadiness).mockResolvedValue({
@@ -257,6 +260,57 @@ describe("POST /api/google-ads/repair-recent-gap", () => {
       expect.objectContaining({ evidenceAvailable: false, mayStopPolling: false }),
     );
     expect(payload.reason).toContain("recency could not be verified");
+  });
+
+  it("rejects conflicting business selectors before starting repair", async () => {
+    const response = await POST(
+      new NextRequest(
+        "http://localhost/api/google-ads/repair-recent-gap?businessId=biz",
+        { method: "POST", body: JSON.stringify({ businessId: "conflicting-business" }) },
+      ),
+    );
+
+    expect(response.status).toBe(400);
+    expect(access.requireBusinessAccess).not.toHaveBeenCalled();
+    expect(warehouse.getGoogleAdsCoveredDates).not.toHaveBeenCalled();
+    expect(warehouse.forceReplayGoogleAdsPoisonedPartitions).not.toHaveBeenCalled();
+    expect(googleAdsSync.runGoogleAdsTargetedRepair).not.toHaveBeenCalled();
+  });
+
+  it.each(["false", "true"])("requires collaborator access with recovery %s", async (recovery) => {
+    vi.stubEnv("ADSECUTE_INGESTION_RECOVERY", recovery);
+    vi.mocked(access.requireBusinessAccess).mockResolvedValueOnce({
+      error: new Response(null, { status: 403 }) as never,
+    });
+    const request = new NextRequest(
+      "http://localhost/api/google-ads/repair-recent-gap?businessId=biz",
+      { method: "POST" },
+    );
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(403);
+    expect(access.requireBusinessAccess).toHaveBeenCalledWith({
+      request,
+      businessId: "biz",
+      minRole: "collaborator",
+    });
+    expect(schemaReadiness.getDbSchemaReadiness).not.toHaveBeenCalled();
+  });
+
+  it("pauses manual repair after authorization while recovery is active", async () => {
+    vi.stubEnv("ADSECUTE_INGESTION_RECOVERY", "true");
+    const response = await POST(
+      new NextRequest("http://localhost/api/google-ads/repair-recent-gap?businessId=biz", {
+        method: "POST",
+      }),
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "ingestion_recovery_active" });
+    expect(schemaReadiness.getDbSchemaReadiness).not.toHaveBeenCalled();
+    expect(warehouse.forceReplayGoogleAdsPoisonedPartitions).not.toHaveBeenCalled();
+    expect(googleAdsSync.runGoogleAdsTargetedRepair).not.toHaveBeenCalled();
   });
 
   it("still repairs genuinely missing days from row existence alone", async () => {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { GET } from "@/app/api/google-ads/advisor/route";
 
@@ -11,6 +11,7 @@ vi.mock("@/lib/business-mode.server", () => ({
 }));
 
 vi.mock("@/lib/google-ads/advisor-snapshots", () => ({
+  getLatestGoogleAdsAdvisorSnapshot: vi.fn(),
   getOrCreateGoogleAdsAdvisorSnapshot: vi.fn(),
 }));
 
@@ -65,6 +66,58 @@ describe("GET /api/google-ads/advisor", () => {
     vi.mocked(
       accountAuthority.googleAdsReadAccountAuthorityFailure,
     ).mockReturnValue(null);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(["", "&refresh=1", "&debug=1"])("does not generate advice during recovery%s", async (query) => {
+    vi.stubEnv("ADSECUTE_INGESTION_RECOVERY", "true");
+    vi.mocked(snapshots.getLatestGoogleAdsAdvisorSnapshot).mockResolvedValue(null);
+
+    const response = await GET(new NextRequest(
+      `http://localhost/api/google-ads/advisor?businessId=biz&accountId=1234567890${query}`,
+    ));
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ code: "ingestion_recovery_active" });
+    expect(snapshots.getLatestGoogleAdsAdvisorSnapshot).toHaveBeenCalledWith({ businessId: "biz", accountId: "1234567890" });
+    expect(snapshots.getOrCreateGoogleAdsAdvisorSnapshot).not.toHaveBeenCalled();
+    expect(serving.getGoogleAdsAdvisorReport).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "&accountId=all"])("requires a concrete account for stored advice during recovery%s", async (query) => {
+    vi.stubEnv("ADSECUTE_INGESTION_RECOVERY", "true");
+
+    const response = await GET(new NextRequest(
+      `http://localhost/api/google-ads/advisor?businessId=biz${query}`,
+    ));
+
+    expect(response.status).toBe(503);
+    expect(snapshots.getLatestGoogleAdsAdvisorSnapshot).not.toHaveBeenCalled();
+    expect(snapshots.getOrCreateGoogleAdsAdvisorSnapshot).not.toHaveBeenCalled();
+  });
+
+  it.each(["&refresh=1", "&debug=1"])("serves stored advice without range enrichment during recovery%s", async (query) => {
+    vi.stubEnv("ADSECUTE_INGESTION_RECOVERY", "true");
+    vi.mocked(snapshots.getLatestGoogleAdsAdvisorSnapshot).mockResolvedValue({
+      advisorPayload: {
+        summary: { headline: "Previously saved advice", watchouts: [] },
+        recommendations: [], sections: [], clusters: [],
+        metadata: { asOfDate: "2026-04-08", selectedRangeContext: null },
+      },
+    } as never);
+
+    const response = await GET(new NextRequest(
+      `http://localhost/api/google-ads/advisor?businessId=biz&accountId=1234567890&dateRange=custom&customStart=2026-04-10&customEnd=2026-04-10${query}`,
+    ));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      summary: { headline: "Previously saved advice" },
+      metadata: { asOfDate: "2026-04-08", selectedRangeContext: null },
+    });
+    expect(snapshots.getOrCreateGoogleAdsAdvisorSnapshot).not.toHaveBeenCalled();
+    expect(serving.getGoogleAdsAdvisorReport).not.toHaveBeenCalled();
+    expect(serving.getGoogleAdsCampaignsReport).not.toHaveBeenCalled();
   });
 
   it("refuses an unassigned account before reading or hydrating a snapshot", async () => {

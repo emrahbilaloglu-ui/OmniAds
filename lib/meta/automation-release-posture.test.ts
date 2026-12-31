@@ -18,6 +18,7 @@ import {
   describeAutomationPosture,
   type AutomationPostureObservation,
 } from "@/lib/meta/automation-release-posture";
+import { readMetaAutomationPosture, readMetaReleaseGates } from "@/lib/meta/release-gates";
 
 /** A legitimately-reached phase B, which each case below perturbs. */
 const PHASE_B: AutomationPostureObservation = {
@@ -188,16 +189,30 @@ describe("automation release posture — the SHIPPED tree is phase A by construc
     }
   });
 
-  it("ships a gate that only the exact string 'true' can open", () => {
-    const gates = read("lib/meta/release-gates.ts");
-    expect(gates).toContain('raw?.trim().toLowerCase() === "true"');
-    // The reader was extracted to a local so the decision workflow could follow
-    // the same capability instead of carrying a second variable of its own. The
-    // parse it goes through is what this case is about, and it is unchanged.
-    expect(gates).toContain(
-      "const automationLiveWrites = parseGate(env.META_AUTOMATION_LIVE_WRITES)",
-    );
-    expect(gates).toContain("automationLiveWrites,");
+  it.each([
+    [undefined, false], ["", false], ["false", false], ["1", false],
+    ["yes", false], ["not true", false], ["true!", false],
+    ["true", true], ["TRUE", true], [" True ", true],
+  ] as const)("requires a normalized 'true' to open live writes (%s)", (raw, open) => {
+    const env = { META_AUTOMATION_LIVE_WRITES: raw };
+    expect(readMetaReleaseGates(env).automationLiveWrites).toBe(open);
+    expect(readMetaAutomationPosture(env).dryRunOnly).toBe(!open);
+  });
+
+  it.each([
+    [undefined, true], ["false", true], ["1", true], ["TRUE", true],
+    [" true ", true], ["true", false],
+  ] as const)("holds armed provider writes only for explicit recovery (%s)", (raw, open) => {
+    const env = {
+      ADSECUTE_INGESTION_RECOVERY: raw,
+      META_AUTOMATION_LIVE_WRITES: "true",
+      META_LAUNCHPAD_EXECUTION: "true",
+    };
+    const gates = readMetaReleaseGates(env);
+    expect(gates.automationLiveWrites).toBe(open);
+    expect(gates.launchpadExecution).toBe(open);
+    expect(gates.automationStopUi).toBe(true);
+    expect(readMetaAutomationPosture(env).dryRunOnly).toBe(!open);
   });
 
   it("ships database defaults that are OFF at every layer", () => {

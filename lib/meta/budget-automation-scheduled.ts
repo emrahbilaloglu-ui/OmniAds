@@ -10,6 +10,7 @@
  */
 import { getDb } from "@/lib/db";
 import { isBusinessAvailableForAutomaticWork } from "@/lib/sync/active-businesses";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import { readMetaReleaseGates } from "@/lib/meta/release-gates";
 import { resolveEffectiveMetaModes } from "@/lib/meta/automation-control-plane";
@@ -86,6 +87,7 @@ export async function runMetaBudgetAutomationSweepIfDue(
     blockAllNativeAdProposals?: boolean;
   } = {},
 ): Promise<BudgetAutomationJobResult> {
+  if (ingestionRecoveryActive()) return { skipped: true, reason: INGESTION_RECOVERY_BLOCK.code };
   const nowIso = Number.isFinite(now.getTime()) ? now.toISOString() : null;
   const gates = readMetaReleaseGates(process.env);
   if (gates.automationLiveWrites !== true) {

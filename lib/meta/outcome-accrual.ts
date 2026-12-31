@@ -22,6 +22,7 @@
 import { getDb } from "@/lib/db";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import { appendMetaDecisionActionOutcomeLog } from "@/lib/meta/decision-outcomes";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 import { META_OBSERVATIONAL_EVIDENCE_CLASS } from "@/lib/meta/empirical-outcomes";
 import { META_RECOMMENDATION_ENGINE_VERSION } from "@/lib/meta/recommendations";
 import { getActiveBusinesses } from "@/lib/sync/active-businesses";
@@ -440,6 +441,7 @@ export async function runMetaOutcomeAccrualForBusiness(
 
 export async function runMetaOutcomeAccrualIfDue(now = new Date()) {
   const runDate = now.toISOString().slice(0, 10);
+  if (ingestionRecoveryActive()) return { skipped: true, reason: INGESTION_RECOVERY_BLOCK.code, runDate };
   // 05:00 UTC slot: after the 03:00 snapshot job and the 04:00 ignored
   // marker. Idempotent within the slot via the fingerprint NOT EXISTS.
   if (now.getUTCHours() !== 5) {

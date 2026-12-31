@@ -24,6 +24,8 @@
  *   ADSECUTE_EPHEMERAL_ONLY_HISTORICAL_REBIND_SEAM=1 — run the historical
  *     rebind seam after real migrations and schema checks, skipping unrelated
  *     child seams for a focused repair verification.
+ *   ADSECUTE_EPHEMERAL_ONLY_INGESTION_RECOVERY_SEAM=1 — run the Meta ad
+ *     execution recovery seam after real migrations and schema checks.
  */
 
 import fs from "node:fs";
@@ -3347,6 +3349,15 @@ async function main() {
       targetHistoryCases.missingHistoryBusinessId,
     );
 
+    if (process.env.ADSECUTE_EPHEMERAL_ONLY_INGESTION_RECOVERY_SEAM === "1") {
+      await runChildScript(
+        repoRoot,
+        databaseUrl,
+        path.join("scripts", "ephemeral-postgres-decision-launch-chain-seam-child.ts"),
+        "Meta ingestion recovery and ad execution DB seam check",
+      );
+      return;
+    }
     if (process.env.ADSECUTE_EPHEMERAL_ONLY_CORE_CAPTURE_REUSE_SEAM === "1") {
       await runChildScript(repoRoot,databaseUrl,
         path.join("scripts","ephemeral-postgres-meta-d101-retry-seam-child.ts"),

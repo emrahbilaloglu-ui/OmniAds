@@ -289,6 +289,22 @@ describe("Meta ads write client", () => {
     ).toHaveLength(0);
   });
 
+  it("refuses the status POST if recovery activates during the awaited attempt hook", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(exactAdExecutionResponse());
+    try {
+      const result = await pauseAd(ctx, "ad_1", {
+        beforeMutationAttempt: async () => { vi.stubEnv("ADSECUTE_INGESTION_RECOVERY", "true"); },
+      });
+      expect(result).toMatchObject({
+        ok: false, providerMutationAttempted: false, error: { code: "ingestion_recovery_active" },
+      });
+      expect(result).not.toHaveProperty("mutationAttempt");
+      expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("reads current ad execution state with its exact parsed provider evidence", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockResolvedValueOnce(

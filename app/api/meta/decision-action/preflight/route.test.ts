@@ -408,3 +408,68 @@ describe("legacy preflight is untouched by the new modes", () => {
     ]);
   });
 });
+
+describe("ingestion recovery", () => {
+  it.each([
+    { label: "legacy", body: validBody },
+    {
+      label: "canonical",
+      body: {
+        contract: "zero-base.v1",
+        businessId: "biz-1",
+        providerAccountId: "act_1",
+        entityType: "ad",
+        entityId: "ad-1",
+      },
+    },
+    {
+      label: "decision-bound",
+      body: {
+        contract: "zero-base.decision.v1",
+        businessId: "biz-1",
+        decisionKey: "ad:ad-1",
+        action: "pause",
+      },
+    },
+  ])("withholds and restores $label action preflight", async ({ body }) => {
+    vi.clearAllMocks();
+    requireBusinessAccess.mockResolvedValue({
+      membership: { businessId: "biz-1" },
+      session: { user: { id: "user-1" } },
+    });
+    getDbSchemaReadiness.mockResolvedValue({ ready: true });
+    query.mockResolvedValue([{
+      entity_id: "ad-1",
+      ad_id: "ad-1",
+      provider_account_id: "act_1",
+      status: "ACTIVE",
+      ad_status: "ACTIVE",
+      creative_id: "cr-1",
+      adset_id: "adset-1",
+      parent_id: "adset-1",
+      match_count: "1",
+    }]);
+    vi.stubEnv("META_AUTOMATION_LIVE_WRITES", "true");
+    vi.stubEnv("META_LAUNCHPAD_EXECUTION", "true");
+    vi.stubEnv("ADSECUTE_INGESTION_RECOVERY", "true");
+    try {
+      const refusal = await POST(request(body));
+      expect(refusal.status).toBe(503);
+      expect(await refusal.json()).toEqual({
+        error: "ingestion_recovery_active",
+        message: expect.any(String),
+      });
+      expect(requireBusinessAccess).toHaveBeenCalledOnce();
+      expect(getDbSchemaReadiness).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
+
+      vi.stubEnv("ADSECUTE_INGESTION_RECOVERY", undefined);
+      const ready = await POST(request(body));
+      expect(ready.status).toBe(200);
+      expect((await ready.json()).receipt.verdict).toBe("ready");
+      expect(query).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

@@ -14,6 +14,7 @@ import {
   type GoogleAdsFreshnessSummary,
 } from "@/lib/google-ads/freshness-read";
 import { addDaysToIsoDate, enumerateDays } from "@/lib/google-ads/history";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 import {
   refreshGoogleAdsSyncStateForBusiness,
   runGoogleAdsTargetedRepair,
@@ -184,23 +185,35 @@ async function getActiveRunningRepair(input: {
 }
 
 export async function POST(request: NextRequest) {
-  const url = new URL(request.url);
-  const businessId = url.searchParams.get("businessId");
-
-  const access = await requireBusinessAccess({ request, businessId });
-  if ("error" in access) return access.error;
-
   const body = (await request.json().catch(() => null)) as
     | {
-        businessId?: string;
+        businessId?: unknown;
         startDate?: string | null;
         endDate?: string | null;
       }
     | null;
 
-  const resolvedBusinessId = body?.businessId ?? businessId;
-  if (!resolvedBusinessId) {
-    return NextResponse.json({ error: "businessId is required." }, { status: 400 });
+  const businessId = new URL(request.url).searchParams.get("businessId")?.trim() || null;
+  if (
+    body?.businessId != null &&
+    (typeof body.businessId !== "string" || body.businessId.trim() !== businessId)
+  ) {
+    return NextResponse.json({ error: "invalid_business_id" }, { status: 400 });
+  }
+
+  const access = await requireBusinessAccess({
+    request,
+    businessId,
+    minRole: "collaborator",
+  });
+  if ("error" in access) return access.error;
+  const resolvedBusinessId = access.membership.businessId;
+
+  if (ingestionRecoveryActive()) {
+    return NextResponse.json(
+      { error: "Manual Google Ads repair is paused during data recovery.", code: INGESTION_RECOVERY_BLOCK.code },
+      { status: 503 },
+    );
   }
 
   const readiness = await getDbSchemaReadiness({

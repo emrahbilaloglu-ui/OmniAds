@@ -14,6 +14,7 @@ import {
   listAutomationRules,
 } from "@/lib/meta/automation-rules-store";
 import { readMetaReleaseGates } from "@/lib/meta/release-gates";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 
 export type MetaAutomationReadinessControlTier =
   "read_only" | "manual_review" | "backtest_candidate" | "auto_execute";
@@ -357,6 +358,7 @@ export interface MetaWriteBlockState {
   blocked: boolean;
   reason:
     | "META_ADS_WRITE_KILL_SWITCH"
+    | typeof INGESTION_RECOVERY_BLOCK.code
     | "business_kill_switch"
     | "demo_business_read_only"
     | "control_state_unavailable"
@@ -397,6 +399,7 @@ export interface MetaEffectiveWriteGovernance {
   writeBlocked: boolean;
   blockReason:
     | "META_ADS_WRITE_KILL_SWITCH"
+    | typeof INGESTION_RECOVERY_BLOCK.code
     | "business_kill_switch"
     | "business_control_not_configured"
     | "control_state_unavailable"
@@ -1117,11 +1120,12 @@ export async function readEffectiveMetaWriteGovernance(input: {
         state.control.killSwitchReason || "Business kill switch engaged.",
     };
   }
+  const recovering = ingestionRecoveryActive(env);
   return {
     verified: true,
     controlsConfigured: true,
-    writeBlocked: false,
-    blockReason: null,
+    writeBlocked: recovering,
+    blockReason: recovering ? INGESTION_RECOVERY_BLOCK.code : null,
     killSwitchEngaged: false,
     killSwitchReason: null,
   };
@@ -2273,6 +2277,14 @@ export async function getMetaWriteBlockState(input: {
 }): Promise<MetaWriteBlockState> {
   const businessId = input.businessId.trim();
   const env = input.env ?? process.env;
+  if (ingestionRecoveryActive(env)) {
+    return {
+      blocked: true,
+      reason: INGESTION_RECOVERY_BLOCK.code,
+      message: INGESTION_RECOVERY_BLOCK.message,
+      rehearsal: true,
+    };
+  }
   if (businessId === DEMO_BUSINESS_ID) {
     return {
       blocked: true,

@@ -38,8 +38,8 @@
     },
     {
       "path": "app/api/meta/decisions-workspace/route.ts",
-      "sha256": "031435bf0fc4f59f6faa52a862cd7fc0f521b47a7dd93845da40ea914a21a37b",
-      "bytes": 116511
+      "sha256": "db7582f2d5b119e281742cd32ac472c9f08d9ec008255965eca7a417b36a22bb",
+      "bytes": 116887
     },
     {
       "path": "app/api/meta/status/route.ts",
@@ -153,8 +153,8 @@
     },
     {
       "path": "lib/creative-decision-engine/jobs/scheduled-write-admission.ts",
-      "sha256": "d05224ec02c13f58c3e91fd78ed1d16dc1bef4c787dae0b427c7a80924ac9130",
-      "bytes": 1498
+      "sha256": "5aa3111ad8f414106e1e0767415fa4bf35420f1b51573707da2170f25c96e20a",
+      "bytes": 1618
     },
     {
       "path": "lib/creative-decision-engine/native-archive-pin-census.ts",
@@ -393,13 +393,18 @@
     },
     {
       "path": "lib/sync/db-growth-fence.ts",
-      "sha256": "0190c8c2ce38f798a0dcecc12de3f11884756682d5b530153b159741a75c367f",
-      "bytes": 64651
+      "sha256": "fff907794b2d4b9d617c0ecdf5e0799539051d05d8e8fad9e5161c2169ef0564",
+      "bytes": 64840
     },
     {
       "path": "lib/sync/global-kill-switch.ts",
       "sha256": "ee2cf0231e53cfb438fb14244025e2222a8b85332d9dd3793ea9555ed23d48fe",
       "bytes": 7176
+    },
+    {
+      "path": "lib/sync/ingestion-recovery.ts",
+      "sha256": "7e632c2292b510675a5ece41f0a11940af153ff8b814e19daba6a4855985a0a3",
+      "bytes": 397
     },
     {
       "path": "lib/sync/native-reusable-heap.ts",
@@ -418,8 +423,8 @@
     },
     {
       "path": "lib/sync/raw-payload-reusable-space.ts",
-      "sha256": "badf84aa829031eb7373d3209efde186a0d377e99c752c3d0a0d7d8c838ce50d",
-      "bytes": 7069
+      "sha256": "f431d243096a40e90b31da60535386b3afb74d5a02e4297d09e1f8013d46566b",
+      "bytes": 12397
     },
     {
       "path": "lib/sync/raw-payload-storage.ts",
@@ -528,8 +533,8 @@
     },
     {
       "path": "scripts/ephemeral-postgres-migrations-check.ts",
-      "sha256": "9213d25d48511959fb86c2b0bee8a83b9340dda6bef6ccd1ec6987350076004b",
-      "bytes": 171064
+      "sha256": "37b5afd5871364e18076734959aa4f8300eceba97b63262c0ef2408ef8ea6fd4",
+      "bytes": 171540
     },
     {
       "path": "scripts/ephemeral-postgres-native-ad-decision-seam.ts",
@@ -828,8 +833,8 @@
     },
     {
       "path": "scripts/native-storage-batch/source-pack.ts",
-      "sha256": "24df049ea57b042746f2924b49bd4e1af731bf218719957404d1ecb796134c84",
-      "bytes": 6391
+      "sha256": "14a1ad6709c9a6f19017e7b38b971a75884c64941062edb4f35d8ebe4697cf9f",
+      "bytes": 6425
     },
     {
       "path": "scripts/native-storage-batch/stage-entry.ts",
@@ -847,5 +852,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "cd82882edca218f0d102f970134777d8e1d4a6821414ceba239c5caf7f37347e"
+  "sourceInventorySha256": "dd1696a33c3224e2c0df30e6b05c685d20c2ec84d4541a5d46faf027e1527fa5"
 }

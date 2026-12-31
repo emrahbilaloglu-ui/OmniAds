@@ -27,6 +27,8 @@
  * server's own guardrail row still has to permit the write.
  */
 
+import { ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
+
 export interface MetaReleaseGates {
   /**
    * Launchpad may issue provider create calls. Gate for WP15.
@@ -83,9 +85,9 @@ function parseGate(raw: string | undefined): boolean {
 export function readMetaReleaseGates(
   env: MetaGateEnv = process.env,
 ): MetaReleaseGates {
-  const automationLiveWrites = parseGate(env.META_AUTOMATION_LIVE_WRITES);
+  const writesPermitted = !ingestionRecoveryActive(env);
   return {
-    launchpadExecution: parseGate(env.META_LAUNCHPAD_EXECUTION),
+    launchpadExecution: writesPermitted && parseGate(env.META_LAUNCHPAD_EXECUTION),
     // Operator feedback is internal workflow, never provider execution.
     // Available by default; an explicit emergency gate still refuses writes.
     decisionWorkflowUi: env.META_DECISION_WORKFLOW_UI === undefined ||
@@ -99,7 +101,7 @@ export function readMetaReleaseGates(
       still apply on the route.
     */
     automationStopUi: true,
-    automationLiveWrites,
+    automationLiveWrites: writesPermitted && parseGate(env.META_AUTOMATION_LIVE_WRITES),
     publicShareMint: parseGate(env.META_PUBLIC_SHARE_MINT),
     accountPicker: parseGate(env.META_ACCOUNT_PICKER),
   };
@@ -108,8 +110,5 @@ export function readMetaReleaseGates(
 export function readMetaAutomationPosture(
   env: MetaGateEnv = process.env,
 ): MetaAutomationPosture {
-  // Not `!gates.automationLiveWrites` by accident of refactoring: this is the
-  // safety default and it is written so that removing the live-writes gate
-  // leaves dry-run ON rather than turning it off.
-  return { dryRunOnly: !parseGate(env.META_AUTOMATION_LIVE_WRITES) };
+  return { dryRunOnly: !readMetaReleaseGates(env).automationLiveWrites };
 }

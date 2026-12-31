@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBusinessAccess } from "@/lib/access";
+import { INGESTION_RECOVERY_BLOCK } from "@/lib/sync/ingestion-recovery";
 import {
   engageMetaAutomationKillSwitch,
   normalizeCleanApprovalThreshold,
@@ -828,10 +829,13 @@ export async function POST(request: NextRequest) {
           "Select one assigned Meta account before evaluating automation rules.",
         );
       }
-      await evaluateBusinessAutomationRules({
+      const evaluation = await evaluateBusinessAutomationRules({
         businessId: access.membership.businessId,
         providerAccountId: accountScope.providerAccountId,
       });
+      if (evaluation?.skippedReason === INGESTION_RECOVERY_BLOCK.code) {
+        return jsonError(503, INGESTION_RECOVERY_BLOCK.code, INGESTION_RECOVERY_BLOCK.message);
+      }
     } else {
       await engageMetaAutomationKillSwitch({
         businessId: access.membership.businessId,

@@ -79,6 +79,11 @@ import {
   projectMetaLaunchProposals,
 } from "@/lib/meta/launch-proposal-producer";
 import { runMetaBudgetAutomationSweepIfDue } from "@/lib/meta/budget-automation-scheduled";
+import { evaluateAutomationRules } from "@/lib/meta/automation-rules";
+import { evaluateBusinessAutomationRules, runMetaAutomationRuleEvaluationIfDue } from "@/lib/meta/automation-rules-evaluation";
+import { createAutomationRule } from "@/lib/meta/automation-rules-store";
+import { runMetaSnapshotJobIfDue } from "@/lib/meta/scheduled";
+import { requestMetaSnapshotRefreshForBusiness } from "@/lib/meta/snapshot-refresh";
 
 const LABEL = "decision-launch-chain-seam";
 const AUTH_COOKIE = "omniads_session";
@@ -1188,6 +1193,28 @@ async function readProposals() {
   )) as Array<Record<string, unknown>>;
 }
 
+async function readProposalExecutionState() {
+  return getDb().query(
+    `SELECT id::text, status, claim_token::text, claimed_at, dispatch_started_at,
+            receipt_json
+       FROM meta_automation_proposals
+      WHERE business_id = $1::uuid
+      ORDER BY id`,
+    [BUSINESS_ID],
+  );
+}
+
+async function withIngestionRecovery<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.ADSECUTE_INGESTION_RECOVERY;
+  process.env.ADSECUTE_INGESTION_RECOVERY = "true";
+  try {
+    return await run();
+  } finally {
+    if (previous === undefined) delete process.env.ADSECUTE_INGESTION_RECOVERY;
+    else process.env.ADSECUTE_INGESTION_RECOVERY = previous;
+  }
+}
+
 /** The launch row for one intent, with the receipt the sweep settled it under. */
 async function readLaunchRowFor(intentId: string) {
   const rows = (await getDb().query(
@@ -1342,6 +1369,21 @@ async function main() {
     expectEqual(launchRow.entity_label, "Broad · purchase", "the row names its destination");
 
     // ------------------------------------------ 3. the operator approves it
+    const proposalBeforeApproval = await readProposalExecutionState();
+    const blockedApproval = await withIngestionRecovery(() => approveProposal({
+      token: fixture.token,
+      proposalId: String(launchRow.id),
+    }));
+    expectEqual(blockedApproval.status, 503, "recovery blocks real proposal approval");
+    expectEqual(
+      (blockedApproval.body?.error as { code?: string } | undefined)?.code,
+      "ingestion_recovery_active", "typed proposal approval refusal",
+    );
+    expectEqual(provider.calls.length, 0, "blocked approval makes no provider requests");
+    expectEqual(await readProposalExecutionState(), proposalBeforeApproval,
+      "blocked approval does not claim, dispatch or settle the launch");
+    expectEqual(await readIntents(), intents, "blocked approval leaves the intent untouched");
+
     const approval = await approveProposal({
       token: fixture.token,
       proposalId: String(launchRow.id),
@@ -1359,6 +1401,7 @@ async function main() {
     if (!adCreatePosts[0]!.body?.includes("status=PAUSED")) {
       fail("create status", "the create did not ask for PAUSED");
     }
+    log("recovery holds a signed launch approval before its claim, and the same approval creates one paused ad when recovery is off");
 
     intents = await readIntents();
     expectEqual(intents.length, 1, "still exactly one intent after the create");
@@ -1577,6 +1620,70 @@ async function main() {
     const autoRows = await projectLaunchRows();
     expectEqual(autoRows.projected, 1, "one unattended launch row");
 
+    const activeRule = await createAutomationRule({
+      businessId: BUSINESS_ID, userId: USER_ID, name: "Recovery seam consecutive low ROAS",
+      entityLevel: "adset", mode: "confirm", action: { kind: "propose_pause" },
+      trigger: { kind: "roas_below_anchor", anchor: "break_even_roas", anchorMultiplier: 1, consecutiveDays: 3 },
+    });
+    expectEqual(activeRule.active, true, "the low-ROAS rule is persisted and active");
+    // The shipped evaluator can fire on stale and gapped history. Recovery
+    // blocks evaluation through the live entry points until ingestion is restored.
+    for (const dates of [
+      ["2026-08-24", "2026-08-23", "2026-08-22"],
+      ["2026-09-04", "2026-09-01", "2026-08-29"],
+    ]) {
+      const evaluated = evaluateAutomationRules({
+        rules: [activeRule], asOfDate: SNAPSHOT_DATE,
+        anchors: { break_even_roas: 2, target_roas: null, break_even_cpa: null, target_cpa: null },
+        entities: [{
+          entityId: TARGET_ADSET_ID, entityName: "Broad · purchase",
+          providerAccountId: ACCOUNT_ID, entityLevel: "adset",
+          daily: dates.map((date) => ({ date, spend: 25, revenue: 25, roas: 1, cpa: 25 })),
+        }],
+      });
+      expectEqual(evaluated.verdicts[0]?.status, "fires", "old evaluator can fire on incomplete source history");
+    }
+
+    const beforeRecoverySweep = provider.calls.length;
+    const beforeRecoveryProposals = await readProposalExecutionState();
+    const beforeRecoveryIntents = await readIntents();
+    const beforeRecoveryActions = await readAdsActionLog();
+    const prospectiveTick = new Date(`${SNAPSHOT_DATE}T16:00:00Z`);
+    await withIngestionRecovery(async () => {
+      for (const blockAllNativeAdProposals of [false, true]) {
+        const sweep = await runMetaBudgetAutomationSweepIfDue(prospectiveTick, {
+          blockAllNativeAdProposals,
+          blockedNativeAdBusinessIds: blockAllNativeAdProposals ? [BUSINESS_ID] : [],
+        });
+        expectEqual(sweep, { skipped: true, reason: "ingestion_recovery_active" },
+          "recovery holds the armed sweep with and without native proposal blockers");
+      }
+      const rules = await runMetaAutomationRuleEvaluationIfDue(prospectiveTick);
+      expectEqual(rules, { skipped: true, reason: "ingestion_recovery_active", runDate: SNAPSHOT_DATE },
+        "recovery holds due rule evaluation before any source window can create a proposal");
+      const ruleEvaluation = await evaluateBusinessAutomationRules({
+        businessId: BUSINESS_ID, providerAccountId: ACCOUNT_ID, asOfDate: SNAPSHOT_DATE,
+        rules: [activeRule],
+      });
+      expectEqual([ruleEvaluation.skippedReason, ruleEvaluation.evaluation, ruleEvaluation.recorded],
+        ["ingestion_recovery_active", null, []], "direct rule evaluation cannot record a firing during recovery");
+      const snapshot = await runMetaSnapshotJobIfDue(prospectiveTick);
+      expectEqual(snapshot, { skipped: true, reason: "ingestion_recovery_active", snapshotDate: SNAPSHOT_DATE },
+        "recovery holds the legacy snapshot job before its scheduled slot is claimed");
+      const refresh = await requestMetaSnapshotRefreshForBusiness({
+        businessId: BUSINESS_ID, providerAccountId: ACCOUNT_ID, reason: "commercial_truth_updated",
+        snapshotDate: SNAPSHOT_DATE, force: true,
+      });
+      expectEqual([refresh.status, refresh.blockedReason], ["blocked", "ingestion_recovery_active"],
+        "recovery holds the manual snapshot path even for a forced commercial refresh");
+    });
+    expectEqual(provider.calls.length, beforeRecoverySweep,
+      "recovery makes no provider requests from the armed sweep and snapshot paths");
+    expectEqual(await readProposalExecutionState(), beforeRecoveryProposals,
+      "recovery leaves pending statuses, claims, dispatch and receipts untouched");
+    expectEqual(await readIntents(), beforeRecoveryIntents, "recovery creates and starts no intent");
+    expectEqual(await readAdsActionLog(), beforeRecoveryActions, "recovery writes no action log");
+
     const beforeAutoSweep = provider.calls.length;
     const autoSweep = await runScheduledSweep();
     expectEqual(
@@ -1594,6 +1701,7 @@ async function main() {
     if (!autoCreates[0]!.body?.includes("status=PAUSED")) {
       fail("unattended create status", "the unattended create did not ask for PAUSED");
     }
+    log("recovery holds the armed sweep, rule evaluation and snapshot paths with no provider calls or claims, and the same sweep creates one paused ad when recovery is off");
     const autoSettled = await getMetaLaunchIntent({
       businessId: BUSINESS_ID,
       id: autoIntentId,
@@ -2205,7 +2313,7 @@ async function main() {
       businessId: BUSINESS_ID,
       id: preflightIntentId,
     });
-    const recoveryRequest = new NextRequest(
+    const recoveryRequest = () => new NextRequest(
       new URL(
         "/api/launchpad/meta/add-to-existing",
         "http://localhost",
@@ -2231,7 +2339,13 @@ async function main() {
       },
     );
     const beforeRecovery = provider.calls.length;
-    const recoveryResponse = await handleMetaAddToExistingAction(recoveryRequest);
+    const heldIntentBefore = await getMetaLaunchIntent({ businessId: BUSINESS_ID, id: preflightIntentId });
+    const blockedLaunch = await withIngestionRecovery(() => handleMetaAddToExistingAction(recoveryRequest()));
+    expectEqual(blockedLaunch.status, 503, "recovery holds the authorized direct Launchpad request");
+    expectEqual(provider.calls.length, beforeRecovery, "blocked direct Launchpad makes no provider request");
+    expectEqual(await getMetaLaunchIntent({ businessId: BUSINESS_ID, id: preflightIntentId }),
+      heldIntentBefore, "blocked direct Launchpad leaves the prepared intent untouched");
+    const recoveryResponse = await handleMetaAddToExistingAction(recoveryRequest());
     const recoveryBody = (await recoveryResponse.json().catch(() => null)) as
       | { ok?: boolean }
       | null;
@@ -2246,6 +2360,7 @@ async function main() {
       [`act_${ACCOUNT_NUMERIC}/ads`],
       "the re-run creates exactly one provider ad",
     );
+    log("recovery holds the signed direct Launchpad request without a provider call, and the same request resumes when recovery is off");
     const recovered = await getMetaLaunchIntent({
       businessId: BUSINESS_ID,
       id: preflightIntentId,

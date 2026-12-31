@@ -1,6 +1,7 @@
 import { getDbWithTimeout } from "@/lib/db";
 import { deriveNativeReusableHeapAccounting, limitNativeReusableHeapCredit, type NativeReusableHeapAccounting } from "./native-reusable-heap";
 import { measureRawPayloadReusableSpace, mergeRawPayloadReusableAccounting, type RawPayloadReusableSpace } from "./raw-payload-reusable-space";
+import { INGESTION_RECOVERY_FLAG, ingestionRecoveryActive } from "./ingestion-recovery";
 import {
   deriveEffectiveStateHistoryBytes,
   toSafeByteCount,
@@ -962,7 +963,7 @@ async function evaluateDbGrowthFenceWithProofOrdering(input: {
     env.SYNC_GROWTH_FENCE_RAW_REUSE_ENABLED === "true"
     ? Promise.resolve().then(() => measureRawPayloadReusableSpace(
         getDbWithTimeout(input?.queryTimeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS),
-        tableBytes as Record<string, number>,
+        tableBytes as Record<string, number>, ingestionRecoveryActive(env),
       )).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error }))
     : null;
 
@@ -1018,7 +1019,7 @@ async function evaluateDbGrowthFenceWithProofOrdering(input: {
       rawPayloadReuse = result.value;
     } else {
       rawPayloadReuse = await measureRawPayloadReusableSpace(
-        getDbWithTimeout(input?.queryTimeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS), tableBytes as Record<string,number>);
+        getDbWithTimeout(input?.queryTimeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS), tableBytes as Record<string,number>, ingestionRecoveryActive(env));
     }
     const freshRaw = Math.max(databaseBytes,...Object.values(rawPayloadReuse).map(p => p.measuredDatabaseBytes ?? 0));
     databaseBytes = freshRaw;
@@ -1411,6 +1412,7 @@ function buildFenceCacheKey(env: Readonly<Record<string, string | undefined>>) {
     env.SYNC_GROWTH_FENCE_DATABASE_BYTES ?? "",
     env.SYNC_GROWTH_FENCE_REUSABLE_NATIVE_HEAP_ENABLED ?? "",
     env.SYNC_GROWTH_FENCE_RAW_REUSE_ENABLED ?? "",
+    env[INGESTION_RECOVERY_FLAG] ?? "",
     env[OVERRIDE_ENV_FLAG] ?? "",
     env[OVERRIDE_REASON_ENV] ?? "",
     env[OVERRIDE_EXPIRES_ENV] ?? "",

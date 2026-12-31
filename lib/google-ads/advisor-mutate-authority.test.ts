@@ -212,6 +212,26 @@ describe("Google Ads account authority", () => {
     expect(fetchWithTimeout).not.toHaveBeenCalled();
   });
 
+  it("refuses Google mutation when recovery activates during the final authority read", async () => {
+    assertProviderWriteAuthorityUnchanged.mockImplementationOnce(async () => {
+      vi.stubEnv("ADSECUTE_INGESTION_RECOVERY", "true");
+      return { ok: true };
+    });
+    try {
+      await expect(advisor.executeAdvisorMutation({
+        businessId: "biz-1",
+        accountId: "123-456-7890",
+        action: {
+          actionType: "add_negative_keyword",
+          payload: { campaignId: "1", negativeKeywords: ["fixture"], matchType: "EXACT" },
+        },
+      })).rejects.toMatchObject({ code: "ingestion_recovery_active" });
+      expect(fetchWithTimeout).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("does not retry an AMBIGUOUS mutate failure through another manager account", async () => {
     // `mutate` is not idempotent. A 500 means the operation may have been
     // applied and only the response lost; retrying it through the next

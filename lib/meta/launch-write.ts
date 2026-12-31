@@ -1,3 +1,4 @@
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 import {
   getMetaAdsWriteBlockFailure,
   META_PROVIDER_OUTCOME_AMBIGUOUS_CODE,
@@ -342,6 +343,9 @@ async function metaFetchWithRateLimitRetry(input: {
         mutationAttempt: null,
       };
     }
+    if (ingestionRecoveryActive()) {
+      return { response: null, payload: null, error: INGESTION_RECOVERY_BLOCK, mutationAttempt: null };
+    }
     // One provider mutation attempt only. A thrown transport result can hide a
     // committed create, while an HTTP response proves that Meta replied.
     const attemptedAt = new Date().toISOString();
@@ -516,9 +520,11 @@ function buildWriteTransportFailure(input: {
       verificationPayload: null,
     };
   }
+  const recovering = input.error.code === INGESTION_RECOVERY_BLOCK.code;
   return {
     ok: false,
-    httpStatus: input.error.code === "kill_switch_engaged" ? 503 : 502,
+    httpStatus: recovering || input.error.code === "kill_switch_engaged" ? 503 : 502,
+    ...(recovering ? { providerMutationAttempted: false } : {}),
     error: input.error,
     responsePayload: input.payload,
   };

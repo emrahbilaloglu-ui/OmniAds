@@ -33,6 +33,7 @@ import {
   resolveMetaPurchaseValueAuthority,
 } from "@/lib/meta/commercial-targets";
 import { getActiveBusinesses } from "@/lib/sync/active-businesses";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 
 /** Hard ceiling on how much history one evaluation may pull per entity. */
 const MAX_LOOKBACK_DAYS = 30;
@@ -56,6 +57,7 @@ export interface AutomationRuleEvaluationReport {
   evaluation: AutomationRuleEvaluation | null;
   recorded: RecordedFiring[];
   skippedReason:
+    | typeof INGESTION_RECOVERY_BLOCK.code
     | "no_rules"
     | "no_warehouse_history"
     | "no_commercial_anchors"
@@ -234,6 +236,14 @@ export async function evaluateBusinessAutomationRules(input: {
   rules?: AutomationRuleDefinition[];
   proposalSink?: AutomationProposalSink;
 }): Promise<AutomationRuleEvaluationReport> {
+  if (ingestionRecoveryActive()) {
+    return {
+      contractVersion: "automation-rule-evaluation-report.v2", businessId: input.businessId,
+      providerAccountId: input.providerAccountId, ruleCount: input.rules?.length ?? 0,
+      anchors: NO_ANCHORS, asOfDate: input.asOfDate ?? null, evaluation: null, recorded: [],
+      skippedReason: INGESTION_RECOVERY_BLOCK.code, minRoasFloor: null,
+    };
+  }
   const rules =
     input.rules ?? (await listAutomationRules(input.businessId));
 
@@ -496,6 +506,7 @@ export async function evaluateBusinessAutomationRules(input: {
 const RULE_EVALUATION_UTC_HOUR = 6;
 
 export type MetaAutomationRuleEvaluationSkip =
+  | typeof INGESTION_RECOVERY_BLOCK.code
   | "not_due"
   | "schema_not_ready";
 
@@ -561,6 +572,9 @@ export async function runMetaAutomationRuleEvaluationIfDue(
   now = new Date(),
 ): Promise<MetaAutomationRuleEvaluationJobResult> {
   const runDate = now.toISOString().slice(0, 10);
+  if (ingestionRecoveryActive()) {
+    return { skipped: true, reason: INGESTION_RECOVERY_BLOCK.code, runDate };
+  }
   /*
     A window, not an instant.
 

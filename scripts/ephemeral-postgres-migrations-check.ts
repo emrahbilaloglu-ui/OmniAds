@@ -4371,7 +4371,7 @@ async function main() {
     for (const [deletionDatabaseName, file, label, count] of [
       ["adsecute_archive_erasure", "lib/business-archive-erasure.db.test.ts", "Automatic archive offboarding DB seam check", 9],
       ["adsecute_business_deletion", "lib/business-deletion.db.test.ts", "Business data deletion and rollback DB seam check", 70],
-      ["adsecute_legacy_job_owner", "lib/creative-decision-engine/legacy-job-owner-admission.db.test.ts", "Legacy engine job owner admission and erasure race", 7],
+      ["adsecute_legacy_job_owner", "lib/creative-decision-engine/legacy-job-owner-admission.db.test.ts", "Legacy engine job owner admission and erasure race", 16],
     ] as const) {
       const deletionUrl = new URL(databaseUrl);
       if (deletionUrl.hostname !== "127.0.0.1" || ["5432", "15432", ""].includes(deletionUrl.port))

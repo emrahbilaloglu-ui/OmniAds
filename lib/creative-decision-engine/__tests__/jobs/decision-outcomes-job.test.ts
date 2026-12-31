@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getDb, resetDbClientCache } from "@/lib/db";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { getDb, resetDbClientCache, runDbTransaction } from "@/lib/db";
 import {
   CREATIVE_OUTCOME_CLASSIFIER_VERSION,
 } from "../../outcome-classifier";
@@ -8,11 +9,12 @@ import {
   DECISION_OUTCOME_DAILY_UTC_HOUR,
   DECISION_OUTCOME_WINDOWS_DAYS,
   JOB_NAME,
+  READ_OUTCOME_SOURCE_ROWS_QUERY,
   runDecisionOutcomesJob,
 } from "../../jobs/decision-outcomes-job";
 import { ENGINE_VERSION } from "../../types";
 
-const OUTCOME_BUSINESS_ID = "00000000-0000-4000-8000-000000000561";
+const OUTCOME_BUSINESS_ID = randomUUID();
 const DECISION_AS_OF = "2026-05-01";
 const EVALUATION_AS_OF = "2026-05-08";
 
@@ -32,6 +34,9 @@ describe("decision outcomes job SQL contracts", () => {
       "ON CONFLICT (decision_snapshot_id, outcome_window_days)",
     );
     expect(source).toContain("classifyCreativeDecisionOutcome");
+    // A snapshot's text owner copy may be missing, but it can never name anyone else.
+    expect(READ_OUTCOME_SOURCE_ROWS_QUERY).toContain(`WHERE (s.business_ref_id::text = $1 OR s.business_id = $1)
+    AND COALESCE(s.business_id = s.business_ref_id::text, TRUE)`);
     expect(source).toContain("AND s.engine_version = $7::text");
     expect(source).toContain("AND s.computed_at <= $8::timestamptz");
     expect(source).toContain("AND existing.computed_at <= $8::timestamptz");
@@ -195,9 +200,34 @@ async function insertOutcomeSourceSnapshot(input: {
 describe.skipIf(!process.env.DATABASE_URL)(
   "decision outcomes job provenance round-trip",
   () => {
+    let ownerId: string | undefined;
+    beforeAll(async () => {
+      ownerId = await runDbTransaction(async () => {
+        const db = getDb();
+        const [owner] = await db.query<{ id: string }>(
+          "INSERT INTO users (name, email, password_hash) VALUES ('Creative outcome fixture', $1, 'fixture') RETURNING id",
+          [`${OUTCOME_BUSINESS_ID}@example.invalid`],
+        );
+        await db.query(
+          "INSERT INTO businesses (id, name, owner_id, timezone, currency) VALUES ($1::uuid, 'Creative outcome fixture', $2::uuid, 'UTC', 'USD')",
+          [OUTCOME_BUSINESS_ID, owner.id],
+        );
+        return owner.id;
+      });
+    });
     beforeEach(cleanupOutcomeFixtures);
     afterEach(cleanupOutcomeFixtures);
-    afterAll(resetDbClientCache);
+    afterAll(async () => {
+      try {
+        if (ownerId) {
+          const db = getDb();
+          await db.query("DELETE FROM businesses WHERE id = $1::uuid AND owner_id = $2::uuid", [OUTCOME_BUSINESS_ID, ownerId]);
+          await db.query("DELETE FROM users WHERE id = $1::uuid", [ownerId]);
+        }
+      } finally {
+        await resetDbClientCache();
+      }
+    });
 
     it("copies nullable authority evidence without treating pre-authority cut as published pause authority", async () => {
       await insertOutcomeSourceSnapshot({

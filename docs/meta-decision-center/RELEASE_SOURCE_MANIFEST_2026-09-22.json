@@ -1,5 +1,5 @@
 {
-  "manifestHash": "9c28c966abf3caddd0186fe802d4fb8ad2b26f554b8c504d016e56200b37be18",
+  "manifestHash": "d1e2ea44402bb062d208a0635a73b7af6b7e0703cc42505ec7065d99a8f43bfc",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -45,6 +45,14 @@
     {
       "path": ".github/workflows/ci.yml",
       "sha256": "0ff88574ab3b3becac0e351b6962f52dc2b471b31fc25dea5684f3e7cac81175"
+    },
+    {
+      "path": ".github/workflows/exact-deployed-hotfix-build-review-contract.py",
+      "sha256": "1b2d10344925bedcf26e609e754128d571548afd748141936a528863289ff695"
+    },
+    {
+      "path": ".github/workflows/exact-deployed-hotfix-build-review.yml",
+      "sha256": "ba3bca1b6b9ee10fca66efbbc880e33cbabe27e4628df16f9f6a2d1b13a04922"
     },
     {
       "path": ".github/workflows/post-deploy-verify.yml",
@@ -1221,6 +1229,10 @@
     {
       "path": "docs/architecture/business-deletion-repair.md",
       "sha256": "972ca445e3c3d1d368cd78a5ec0320d578e862b0e33bace69bb45c4c8430167b"
+    },
+    {
+      "path": "docs/architecture/exact-deployed-hotfix-build-review.md",
+      "sha256": "d78393b14192dfe57d73b80195069089606de1ae793e85d0546068c28e570642"
     },
     {
       "path": "docs/architecture/meta-marketing-write-qualification-2026-12.md",

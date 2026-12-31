@@ -1,4 +1,5 @@
 import type { GoogleAdvisorExecutionSurface } from "@/lib/google-ads/growth-advisor-types";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 
 function readBooleanFlag(
   name:
@@ -22,7 +23,7 @@ function readBooleanFlag(
 
 export function getGoogleAdsDecisionEngineConfig(env: NodeJS.ProcessEnv = process.env) {
   const decisionEngineV2Enabled = readBooleanFlag("GOOGLE_ADS_DECISION_ENGINE_V2", true, env);
-  const writebackEnabled = readBooleanFlag("GOOGLE_ADS_WRITEBACK_ENABLED", false, env);
+  const writebackEnabled = !ingestionRecoveryActive(env) && readBooleanFlag("GOOGLE_ADS_WRITEBACK_ENABLED", false, env);
   const advisorAiStructuredAssistEnabled = readBooleanFlag(
     "GOOGLE_ADS_ADVISOR_AI_STRUCTURED_ASSIST_ENABLED",
     false,
@@ -208,11 +209,14 @@ export function getGoogleAdsAutonomyBoundaryState(input: {
 export function getGoogleAdsWritebackCapabilityGate(env: NodeJS.ProcessEnv = process.env) {
   const { decisionEngineV2Enabled, writebackEnabled } = getGoogleAdsDecisionEngineConfig(env);
   const enabled = decisionEngineV2Enabled && writebackEnabled;
-  const reason = enabled
-    ? "Google Ads write-back is explicitly enabled."
-    : !decisionEngineV2Enabled
-      ? "Google Ads Decision Engine V2 is disabled."
-      : "Google Ads write-back is disabled. Adsecute V1 remains operator-first until write-back is verified.";
+  const recovering = ingestionRecoveryActive(env);
+  const reason = recovering
+    ? INGESTION_RECOVERY_BLOCK.message
+    : enabled
+      ? "Google Ads write-back is explicitly enabled."
+      : !decisionEngineV2Enabled
+        ? "Google Ads Decision Engine V2 is disabled."
+        : "Google Ads write-back is disabled. Adsecute V1 remains operator-first until write-back is verified.";
 
   return {
     enabled,
@@ -220,6 +224,7 @@ export function getGoogleAdsWritebackCapabilityGate(env: NodeJS.ProcessEnv = pro
     rollbackEnabled: enabled,
     clusterExecutionEnabled: enabled,
     reason,
+    ...(recovering ? { code: INGESTION_RECOVERY_BLOCK.code } : {}),
   };
 }
 

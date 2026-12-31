@@ -4,6 +4,7 @@ import { requireBusinessAccess } from "@/lib/access";
 import { rejectIfMetaOperatorDemoWrite } from "@/app/api/meta/demo-write-authority";
 import { getDb } from "@/lib/db";
 import { getDbSchemaReadiness } from "@/lib/db-schema-readiness";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 import {
   runGuardedActionPreflight,
   type ObservedTarget,
@@ -41,6 +42,11 @@ function refuse(code: DecisionBoundRefusal, status: number) {
     { error: code, message: REFUSAL_MESSAGE[code] },
     { status },
   );
+}
+
+function recoveryRefusal() {
+  const { code, message } = INGESTION_RECOVERY_BLOCK;
+  return NextResponse.json({ error: code, message }, { status: 503 });
 }
 
 /**
@@ -94,6 +100,7 @@ async function decisionBoundPreflight(
 
   const access = await requireBusinessAccess({ request, businessId, minRole: "collaborator" });
   if ("error" in access) return access.error;
+  if (ingestionRecoveryActive()) return recoveryRefusal();
 
   /*
    * Demo authority, before the receipt exists.
@@ -339,6 +346,7 @@ export async function POST(request: NextRequest) {
   // though nothing is written, so a viewer cannot probe write readiness.
   const access = await requireBusinessAccess({ request, businessId, minRole: "collaborator" });
   if ("error" in access) return access.error;
+  if (ingestionRecoveryActive()) return recoveryRefusal();
 
   /*
    * Demo authority, before the receipt exists.

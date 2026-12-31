@@ -4,10 +4,11 @@ import { META_RECOMMENDATION_ENGINE_VERSION } from "@/lib/meta/recommendations";
 import { runMetaSnapshotForAllBusinesses } from "@/lib/meta/snapshot";
 import { getActiveBusinesses } from "@/lib/sync/active-businesses";
 import { getProviderAccountAssignments } from "@/lib/provider-account-assignments";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 
 export interface MetaSnapshotJobDueResult {
   skipped: boolean;
-  reason?: "outside_slot" | "schema_not_ready" | "already_ran";
+  reason?: "outside_slot" | "schema_not_ready" | "already_ran" | typeof INGESTION_RECOVERY_BLOCK.code;
   snapshotDate: string;
   /** Which of the day's slots this call was about. */
   slot?: number;
@@ -152,6 +153,9 @@ export async function runMetaSnapshotJobIfDue(
   now = new Date(),
 ): Promise<MetaSnapshotJobDueResult> {
   const snapshotDate = snapshotDateFor(now);
+  if (ingestionRecoveryActive()) {
+    return { skipped: true, reason: INGESTION_RECOVERY_BLOCK.code, snapshotDate };
+  }
   const slot = metaSnapshotSlotFor(now);
   if (slot === null) {
     return { skipped: true, reason: "outside_slot", snapshotDate };

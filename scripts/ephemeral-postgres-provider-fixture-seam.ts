@@ -2653,6 +2653,217 @@ async function verifyShopifyRawSnapshotModel(client: Client) {
   );
 }
 
+/** Exercise the recovery posture with ingestion lanes and the previous
+ * Google writeback capability enabled. Only provider responses are simulated. */
+async function verifyIngestionRecovery(
+  client: Client,
+  shared: Awaited<ReturnType<typeof verifyGoogle>>,
+) {
+  const google = await import("@/lib/sync/google-ads-sync");
+  const meta = await import("@/lib/sync/meta-sync");
+  const shopify = await import("@/lib/shopify/commerce-sync");
+  const { createSession, attachSessionCookie } = await import("@/lib/auth");
+  const { NextRequest, NextResponse } = await import("next/server");
+  const { executeAdvisorMutation } = await import("@/lib/google-ads/advisor-mutate");
+  const { POST: advisorWrite } = await import("@/app/api/google-ads/advisor-memory/route");
+  const day = "2026-07-15";
+  const shopId = "seam-ingestion-recovery.myshopify.com";
+  const fingerprint = "seam-ingestion-recovery";
+  const keyword = {
+    campaignId: "555000111", negativeKeywords: ["synthetic recovery proof"], matchType: "EXACT" as const,
+  };
+  const resourceName = `customers/${GOOGLE_CUSTOMER_ID}/campaignCriteria/555000111~101`;
+
+  // The original Google fixture uses a reserved demo business. The real
+  // Advisor route needs an authenticated, non-demo business and selection.
+  const { rows: [owner] } = await client.query<{ owner_id: string }>(
+    "SELECT owner_id FROM businesses WHERE id=$1::uuid", [OTHER_BUSINESS_ID],
+  );
+  assert(owner, "recovery: missing fixture owner");
+  await client.query(`INSERT INTO memberships (user_id,business_id,role,status)
+    VALUES ($1::uuid,$2::uuid,'admin','active') ON CONFLICT (user_id,business_id)
+    DO UPDATE SET status='active',role='admin'`, [owner.owner_id, OTHER_BUSINESS_ID]);
+  await client.query(`UPDATE business_provider_accounts SET is_selected=FALSE,updated_at=now()
+    WHERE business_id=$1 AND provider='google'`, [OTHER_BUSINESS_ID]);
+  await client.query(`INSERT INTO business_provider_accounts
+    (business_id,provider,provider_account_ref_id,provider_account_id,position,is_selected)
+    SELECT $1,'google',id,external_account_id,0,TRUE
+      FROM provider_accounts WHERE provider='google' AND external_account_id=$2`,
+  [OTHER_BUSINESS_ID, GOOGLE_CUSTOMER_ID]);
+  await client.query(`WITH connections AS (
+    INSERT INTO provider_connections
+      (business_id,provider,status,provider_account_id,provider_account_name,connected_at)
+    VALUES ($1,'google','connected',$2,'Recovery Google fixture',now()),
+           ($1,'shopify','connected',$3,'Recovery Shopify fixture',now())
+    RETURNING id,provider
+  )
+  INSERT INTO integration_credentials (provider_connection_id,access_token,token_expires_at,scopes)
+  SELECT id,'seam-recovery-access-token',now() + interval '30 days',
+    CASE provider WHEN 'google' THEN 'https://www.googleapis.com/auth/adwords'
+                  ELSE 'read_orders,read_returns' END
+  FROM connections`, [OTHER_BUSINESS_ID, GOOGLE_CUSTOMER_ID, shopId]);
+  const session = await createSession({ userId: owner.owner_id, activeBusinessId: OTHER_BUSINESS_ID });
+  const sessionResponse = new NextResponse();
+  attachSessionCookie(sessionResponse, session.token, session.expiresAt);
+  const cookie = sessionResponse.headers.get("set-cookie")?.split(";", 1)[0];
+  assert(cookie, "recovery: unable to issue a fixture session");
+  const advisorRequest = (action: object) => advisorWrite(
+    new NextRequest("http://localhost/api/google-ads/advisor-memory", {
+      method: "POST", headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        businessId: OTHER_BUSINESS_ID, accountId: GOOGLE_CUSTOMER_ID,
+        recommendationFingerprint: fingerprint, mutateActionType: "add_negative_keyword",
+        mutatePayloadPreview: keyword, ...action,
+      }),
+    }),
+  );
+  const readAdvisorEvents = async () => (await client.query<{ status: string }>(`
+    SELECT status FROM google_ads_advisor_execution_logs
+     WHERE business_id=$1 AND recommendation_fingerprint=$2 ORDER BY status`,
+  [OTHER_BUSINESS_ID, fingerprint])).rows.map((row) => row.status);
+
+  const providerFetch = globalThis.fetch;
+  const requests: { url: string; method: string }[] = [];
+  const shopifyReads: string[] = [];
+  const googleMutations: boolean[] = [];
+  let acceptedRequests = 0;
+  let allowAdvisorControl = false;
+  globalThis.fetch = async (target, init) => {
+    const request = target instanceof Request ? target : null;
+    const method = init?.method ?? request?.method ?? "GET";
+    const attempt = { url: request?.url ?? String(target), method };
+    // Record before any validation so a caught request cannot disappear.
+    requests.push(attempt);
+    const url = new URL(attempt.url);
+    const body = typeof init?.body === "string" ? init.body : await request?.clone().text() ?? "";
+    if (url.hostname === shopId && url.pathname.endsWith("/graphql.json") && method === "POST") {
+      const query = JSON.parse(body).query;
+      if (typeof query === "string" && /^\s*query\b/.test(query)) {
+        const subject = query.includes("orders(") ? "orders" : query.includes("returns(") ? "returns" : null;
+        if (subject) {
+          acceptedRequests++;
+          shopifyReads.push(subject);
+          return Response.json({ data: { [subject]: { edges: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
+        }
+      }
+    }
+    if (url.hostname === "graph.facebook.com" && method === "GET") {
+      acceptedRequests++;
+      return providerFetch(target, init);
+    }
+    if (url.hostname === "googleads.googleapis.com" && method === "POST") {
+      if (/\/googleAds:search(?:Stream)?$/.test(url.pathname) && /^\s*SELECT\b/i.test(JSON.parse(body).query ?? "")) {
+        acceptedRequests++;
+        return providerFetch(target, init);
+      }
+      if (allowAdvisorControl && url.pathname.endsWith(`/customers/${GOOGLE_CUSTOMER_ID}/campaignCriteria:mutate`)) {
+        googleMutations.push(JSON.parse(body).validateOnly === true);
+        acceptedRequests++;
+        return Response.json({ results: [{ resourceName }] });
+      }
+    }
+    throw new Error(`recovery: unapproved fixture request: ${method} ${url.origin}${url.pathname}`);
+  };
+
+  try {
+    await shared.withEnv({
+      ...UNDER_BUDGET,
+      ADSECUTE_INGESTION_RECOVERY: "true",
+      GOOGLE_ADS_DECISION_ENGINE_V2: "true",
+      GOOGLE_ADS_WRITEBACK_ENABLED: "true",
+    }, async () => {
+      const googleRange = await google.syncGoogleAdsRange({
+        businessId: OTHER_BUSINESS_ID, startDate: day, endDate: day,
+        syncType: "incremental_recent", triggerSource: "provider_fixture_seam", scopes: ["campaign_daily"],
+      });
+      const { rowCount: googleFacts } = await client.query(`
+        SELECT 1 FROM google_ads_campaign_daily
+         WHERE business_id=$1 AND provider_account_id=$2 AND date=$3::date`,
+      [OTHER_BUSINESS_ID, GOOGLE_CUSTOMER_ID, day]);
+      assert(googleRange.succeeded === 1 && googleFacts === 1,
+        `recovery: Google account-day proof failed (successes ${googleRange.succeeded}, facts ${googleFacts})`);
+      assert(requests.some(({ url }) => /\/googleAds:search(?:Stream)?$/.test(new URL(url).pathname)), "recovery: Google did not reach GAQL");
+      const queue = await google.enqueueGoogleAdsScheduledWork(OTHER_BUSINESS_ID);
+      const { rowCount: corePartitions } = await client.query(`
+        SELECT 1 FROM google_ads_sync_partitions
+         WHERE business_id=$1 AND provider_account_id=$2 AND lane='core' AND status='queued'`,
+      [OTHER_BUSINESS_ID, GOOGLE_CUSTOMER_ID]);
+      assert(queue.queuedCore > 0 && corePartitions && corePartitions > 0, "recovery: Google scheduled core partitions were not queued");
+
+      const { rows: [partition] } = await client.query<{ id: string; lease_epoch: string }>(`
+        INSERT INTO meta_sync_partitions
+          (business_id,provider_account_id,lane,scope,partition_date,status,source,lease_owner,lease_expires_at)
+        VALUES ($1,$2,'core','account_daily',$3::date,'leased','seam',$4,now() + interval '10 minutes')
+        RETURNING id::text,lease_epoch::text`, [BUSINESS_ID, META_ACCOUNT_ID, day, META_WORKER_ID]);
+      assert(partition, "recovery: could not stage the owned Meta partition");
+      const metaBefore = await readMetaDurable(client);
+      const metaOk = await meta.processMetaLifecyclePartition({
+        partition: {
+          id: partition.id, businessId: BUSINESS_ID, providerAccountId: META_ACCOUNT_ID,
+          lane: "core", scope: "account_daily", partitionDate: day, attemptCount: 0,
+          leaseEpoch: Number(partition.lease_epoch), source: "seam",
+        },
+        workerId: META_WORKER_ID,
+      });
+      const { rows: [completed] } = await client.query<{ status: string }>(
+        "SELECT status FROM meta_sync_partitions WHERE id=$1::uuid", [partition.id],
+      );
+      const metaAfter = await readMetaDurable(client);
+      assert(metaOk && completed?.status === "succeeded" && metaAfter.rawObservations > metaBefore.rawObservations,
+        `recovery: Meta did not complete and record the owned partition (${completed?.status})`);
+      assert(requests.some(({ url, method }) => method === "GET" && new URL(url).hostname === "graph.facebook.com"),
+        "recovery: Meta did not reach the provider read transport");
+
+      const dates = { businessId: OTHER_BUSINESS_ID, startDate: day, endDate: day };
+      const orders = await shopify.syncShopifyOrdersWindow(dates);
+      const returns = await shopify.syncShopifyReturnsWindow(dates);
+      const { rows: shopifyReceipts } = await client.query<{ endpoint_name: string }>(`
+        SELECT endpoint_name FROM shopify_raw_snapshot_observations
+         WHERE business_id=$1 AND provider_account_id=$2 ORDER BY endpoint_name`, [OTHER_BUSINESS_ID, shopId]);
+      assert(orders.success && orders.pages === 1 && returns.success && returns.pages === 1 &&
+        shopifyReads.join(",") === "orders,returns" &&
+        shopifyReceipts.map((row) => row.endpoint_name).join(",") === "orders,returns",
+      "recovery: Shopify orders and returns query receipts did not persist");
+      assert(requests.length === acceptedRequests && googleMutations.length === 0,
+        "recovery: ingestion attempted an unapproved provider request");
+      console.log(`${LABEL} recovery PASS Google GAQL and scheduled core queue, Meta partition, Shopify orders and returns receipts`);
+
+      const beforeRefusals = requests.length;
+      for (const action of [
+        { executionAction: "apply_mutate" }, { executionAction: "execute_cluster" },
+        { executionAction: "rollback_mutate" }, { executionAction: "rollback_cluster" },
+        { executionAction: "rollback_batch_mutate" }, { batchExecutionAction: "apply_batch_mutate" },
+      ]) {
+        const response = await advisorRequest(action);
+        const result = await response.json();
+        assert(response.status === 403 && result.code === "ingestion_recovery_active",
+          `recovery: Google Advisor did not refuse ${JSON.stringify(action)} on recovery (${response.status}/${result.code})`);
+      }
+      const directRefusal = await executeAdvisorMutation({
+        businessId: OTHER_BUSINESS_ID, accountId: GOOGLE_CUSTOMER_ID,
+        action: { actionType: "add_negative_keyword", payload: keyword },
+      }).catch((error: unknown) => error);
+      assert(directRefusal instanceof Error && "code" in directRefusal && directRefusal.code === "ingestion_recovery_active",
+        "recovery: direct Google adapter did not refuse on recovery");
+      assert(requests.length === beforeRefusals && (await readAdvisorEvents()).length === 0,
+        "recovery: refused Advisor actions attempted transport or wrote execution events");
+      console.log(`${LABEL} recovery PASS six authenticated Advisor writeback refusals plus direct adapter, zero attempted transport and execution events`);
+
+      delete process.env.ADSECUTE_INGESTION_RECOVERY;
+      allowAdvisorControl = true;
+      const response = await advisorRequest({ executionAction: "apply_mutate" });
+      const result = await response.json();
+      assert(response.ok && result.ok && googleMutations.join(",") === "true,false",
+        `recovery: mode removal did not restore validate/apply (${response.status}/${result.error ?? "unknown"})`);
+      assert((await readAdvisorEvents()).join(",") === "applied,pending" && requests.length === acceptedRequests,
+        "recovery: mode-off control did not leave its normal Advisor execution receipt");
+      console.log(`${LABEL} recovery PASS mode removed, two expected fake Advisor validate/apply POSTs and durable applied receipt`);
+    });
+  } finally {
+    globalThis.fetch = providerFetch;
+  }
+}
+
 // ── Bootstrap ─────────────────────────────────────────────────────────────
 
 async function main() {
@@ -2755,7 +2966,7 @@ async function main() {
     await verifyHistoricalEvidenceAmplification(client, shared.stub);
     await verifyRawSnapshotModel(client);
     await verifyShopifyRawSnapshotModel(client);
-    void shared;
+    await verifyIngestionRecovery(client, shared);
 
     console.log(`${LABEL} PASS`);
   } catch (error) {

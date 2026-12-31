@@ -57,3 +57,39 @@ describe("disjoint raw-payload reusable maps",()=>{
     expect(capped.rawDatabaseBytes).toBe(164*GiB);
   });
 });
+
+describe("opt-in extended raw TOAST exact prefix",()=>{
+ const page=8192,mainPages=GiB/page,toastPages=655360;
+ const h=(kind:"main"|"toast",oid:number,heap_bytes:number,pages:number,eligible_pages:number,visible_free_bytes:number)=>({
+   kind,oid,filenode:oid+100,after_filenode:oid+100,heap_bytes,after_heap_bytes:heap_bytes,
+   page_limit:kind==="main"?524288:655360,pages,eligible_pages,visible_free_bytes
+ });
+ const good={owner_name:"shopify_raw_snapshots",owner_oid:11,toast_oid:12,after_toast_oid:12,after_owner_filenode:111,block_size:8192,
+   raw_bytes:22*GiB,database_bytes:164*GiB,heaps:[h("main",11,GiB,mainPages,0,0),h("toast",12,20*GiB,toastPages,640000,5000*MiB)]};
+ const derive=(x:Record<string,unknown>|null)=>deriveRawPayloadReusableTable(22*GiB,x,"measurement_unavailable",true,"shopify_raw_snapshots");
+ it("only permits extended TOAST policy with exact fresh identity/counts and original per-heap margin",()=>{
+   expect(derive(good)).toMatchObject({metric:"visible_map_free",reusableBytes:4999*MiB});
+   expect(deriveRawPayloadReusableTable(22*GiB,good).metric).toBe("raw_fallback");
+ });
+ it.each([
+   {...good,owner_name:"meta_raw_snapshots"},{...good,after_toast_oid:13},{...good,block_size:16384},
+   {...good,after_owner_filenode:999},{...good,heaps:[good.heaps[0]!]},
+   {...good,heaps:[good.heaps[0]!,{...good.heaps[1]!,after_filenode:999}]},
+   {...good,heaps:[good.heaps[0]!,{...good.heaps[1]!,after_heap_bytes:19*GiB}]},
+   {...good,heaps:[good.heaps[0]!,{...good.heaps[1]!,pages:655361}]},
+   {...good,heaps:[good.heaps[0]!,{...good.heaps[1]!,eligible_pages:655361}]},
+   {...good,heaps:[good.heaps[0]!,{...good.heaps[1]!,eligible_pages:1}]},
+   {...good,heaps:[{...good.heaps[0]!,page_limit:655360},good.heaps[1]!]},
+   {...good,heaps:[good.heaps[0]!,{...good.heaps[1]!,heap_bytes:65*GiB,after_heap_bytes:65*GiB}]},
+   {...good,heaps:[good.heaps[0]!,{...good.heaps[1]!,oid:11}]},
+ ])("refuses mismatched identity/range/count without partial or prefix fallback %#",bad=>{
+   expect(derive(bad)).toMatchObject({metric:"raw_fallback",reusableBytes:0,effectiveBytes:22*GiB});
+ });
+ it("uses the extended query only when explicitly selected and never retries an unproven timeout as prefix credit",async()=>{
+   const q=vi.fn().mockResolvedValueOnce([{...good,heaps:[good.heaps[0]]}]).mockRejectedValueOnce(Error("timeout"));
+   const p=await measureRawPayloadReusableSpace({query:q},{meta_raw_snapshots:22*GiB,shopify_raw_snapshots:22*GiB},true);
+   expect(q).toHaveBeenCalledTimes(2);expect(q.mock.calls[0]![0]).not.toContain("655360");expect(q.mock.calls[1]![0]).toContain("655360");
+   expect(p.meta_raw_snapshots.metric).toBe("visible_map_free");
+   expect(p.shopify_raw_snapshots).toMatchObject({metric:"raw_fallback",reusableBytes:0});
+ });
+});

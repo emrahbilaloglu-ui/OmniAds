@@ -1,3 +1,4 @@
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 import { getDb } from "@/lib/db";
 import { assertDbSchemaReady, getDbSchemaReadiness } from "@/lib/db-schema-readiness";
 import {
@@ -215,6 +216,7 @@ export async function generateGoogleAdsAdvisorSnapshot(input: {
   businessId: string;
   accountId?: string | null;
 }) {
+  if (ingestionRecoveryActive()) throw new Error(INGESTION_RECOVERY_BLOCK.code);
   const advisorDateRange = String(
     GOOGLE_ADS_ADVISOR_READY_WINDOW_DAYS
   ) as DateRange;
@@ -247,7 +249,7 @@ export async function getOrCreateGoogleAdsAdvisorSnapshot(input: {
   forceRefresh?: boolean;
 }) {
   const existing = await getLatestGoogleAdsAdvisorSnapshot(input);
-  if (existing && !input.forceRefresh && isGoogleAdsAdvisorSnapshotFresh(existing)) {
+  if (existing && (ingestionRecoveryActive() || (!input.forceRefresh && isGoogleAdsAdvisorSnapshotFresh(existing)))) {
     return existing;
   }
   return generateGoogleAdsAdvisorSnapshot(input);

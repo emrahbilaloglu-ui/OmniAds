@@ -3,6 +3,7 @@ import { GOOGLE_CONFIG } from "@/lib/oauth/google-config";
 import { resolveGoogleAccessTokenWithGeneration } from "@/lib/google-token-refresh";
 import { readProviderAccountSnapshot } from "@/lib/provider-account-snapshots";
 import { fetchWithTimeout } from "@/lib/http-fetch-with-timeout";
+import { INGESTION_RECOVERY_BLOCK, ingestionRecoveryActive } from "@/lib/sync/ingestion-recovery";
 
 type MutateHttpMethod = "POST";
 
@@ -88,6 +89,13 @@ async function loginCustomerIdCandidates(businessId: string, accountId: string) 
   return [undefined, ...Array.from(new Set(managers)).slice(0, 3)];
 }
 
+function requireWriteOutsideIngestionRecovery() {
+  if (ingestionRecoveryActive()) {
+    const { code, message } = INGESTION_RECOVERY_BLOCK;
+    throw Object.assign(new Error(message), { code });
+  }
+}
+
 async function googleAdsMutateRequest(input: {
   businessId: string;
   accountId: string;
@@ -95,6 +103,7 @@ async function googleAdsMutateRequest(input: {
   body: Record<string, unknown>;
   validateOnly?: boolean;
 }) {
+  requireWriteOutsideIngestionRecovery();
   // The lowest common boundary of every advisor writeback: apply, batch apply,
   // rollback and validate-only all arrive here, with an `accountId` taken
   // straight from the request body and the shared business credential. Without
@@ -128,6 +137,7 @@ async function googleAdsMutateRequest(input: {
       // be unchanged while the connection behind it has been replaced.
       expectedConnectionGeneration: connectionGeneration,
     });
+    requireWriteOutsideIngestionRecovery();
     const response = await fetchWithTimeout(
       url,
       {

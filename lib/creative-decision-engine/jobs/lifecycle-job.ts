@@ -24,6 +24,7 @@ import {
   JOB_NAME as CALIBRATION_JOB_NAME,
 } from "./calibration-job";
 import { getBusinessGuardFailure } from "./business-guard";
+import { LEGACY_JOB_RUN_OWNER_ADMISSION_SQL, LegacyJobOwnerAdmissionRefused } from "./legacy-job-owner-admission";
 import { ENGINE_V3_JOB_TRANSACTION_TIMEOUT_MS } from "./job-runtime";
 import {
   buildMetaCreativeDayMetricEvidenceLateralSql,
@@ -1174,39 +1175,37 @@ export function lifecycleJobAdvisoryLockKey(input: LifecycleJobInput): bigint {
 export async function runLifecycleJob(
   input: LifecycleJobInput,
 ): Promise<LifecycleJobResult> {
-  requireCreativeDayEvaluationCutoffAt(input.evaluationCutoffAt);
   const startedAt = Date.now();
-  const businessGuardFailure = await getBusinessGuardFailure(input.businessId);
-  if (businessGuardFailure?.reason === "invalid_business_id") {
+  try {
+    return await runLifecycleJobAdmitted(input);
+  } catch (error) {
+    if (!(error instanceof LegacyJobOwnerAdmissionRefused)) throw error;
     return {
       jobRunId: "",
       dependencyRunId: null,
       status: "failed",
       rowsWritten: 0,
       durationMs: Date.now() - startedAt,
-      reason: "invalid_business_id",
-      errorMessage: businessGuardFailure.message,
+      reason: "business_not_found",
+      errorMessage: error.message,
     };
   }
+}
+
+async function runLifecycleJobAdmitted(
+  input: LifecycleJobInput,
+): Promise<LifecycleJobResult> {
+  requireCreativeDayEvaluationCutoffAt(input.evaluationCutoffAt);
+  const startedAt = Date.now();
+  const businessGuardFailure = await getBusinessGuardFailure(input.businessId);
   if (businessGuardFailure) {
-    const durationMs = Date.now() - startedAt;
-    const jobRunId = await insertJobRun({
-      businessId: input.businessId,
-      asOf: input.asOf,
-      status: "failed",
-      dependencyRunId: null,
-      durationMs,
-      rowCount: 0,
-      errorMessage: businessGuardFailure.message,
-      errorJson: businessGuardFailure.errorJson,
-    });
     return {
-      jobRunId,
+      jobRunId: "",
       dependencyRunId: null,
       status: "failed",
       rowsWritten: 0,
-      durationMs,
-      reason: "business_not_found",
+      durationMs: Date.now() - startedAt,
+      reason: businessGuardFailure.reason,
       errorMessage: businessGuardFailure.message,
     };
   }
@@ -1423,11 +1422,11 @@ async function insertJobRun(input: {
       status, dependency_run_id, finished_at, duration_ms, row_count,
       error_message, error_json
     )
-    VALUES (
+    SELECT
       $1, $2::uuid, $3, $4::date, $5,
       $6, $7::uuid, CASE WHEN $6 = 'running' THEN NULL ELSE now() END,
       $8::integer, $9::integer, $10, $11::jsonb
-    )
+    ${LEGACY_JOB_RUN_OWNER_ADMISSION_SQL}
     RETURNING id
     `,
     [
@@ -1447,7 +1446,7 @@ async function insertJobRun(input: {
 
   const id = toStringOrNull(row?.id);
   if (id === null) {
-    throw new Error("Lifecycle job run insert did not return an id.");
+    throw new LegacyJobOwnerAdmissionRefused();
   }
   return id;
 }

@@ -38,8 +38,12 @@ export async function getBusinessGuardFailure(
     `
     SELECT EXISTS (
       SELECT 1
-      FROM businesses
-      WHERE id = $1::uuid
+      FROM businesses b
+      WHERE b.id = $1::uuid
+        AND NOT EXISTS (
+          SELECT 1 FROM business_deletion_jobs j
+          WHERE j.business_ref_id=b.id AND j.hidden_at IS NOT NULL
+        )
     ) AS exists
     `,
     [businessId],

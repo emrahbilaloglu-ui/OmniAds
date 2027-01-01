@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { buildMetaCoreCaptureFingerprint, type MetaCorePageEvidence } from
   "@/lib/meta/core-capture-fingerprint";
 import { createMetaFinalizationCompletenessProof } from "@/lib/meta/finalization-proof";
-import type { MetaAccountDailyRow, MetaAdDailyRow } from "@/lib/meta/warehouse-types";
+import type { MetaAccountDailyRow, MetaAdDailyRow, MetaAdSetDailyRow, MetaCampaignDailyRow } from "@/lib/meta/warehouse-types";
 import {
   createMetaAuthoritativeSliceVersion,
   createMetaAuthoritativeSourceManifest,
@@ -829,6 +829,115 @@ async function main() {
   assert(reorderedCandidate && reorderedCandidate.id !== orderedCandidate.id,
     "multi-page reordering must not reuse the previous candidate");
   assert(await readUnchangedMetaCorePublication(unchangedInput)===null,"new pending candidate must not retain an older healthy root");
+
+  // The original complete capture allows verified empty parent slices. Publish
+  // a second complete capture with one real row at every grain so each proof
+  // predicate is exercised independently on the migrated tables.
+  const completeRun = randomUUID();
+  const replayRun = randomUUID();
+  const campaignId = "campaign-d170";
+  const adSetId = "adset-d170";
+  function captureWithParents(sourceRunId: string) {
+    const row = { businessId: BUSINESS, providerAccountId: ACCOUNT, date: receiptDay,
+      accountTimezone: "UTC", accountCurrency: "USD", spend: 11, sourceRunId, sourceSnapshotId: pageOneId };
+    return buildMetaCoreCaptureFingerprint({ businessId: BUSINESS, providerAccountId: ACCOUNT,
+      day: receiptDay, sourceRunId, requestFields: "actions,spend", pages: orderedPages,
+      rowsFetchedTotal: 1,
+      accountRows: [{ ...row, accountName: "D110" } as MetaAccountDailyRow],
+      campaignRows: [{ ...row, campaignId } as MetaCampaignDailyRow],
+      adsetRows: [{ ...row, campaignId, adsetId: adSetId } as MetaAdSetDailyRow],
+      adRows: [{ ...row, campaignId, adsetId: adSetId, adId: "ad-d110", payloadJson: {} } as MetaAdDailyRow],
+    });
+  }
+  const fullManifest = await manifestFor(pageOneId, 11, captureWithParents(completeRun), completeRun);
+  assert(fullManifest?.id, "complete fact ownership manifest missing");
+  await db.query(`INSERT INTO meta_campaign_daily
+    (business_id,business_ref_id,provider_account_id,provider_account_ref_id,date,campaign_id,
+     account_currency,account_timezone,spend,source_run_id,source_snapshot_id,truth_state,validation_status)
+    VALUES ($1::text,$1::uuid,$2,$3::uuid,$4::date,$5,'USD','UTC',11,$6,$7::uuid,'finalized','passed')`,
+  [BUSINESS, ACCOUNT, ACCOUNT_REF, receiptDay, campaignId, completeRun, pageOneId]);
+  await db.query(`INSERT INTO meta_adset_daily
+    (business_id,business_ref_id,provider_account_id,provider_account_ref_id,date,campaign_id,adset_id,
+     account_currency,account_timezone,spend,source_run_id,source_snapshot_id,truth_state,validation_status)
+    VALUES ($1::text,$1::uuid,$2,$3::uuid,$4::date,$5,$6,'USD','UTC',11,$7,$8::uuid,'finalized','passed')`,
+  [BUSINESS, ACCOUNT, ACCOUNT_REF, receiptDay, campaignId, adSetId, completeRun, pageOneId]);
+  await db.query(`UPDATE meta_account_daily SET source_run_id=$4, updated_at=now()
+    WHERE business_id=$1 AND provider_account_id=$2 AND date=$3::date`,
+  [BUSINESS, ACCOUNT, receiptDay, completeRun]);
+  await db.query(`UPDATE meta_ad_daily SET source_run_id=$4, campaign_id=$5, adset_id=$6, updated_at=now()
+    WHERE business_id=$1 AND provider_account_id=$2 AND date=$3::date`,
+  [BUSINESS, ACCOUNT, receiptDay, completeRun, campaignId, adSetId]);
+
+  const fullSurfaces = ["account_daily", "campaign_daily", "adset_daily", "ad_daily"] as const;
+  const fullRoots = new Map<string, string>();
+  for (const surface of fullSurfaces) {
+    const candidate = await createMetaAuthoritativeSliceVersion({ businessId: BUSINESS,
+      providerAccountId: ACCOUNT, day: receiptDay, surface, manifestId: fullManifest.id,
+      sourceRunId: completeRun, state: "finalizing", truthState: "finalized",
+      validationStatus: "pending", status: "staging", stagedRowCount: 1, aggregatedSpend: 11 });
+    assert(candidate?.id, `complete ownership candidate missing for ${surface}`);
+    await publishMetaAuthoritativeSliceVersion({ businessId: BUSINESS, providerAccountId: ACCOUNT,
+      day: receiptDay, surface, sliceVersionId: candidate.id, publishedByRunId: completeRun,
+      publicationReason: "authoritative_finalize" });
+    fullRoots.set(surface, candidate.id);
+  }
+  const fullReplay = await manifestFor(pageOneId, 11, captureWithParents(replayRun), replayRun);
+  assert(fullReplay?.id, "complete fact ownership replay missing");
+  const fullInput = { ...unchangedInput, manifestId: fullReplay.id, sourceRunId: replayRun,
+    surfaces: fullSurfaces.map(surface => ({ surface, rowCount: 1, spend: 11 })) };
+  function identifiesOriginal(result: Awaited<ReturnType<typeof readUnchangedMetaCorePublication>>) {
+    return result?.length === 4 && result.every(slice => slice.id === fullRoots.get(slice.surface) &&
+      slice.sourceRunId === completeRun && slice.manifestId === fullManifest!.id);
+  }
+  assert(identifiesOriginal(await readUnchangedMetaCorePublication(fullInput)),
+    "valid facts at all four grains must retain their original publication");
+  assert(await readUnchangedMetaCorePublication({ ...fullInput, surfaces: [] }) === null,
+    "an empty proof surface list must refuse");
+
+  const foreignBusiness = randomUUID();
+  const foreignAccountRef = randomUUID();
+  await db.query(`INSERT INTO businesses (id, name, owner_id)
+    VALUES ($1::uuid, 'D170 foreign business', 'd1010000-0000-4000-8000-000000000003'::uuid)`, [foreignBusiness]);
+  await db.query(`INSERT INTO provider_accounts (id, provider, external_account_id, account_name, currency, timezone)
+    VALUES ($1::uuid, 'meta', 'act_d170_foreign', 'D170 foreign account', 'USD', 'UTC')`, [foreignAccountRef]);
+  const foreignRun = randomUUID();
+  const invalidFactBindings = [
+    { column: "source_run_id", original: completeRun, wrong: foreignRun, type: "text" },
+    { column: "source_snapshot_id", original: pageOneId, wrong: firstRawId, type: "uuid" },
+    { column: "business_ref_id", original: BUSINESS, wrong: foreignBusiness, type: "uuid" },
+    { column: "provider_account_ref_id", original: ACCOUNT_REF, wrong: foreignAccountRef, type: "uuid" },
+  ] as const;
+  const falseAcceptances: string[] = [];
+  for (const surface of fullSurfaces) {
+    // Identifiers come only from the fixed fixture lists above. Values are bound.
+    const selectFact = () => db.query(`SELECT to_jsonb(fact)::text AS bytes FROM meta_${surface} fact
+      WHERE business_id=$1 AND provider_account_id=$2 AND date=$3::date`, [BUSINESS, ACCOUNT, receiptDay]);
+    const originalFact = JSON.stringify(await selectFact());
+    for (const { column, original, wrong, type } of invalidFactBindings) {
+      const writeFixtureBinding = (value: string | null) => db.query(`UPDATE meta_${surface} SET ${column}=$4::${type}
+        WHERE business_id=$1 AND provider_account_id=$2 AND date=$3::date`, [BUSINESS, ACCOUNT, receiptDay, value]);
+      for (const invalid of [null, wrong]) {
+        await writeFixtureBinding(invalid);
+        if (await readUnchangedMetaCorePublication(fullInput) !== null) {
+          falseAcceptances.push(`${surface}.${column}:${invalid === null ? "missing" : "wrong"}`);
+        }
+      }
+      await writeFixtureBinding(original);
+    }
+    assert(JSON.stringify(await selectFact()) === originalFact, `${surface} fixture restore changed fact bytes`);
+    assert(identifiesOriginal(await readUnchangedMetaCorePublication(fullInput)), `${surface} restore did not recover reuse`);
+  }
+  assert(falseAcceptances.length === 0, `incomplete fact lineage was accepted: ${falseAcceptances.join(", ")}`);
+  assert(await readUnchangedMetaCorePublication({ ...fullInput, businessId: foreignBusiness }) === null,
+    "a replay manifest must not cross business boundaries");
+
+  await db.query(`UPDATE meta_authoritative_source_manifests SET business_ref_id=$2::uuid WHERE id=$1::uuid`,
+    [fullReplay.id, foreignBusiness]);
+  assert(await readUnchangedMetaCorePublication(fullInput) === null, "a foreign canonical manifest owner must refuse");
+  await db.query(`UPDATE meta_authoritative_source_manifests SET business_ref_id=$2::uuid WHERE id=$1::uuid`,
+    [fullReplay.id, BUSINESS]);
+  assert(identifiesOriginal(await readUnchangedMetaCorePublication(fullInput)), "manifest owner restore did not recover reuse");
+  console.log("[meta-d170-lineage-seam] PASS: four populated surfaces, 32 missing/wrong fact bindings, and cross-business manifest refusal");
   delete process.env.META_CORE_UNCHANGED_CAPTURE_REUSE_ENABLED;
   console.log("[meta-d101-retry-seam] PASS: scoped orphan retirement, retry reuse, fresh-request boundary, D110 manifest-bound republish");
   await resetDbClientCache();

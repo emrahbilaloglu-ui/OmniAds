@@ -1,5 +1,5 @@
 {
-  "manifestHash": "2c73de5b58245b676e96ac053f241ed26c37335097be8b2608c5430f7bc3af2c",
+  "manifestHash": "5a0061b47dcc61f1745468a92cf32bedc9baa4fd25d32b5839d3df53f39397f9",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -45,6 +45,18 @@
     {
       "path": ".github/workflows/ci.yml",
       "sha256": "0ff88574ab3b3becac0e351b6962f52dc2b471b31fc25dea5684f3e7cac81175"
+    },
+    {
+      "path": ".github/workflows/ingestion-recovery-build-review-contract.mjs",
+      "sha256": "6ee3051578952c93c2ebc4faef778238bfc3145ce0e65e7475b5488c5b0031e2"
+    },
+    {
+      "path": ".github/workflows/ingestion-recovery-build-review.yml",
+      "sha256": "3c94af6dbb8be4775b1a80dbe83855fc3992856528f8ab81d3a057e81d7948c5"
+    },
+    {
+      "path": ".github/workflows/ingestion-recovery-ghcr-preflight.test.mjs",
+      "sha256": "f209fb493b99b1e95fd63066c57313505a52a975cc9b892d84e0eb52c924f61e"
     },
     {
       "path": ".github/workflows/post-deploy-verify.yml",
@@ -1229,6 +1241,10 @@
     {
       "path": "docs/architecture/business-deletion-repair.md",
       "sha256": "972ca445e3c3d1d368cd78a5ec0320d578e862b0e33bace69bb45c4c8430167b"
+    },
+    {
+      "path": "docs/architecture/ingestion-recovery-build-review.md",
+      "sha256": "5b210c2784814fab4ccee37f3b5dbeb0991ceb81804619372caa3d0a01d2cea5"
     },
     {
       "path": "docs/architecture/meta-marketing-write-qualification-2026-12.md",

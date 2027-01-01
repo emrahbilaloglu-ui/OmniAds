@@ -1,0 +1,578 @@
+# Source review draft. The workflow builds disposable local images for one exact recovery candidate.
+name: Ingestion recovery build-only review
+on:
+  push:
+    branches:
+      - codex/ingestion-recovery-build-only-run-0d69cdb3
+permissions:
+  contents: read
+concurrency:
+  group: ingestion-recovery-build-only-0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+  cancel-in-progress: false
+jobs:
+  verify-source:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'emrahbilaloglu-ui/OmniAds' &&
+      github.ref == 'refs/heads/codex/ingestion-recovery-build-only-run-0d69cdb3' &&
+      github.event.ref == github.ref &&
+      github.sha != '' &&
+      github.event.after == github.sha &&
+      github.workflow_sha == github.sha &&
+      toJSON(github.event.deleted) == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact recovery candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Assert immutable review boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7"
+          test "$(git rev-parse HEAD^{tree})" = "9a1539468f98f03c7adcde856cf1831fd2310e97"
+          test "$(git show -s --format=%P HEAD)" = "10892d32c1c4efac6a89f1f35906bf756b9e0e84"
+          actual_diff="$(git -c core.quotePath=false diff --no-renames --no-abbrev --raw 10892d32c1c4efac6a89f1f35906bf756b9e0e84 HEAD | sha256sum | cut -d ' ' -f 1)"
+          test "$actual_diff" = "d379b664bf40624dde82051639cfb658beb4c385507548b9e112d2cc196a813a"
+          git diff --exit-code "$GITHUB_WORKFLOW_SHA" HEAD -- .github/workflows/ci.yml
+          test -z "$(git status --porcelain)"
+          printf 'source=%s tree=%s parent=%s diff=%s workflow=%s\n' \
+            '0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7' '9a1539468f98f03c7adcde856cf1831fd2310e97' \
+            '10892d32c1c4efac6a89f1f35906bf756b9e0e84' "$actual_diff" "$GITHUB_WORKFLOW_SHA"
+
+  ghcr-preflight:
+    needs: verify-source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      packages: read
+    steps:
+      - name: Read exact tags in the two existing packages
+        shell: bash
+        env:
+          GHCR_LOGIN: ${{ github.actor }}
+          GHCR_READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { createHash } from "node:crypto";
+
+          const origin = "https://ghcr.io";
+          const candidateTag = "0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7";
+          const baselineTag = "66de540dbe7623921210dfb863ef7ec539cc7986";
+          // Digests reported by both successful main publication jobs in run 53033340673.
+          const baselineDigests = {
+            "emrahbilaloglu-ui/omniads-web": "sha256:2351b63fda5cdbb04a8b9451e0ffa0f51bb266073d04643f655339ffa055c85f",
+            "emrahbilaloglu-ui/omniads-worker": "sha256:2db327e5c7f006c053a069fba0d7d5bd9d6fc3f79ffc99fd7ca48c0dfac9a557",
+          };
+          const manifestTypes = [
+            "application/vnd.oci.image.index.v1+json",
+            "application/vnd.oci.image.manifest.v1+json",
+            "application/vnd.docker.distribution.manifest.list.v2+json",
+            "application/vnd.docker.distribution.manifest.v2+json",
+          ];
+          const digestPattern = /^sha256:[a-f0-9]{64}$/;
+          const tagPattern = /^[\w][\w.-]{0,127}$/;
+          const pageSize = "100";
+
+          class Refusal extends Error {}
+          function requireEvidence(condition, code) {
+            if (!condition) throw new Refusal(code);
+          }
+          async function read(url, authorization, accept = "application/json") {
+            requireEvidence(url.origin === origin && !url.username && !url.password && !url.hash, "invalid_registry_url");
+            const response = await fetch(url, {
+              method: "GET",
+              headers: { authorization, accept },
+              redirect: "error",
+              cache: "no-store",
+              signal: AbortSignal.timeout(10000),
+            });
+            requireEvidence(![401, 403].includes(response.status), "registry_access_denied");
+            return response;
+          }
+
+          async function bytes(response) {
+            const body = Buffer.from(await response.arrayBuffer());
+            requireEvidence(body.length > 0 && body.length <= 1048576, "invalid_response_size");
+            return body;
+          }
+
+          async function pullAuthorization(packageName, basicAuth) {
+            const url = new URL("/token", origin);
+            url.search = new URLSearchParams({ service: "ghcr.io", scope: "repository:" + packageName + ":pull" });
+            const response = await read(url, basicAuth);
+            requireEvidence(response.status === 200, "token_exchange_failed");
+            const { token, access_token: accessToken } = JSON.parse(await bytes(response));
+            const value = token ?? accessToken;
+            requireEvidence(typeof value === "string" && /^[A-Za-z0-9._~+/=-]{1,8192}$/.test(value)
+              && (!token || !accessToken || token === accessToken), "invalid_pull_token");
+            return "Bearer " + value;
+          }
+
+          async function manifest(packageName, tag, authorization) {
+            const url = new URL("/v2/" + packageName + "/manifests/" + tag, origin);
+            const response = await read(url, authorization, manifestTypes.join(", "));
+            const body = await bytes(response);
+            const parsed = JSON.parse(body);
+            if (response.status === 404) {
+              requireEvidence(Array.isArray(parsed?.errors) && parsed.errors.length === 1
+                && parsed.errors[0]?.code === "MANIFEST_UNKNOWN", "ambiguous_manifest_absence");
+              return null;
+            }
+            const mediaType = response.headers.get("content-type")?.split(";")[0].trim();
+            const index = mediaType === manifestTypes[0] || mediaType === manifestTypes[2];
+            const validShape = index ? Array.isArray(parsed?.manifests) && parsed.manifests.length > 0
+              && parsed.manifests.every((entry) => digestPattern.test(entry?.digest ?? ""))
+              : digestPattern.test(parsed?.config?.digest ?? "") && Array.isArray(parsed?.layers);
+            requireEvidence(response.status === 200 && parsed?.schemaVersion === 2
+              && manifestTypes.includes(mediaType) && validShape, "invalid_manifest");
+            const digest = response.headers.get("docker-content-digest");
+            requireEvidence(digestPattern.test(digest ?? "")
+              && digest === "sha256:" + createHash("sha256").update(body).digest("hex"), "manifest_digest_mismatch");
+            return digest;
+          }
+
+          async function enumerateTags(packageName, authorization) {
+            const path = "/v2/" + packageName + "/tags/list";
+            const seen = new Set();
+            const url = new URL(path, origin);
+            url.searchParams.set("n", pageSize);
+            for (let page = 0; page < 32; page++) {
+              const response = await read(url, authorization);
+              requireEvidence(response.status === 200, "tag_listing_failed");
+              const { name, tags } = JSON.parse(await bytes(response));
+              requireEvidence(name === packageName && Array.isArray(tags) && tags.length <= Number(pageSize), "invalid_tag_page");
+              for (const tag of tags) {
+                requireEvidence(typeof tag === "string" && tagPattern.test(tag) && !seen.has(tag), "invalid_or_repeated_tag");
+                seen.add(tag);
+              }
+              const link = response.headers.get("link");
+              if (link === null && tags.length < Number(pageSize)) return seen;
+              const cursor = tags.at(-1);
+              requireEvidence(cursor, "missing_page_cursor");
+              if (link !== null) {
+                const target = /^\s*<([^<>]+)>\s*;\s*rel=(?:"next"|next)\s*$/.exec(link);
+                requireEvidence(target, "invalid_pagination");
+                const next = new URL(target[1], url);
+                requireEvidence(next.origin === origin && next.pathname === path
+                  && !next.username && !next.password && !next.hash
+                  && next.searchParams.getAll("last").length === 1 && next.searchParams.get("last") === cursor
+                  && [...next.searchParams.keys()].every((key) => key === "last" || key === "n")
+                  && (next.searchParams.getAll("n").length === 0
+                    || (next.searchParams.getAll("n").length === 1 && next.searchParams.get("n") === pageSize)),
+                "invalid_pagination");
+              }
+              // Use only the verified cursor when composing an authenticated request.
+              url.searchParams.set("last", cursor);
+            }
+            throw new Refusal("pagination_limit");
+          }
+
+          async function observePackage(packageName, expectedBaselineDigest, basicAuth) {
+            const authorization = await pullAuthorization(packageName, basicAuth);
+            const tags = await enumerateTags(packageName, authorization);
+            requireEvidence(tags.has(baselineTag), "baseline_tag_not_listed");
+            const baselineDigest = await manifest(packageName, baselineTag, authorization);
+            requireEvidence(baselineDigest === expectedBaselineDigest, "baseline_publication_mismatch");
+            const candidateDigest = await manifest(packageName, candidateTag, authorization);
+            requireEvidence(tags.has(candidateTag) === (candidateDigest !== null), "candidate_tag_observations_disagree");
+            return { packageName, baselineDigest, candidateDigest, status: candidateDigest ? "present" : "absent" };
+          }
+
+          let currentPackage = null;
+          try {
+            const login = process.env.GHCR_LOGIN;
+            const token = process.env.GHCR_READ_TOKEN;
+            requireEvidence(/^[\w-]+(?:\[bot\])?$/.test(login ?? "")
+              && /^[A-Za-z0-9._-]{1,1024}$/.test(token ?? ""), "missing_or_invalid_actions_credentials");
+            const basicAuth = "Basic " + Buffer.from(login + ":" + token).toString("base64");
+            const packages = [];
+            for (const [packageName, expectedDigest] of Object.entries(baselineDigests)) {
+              currentPackage = packageName;
+              packages.push(await observePackage(packageName, expectedDigest, basicAuth));
+            }
+            console.log(JSON.stringify({ observedAt: new Date().toISOString(), baselineTag, candidateTag, packages }));
+          } catch (error) {
+            const code = error instanceof Refusal ? error.message : "registry_request_or_response_failed";
+            console.error(JSON.stringify({ packageName: currentPackage, status: "unknown", code }));
+            process.exitCode = 1;
+          }
+          NODE
+
+  typecheck:
+    needs: verify-source
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The zero-base route and interaction graph pushes TypeScript past Node's
+    # default ~2 GB heap on a clean Linux checkout. Keep the exact same full
+    # typecheck, but give it bounded headroom below the build job's 6 GB cap.
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require exact recovery checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7"
+          test "$(git rev-parse HEAD^{tree})" = "9a1539468f98f03c7adcde856cf1831fd2310e97"
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: |
+          npx tsc --noEmit
+
+      - name: Verify every Meta body is actually mounted
+        # A body nobody routes to is a gate measuring a component no operator
+        # ever sees. The whole Meta redesign shipped once in exactly that
+        # state — the new bodies were written, the canonical routes still
+        # mounted the legacy ones, and every check passed. This is cheap and
+        # needs no database, so it runs beside the typecheck.
+        run: npm run meta:verify-mounted-bodies
+
+      - name: Verify release authority preflight
+        # The preflight refuses to pass while ZERO_BASE_UI_MODE is unset, on
+        # purpose: unset parses as `off`, and `off` routes every canonical
+        # surface back to its legacy owner, so shipping it by omission is the
+        # failure that gate exists to stop.
+        #
+        # CI is not a deployment target and this value reaches no server. The
+        # production mode lives in the host env file and is written only by
+        # `zero-base-production-rollout.yml`. `off` is declared here because it
+        # is what an unset variable already parses to, so this makes the
+        # declaration explicit without changing what CI verifies. It is scoped
+        # to this step so it cannot leak into any other job step.
+        env:
+          ZERO_BASE_UI_MODE: "off"
+        run: npm run release:authority:preflight
+
+  test-shard:
+    needs: verify-source
+    name: test-shard-${{ matrix.shard }}-of-${{ matrix.total }}
+    runs-on: ubuntu-24.04
+    # PR #272 proved that one clean Linux runner cannot complete the growing
+    # suite inside a useful bounded release gate. Split files deterministically
+    # across four runners: every test still runs exactly once and assertions
+    # remain unchanged. Four is deliberately bounded and keeps the slowest
+    # shard comfortably inside the finite job timeout.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
+        total: [4]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+          persist-credentials: false
+          # D077 proves the cumulative release inventory against its pinned
+          # pre-release base SHA. A depth-1 PR checkout cannot resolve that
+          # commit and would fail before evaluating the manifest contract.
+          fetch-depth: 0
+
+      - name: Require exact recovery checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7"
+          test "$(git rev-parse HEAD^{tree})" = "9a1539468f98f03c7adcde856cf1831fd2310e97"
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm ci
+
+      - name: Install PostgreSQL 16 for database-backed Vitest cases
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-16
+          echo "EPHEMERAL_PG_BIN_DIR=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: |
+          npm run test -- --shard=${{ matrix.shard }}/${{ matrix.total }} --exclude=scripts/audits/d080-meta-budget-edit-evidence.test.ts
+
+      - name: Creative v2 safety gate
+        if: matrix.shard == 1
+        run: |
+          npm run creative:v2:safety
+
+  d080_evidence:
+    needs: verify-source
+    name: d080-evidence-${{ matrix.group }}
+    runs-on: ubuntu-latest
+    # The frozen-evidence verifier deliberately re-hashes a large package for
+    # 372 adversarial tests. On the clean PR runner the file itself took 31m43s;
+    # leaving it in a file-sharded worker concentrated that cost in one shard
+    # and caused the 45-minute job bound to cancel unrelated tests. Four named
+    # suite ranges split the measured verification load without splitting test
+    # bodies. A collection check proves their union is all 372 tests with no
+    # overlap; every assertion still runs exactly once.
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - group: c3-c4
+            pattern: '^(?:C3\.|C4\.|ownership, schema contract and units|the frozen artifact verifies itself)'
+          - group: c5
+            pattern: '^C5(?:\.| baseline)'
+          - group: c6
+            pattern: '^C6\.'
+          - group: c7-c10
+            pattern: '^(?:C7\.|C8\.|C9\.|C10\b)'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require exact recovery checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7"
+          test "$(git rev-parse HEAD^{tree})" = "9a1539468f98f03c7adcde856cf1831fd2310e97"
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm ci
+
+      - name: D080 frozen-evidence contract
+        run: |
+          npm run test -- scripts/audits/d080-meta-budget-edit-evidence.test.ts --no-file-parallelism --maxWorkers=1 -t '${{ matrix.pattern }}'
+
+  # Preserve one stable required check and one release dependency. This job is
+  # green only when every matrix shard (including the safety gate on shard 1)
+  # and the isolated D080 contract are green; `always()` ensures a failed or
+  # cancelled prerequisite cannot turn into a silently skipped release gate.
+  test:
+    if: always()
+    needs:
+      - test-shard
+      - d080_evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every test shard
+        env:
+          TEST_SHARD_RESULT: ${{ needs.test-shard.result }}
+          D080_EVIDENCE_RESULT: ${{ needs.d080_evidence.result }}
+        run: |
+          if [[ "${TEST_SHARD_RESULT}" != "success" ]]; then
+            echo "One or more test shards did not succeed: ${TEST_SHARD_RESULT}"
+            exit 1
+          fi
+          if [[ "${D080_EVIDENCE_RESULT}" != "success" ]]; then
+            echo "D080 evidence contract did not succeed: ${D080_EVIDENCE_RESULT}"
+            exit 1
+          fi
+
+  database-seams:
+    needs: verify-source
+    runs-on: ubuntu-24.04
+    # Raised with the DR restore, grant-race and context-access seams: each
+    # starts its own PostgreSQL and the DR one migrates two databases.
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+          persist-credentials: false
+          # fetch-depth: 0 — the schema upgrade seam reads the pre-change
+          # commit's migrations to validate that its rewind describes a schema
+          # production actually had.
+          fetch-depth: 0
+
+      - name: Require exact recovery checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7"
+          test "$(git rev-parse HEAD^{tree})" = "9a1539468f98f03c7adcde856cf1831fd2310e97"
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm ci
+
+      - name: Install PostgreSQL
+        run: |
+          sudo apt-get update
+          # Use the same PostgreSQL major as production and the local seam.
+          sudo apt-get install --yes postgresql-16
+          echo "EPHEMERAL_PG_BIN_DIR=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
+
+      # ONE canonical sequence, shared with `npm run verify:pre-push`.
+      #
+      # This job used to spell every seam out inline. The local habit was to run
+      # "the relevant ones", the two lists drifted, and the drift only showed up
+      # as a failed push: a guard that passed locally was never re-run on the
+      # final tree, and CI ran a different set in a different order. Both sides
+      # now execute scripts/verify-database-seams.sh, so there is nothing left
+      # to keep in sync. The script echoes each stage, so the log still reads
+      # step by step.
+      - name: Database seams (canonical sequence)
+        run: bash scripts/verify-database-seams.sh
+  build:
+    needs: verify-source
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require exact recovery checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7"
+          test "$(git rev-parse HEAD^{tree})" = "9a1539468f98f03c7adcde856cf1831fd2310e97"
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        # `next build` holds the webpack graph and runs TypeScript in the same
+        # process, and together they exceed the runner's default ~2GB heap:
+        # the compile succeeds and the type-check phase then dies with
+        # "Ineffective mark-compacts near heap limit". The standalone typecheck
+        # uses its own 4GB cap; webpack still needs the Dockerfile-matched 6GB.
+        #
+        # Matched to the Dockerfile's allocation on purpose. A gate that passes
+        # with more headroom than the image it is meant to vouch for is not a
+        # gate -- CI would go green while the deploy build OOMs.
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          npm run build
+
+
+
+  owned-raw-toast-proof:
+    needs: verify-source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact checkout readback
+        run: |
+          test "$(git rev-parse HEAD)" = "0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7"
+          test "$(git rev-parse HEAD^{tree})" = "9a1539468f98f03c7adcde856cf1831fd2310e97"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Install PostgreSQL 16
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-16
+      - name: Run explicit opt-in disposable owned PG16 proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          pg=/usr/lib/postgresql/16/bin
+          cluster="$(mktemp -d)"
+          trap '"$pg/pg_ctl" -D "$cluster/data" -m immediate stop || true; rm -rf -- "$cluster"' EXIT
+          "$pg/initdb" -D "$cluster/data" -A trust
+          "$pg/pg_ctl" -D "$cluster/data" -l "$cluster/server.log" -o "-p 25432 -h 127.0.0.1 -k $cluster" -w start
+          "$pg/createdb" -h 127.0.0.1 -p 25432 adsecute_capacity_reuse
+          ADSECUTE_CAPACITY_REUSE_OWNED_PG=1 DATABASE_URL="postgresql://$(id -un)@127.0.0.1:25432/adsecute_capacity_reuse" \
+            npm run test -- lib/sync/db-growth-fence.test.ts lib/sync/raw-payload-reusable-space.test.ts
+
+  build-local-images:
+    needs: [verify-source, typecheck, test, database-seams, build, owned-raw-toast-proof]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [web-runner, worker-runner]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact checkout readback
+        run: |
+          test "$(git rev-parse HEAD)" = "0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7"
+          test "$(git rev-parse HEAD^{tree})" = "9a1539468f98f03c7adcde856cf1831fd2310e97"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build local exact image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+          DOCKER_BUILD_SUMMARY: "false"
+        with:
+          context: .
+          file: ./Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: false
+          load: true
+          provenance: false
+          sbom: false
+          build-args: |
+            APP_BUILD_ID=0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+          tags: local/ingestion-recovery:${{ matrix.target }}-0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+      - name: Verify local image role and revision
+        shell: bash
+        env:
+          IMAGE_TAG: local/ingestion-recovery:${{ matrix.target }}-0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7
+          EXPECTED_ROLE: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          image_id="$(docker image inspect "$IMAGE_TAG" --format '{{.Id}}')"
+          if [[ ! "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo 'Local Docker image ID is missing or malformed.' >&2
+            exit 1
+          fi
+          test "$(docker image inspect "$IMAGE_TAG" --format '{{.Os}}/{{.Architecture}}')" = 'linux/amd64'
+          test "$(docker image inspect "$IMAGE_TAG" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7"
+          test "$(docker image inspect "$IMAGE_TAG" --format '{{ index .Config.Labels "com.adsecute.release.role" }}')" = "$EXPECTED_ROLE"
+          image_env="$(docker image inspect "$IMAGE_TAG" --format '{{range .Config.Env}}{{println .}}{{end}}')"
+          grep -Fxq 'APP_BUILD_ID=0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7' <<< "$image_env"
+          grep -Fxq 'ADSECUTE_IMAGE_BUILD_ID=0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7' <<< "$image_env"
+          printf 'local_image_id=%s target=%s source=%s\n' "$image_id" "$EXPECTED_ROLE" "0d69cdb3e802d9c0ee7248ac35d58db3cf380ce7"

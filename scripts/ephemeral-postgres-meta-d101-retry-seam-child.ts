@@ -794,8 +794,10 @@ async function main() {
   const originalRows = await immutableRead();
   const originalBytes = JSON.stringify(originalRows);
   const originalAdTime = JSON.parse(String(originalRows.find(row=>row.kind==="ad")?.bytes)).updated_at;
-  process.env.META_CORE_UNCHANGED_CAPTURE_REUSE_ENABLED="false";
+  delete process.env.META_CORE_UNCHANGED_CAPTURE_REUSE_ENABLED;
   assert(await readUnchangedMetaCorePublication(unchangedInput)===null,"reuse must default off");
+  process.env.META_CORE_UNCHANGED_CAPTURE_REUSE_ENABLED="false";
+  assert(await readUnchangedMetaCorePublication(unchangedInput)===null,"explicitly disabled reuse must refuse");
   process.env.META_CORE_UNCHANGED_CAPTURE_REUSE_ENABLED="true";
   const retained = await readUnchangedMetaCorePublication(unchangedInput);
   assert(retained?.length===4 && retained.every(s=>s.sourceRunId===receiptRunId && s.manifestId===orderedManifest.id),
@@ -931,13 +933,146 @@ async function main() {
   assert(await readUnchangedMetaCorePublication({ ...fullInput, businessId: foreignBusiness }) === null,
     "a replay manifest must not cross business boundaries");
 
-  await db.query(`UPDATE meta_authoritative_source_manifests SET business_ref_id=$2::uuid WHERE id=$1::uuid`,
-    [fullReplay.id, foreignBusiness]);
-  assert(await readUnchangedMetaCorePublication(fullInput) === null, "a foreign canonical manifest owner must refuse");
-  await db.query(`UPDATE meta_authoritative_source_manifests SET business_ref_id=$2::uuid WHERE id=$1::uuid`,
-    [fullReplay.id, BUSINESS]);
-  assert(identifiesOriginal(await readUnchangedMetaCorePublication(fullInput)), "manifest owner restore did not recover reuse");
-  console.log("[meta-d170-lineage-seam] PASS: four populated surfaces, 32 missing/wrong fact bindings, and cross-business manifest refusal");
+  const pointers = "meta_authoritative_publication_pointers";
+  const candidates = "meta_authoritative_slice_versions";
+  const manifests = "meta_authoritative_source_manifests";
+  const pointerRows = await db.query<{id: string; surface: string}>(`SELECT id::text, surface
+    FROM meta_authoritative_publication_pointers
+    WHERE business_id=$1 AND provider_account_id=$2 AND day=$3::date ORDER BY surface`,
+  [BUSINESS, ACCOUNT, receiptDay]);
+  const pointerIds = new Map(pointerRows.map(row => [row.surface, row.id]));
+  assert(pointerIds.size === 4, "complete ownership pointer fixture missing");
+  const rootRows = [
+    { table: pointers, ids: [...pointerIds.values()] },
+    { table: candidates, ids: [...fullRoots.values()] },
+    { table: manifests, ids: [fullManifest.id, fullReplay.id] },
+  ] as const;
+  // The earlier fixture creates candidates in different orders per grain.
+  // Equal latest versions leave grain identity, rather than a newer-candidate
+  // check, to reject a later pointer that references an earlier grain.
+  await db.query(`UPDATE meta_authoritative_slice_versions SET candidate_version=(
+    SELECT MAX(candidate_version)+1 FROM meta_authoritative_slice_versions
+    WHERE business_id=$2 AND provider_account_id=$3 AND day=$4::date
+  ) WHERE id=ANY($1::uuid[])`, [rootRows[1].ids, BUSINESS, ACCOUNT, receiptDay]);
+  const factRows: Array<{table: `meta_${typeof fullSurfaces[number]}`; ids: string[]}> = [];
+  for (const surface of fullSurfaces) {
+    const table = `meta_${surface}` as const;
+    const rows = await db.query<{id: string}>(`SELECT id::text FROM ${table}
+      WHERE business_id=$1 AND provider_account_id=$2 AND date=$3::date`, [BUSINESS, ACCOUNT, receiptDay]);
+    assert(rows.length === 1, `${surface} fixture cardinality changed`);
+    factRows.push({ table, ids: [rows[0]!.id] });
+  }
+  const ownedRows = [...rootRows, ...factRows];
+  type OwnedRows = { table: typeof ownedRows[number]["table"]; ids: readonly string[] };
+  const columnTypes = {
+    business_ref_id: "uuid", provider_account_ref_id: "uuid", manifest_id: "uuid",
+    active_slice_version_id: "uuid", source_run_id: "text", published_by_run_id: "text",
+    run_id: "text", business_id: "text", provider_account_id: "text",
+    day: "date",
+  } as const;
+  type BindingChange = OwnedRows & { column: keyof typeof columnTypes; original: string; next: string | null };
+  const writeBinding = (change: BindingChange, value: string | null) => db.query(`UPDATE ${change.table}
+    SET ${change.column}=$2::${columnTypes[change.column]} WHERE id=ANY($1::uuid[])`, [change.ids, value]);
+  const snapshot = async (withTransactionId = false) => JSON.stringify(await Promise.all(ownedRows.map(target =>
+    db.query(`SELECT to_jsonb(entry)::text AS bytes${withTransactionId ? ", xmin::text AS xmin" : ""}
+      FROM ${target.table} entry WHERE id=ANY($1::uuid[]) ORDER BY id`, [target.ids]))));
+  const originalPublication = await snapshot();
+  const noWriteBaseline = await snapshot(true);
+  assert(identifiesOriginal(await readUnchangedMetaCorePublication(fullInput)), "complete replay lost its publication");
+  assert(await snapshot(true) === noWriteBaseline, "eligible replay rewrote a publication or fact tuple");
+
+  let publicationCases = 0;
+  const rejectedPublicationFailures: string[] = [];
+  async function refusesPublication(name: string, ...changes: BindingChange[]) {
+    const applied: BindingChange[] = [];
+    try {
+      for (const change of changes) {
+        await writeBinding(change, change.next);
+        applied.push(change);
+      }
+      publicationCases++;
+      if (await readUnchangedMetaCorePublication(fullInput) !== null) rejectedPublicationFailures.push(name);
+    } finally {
+      for (const change of applied.reverse()) await writeBinding(change, change.original);
+    }
+  }
+  const otherProvider = randomUUID();
+  await db.query(`INSERT INTO provider_accounts (id, provider, external_account_id, account_name, currency, timezone)
+    VALUES ($1::uuid, 'google_ads', $2, 'D170 other provider', 'USD', 'UTC')`, [otherProvider, ACCOUNT]);
+  // Keep the cloned manifest individually valid. Only its identity differs
+  // from the original shared by the other three surfaces.
+  const clonedManifest = randomUUID();
+  await db.query(`INSERT INTO meta_authoritative_source_manifests
+    SELECT (jsonb_populate_record(NULL::meta_authoritative_source_manifests,
+      to_jsonb(manifest) || jsonb_build_object('id', $1::uuid))).*
+    FROM meta_authoritative_source_manifests manifest WHERE id=$2::uuid`, [clonedManifest, fullManifest.id]);
+  for (const surface of fullSurfaces) {
+    const pointer = { table: pointers, ids: [pointerIds.get(surface)!] } as const;
+    const candidate = { table: candidates, ids: [fullRoots.get(surface)!] } as const;
+    const otherRoot = fullRoots.get(surface === "ad_daily" ? "account_daily" : "ad_daily")!;
+    await refusesPublication(`${surface} pointer to wrong grain`,
+      { ...pointer, column: "active_slice_version_id", original: candidate.ids[0], next: otherRoot });
+    for (const { target, column } of [{target: pointer, column: "published_by_run_id"},
+      {target: candidate, column: "source_run_id"}] as const) {
+      for (const next of [null, foreignRun]) await refusesPublication(`${surface} ${column} ${next === null ? "NULL" : "wrong"}`,
+        { ...target, column, original: completeRun, next });
+    }
+    await refusesPublication(`${surface} missing candidate manifest`,
+      { ...candidate, column: "manifest_id", original: fullManifest.id, next: null });
+    await refusesPublication(`${surface} candidate manifest from wrong run`,
+      { ...candidate, column: "manifest_id", original: fullManifest.id, next: fullReplay.id });
+    await refusesPublication(`${surface} candidate from separate otherwise identical original manifest`,
+      { ...candidate, column: "manifest_id", original: fullManifest.id, next: clonedManifest });
+  }
+  const publicationOwners = [...pointerRows.map(row => ({ table: pointers, ids: [row.id], label: `pointer ${row.surface}` } as const)),
+    ...[...fullRoots].map(([surface, id]) => ({ table: candidates, ids: [id], label: `candidate ${surface}` } as const)),
+    { table: manifests, ids: [fullManifest.id], label: "original manifest" } as const,
+    { table: manifests, ids: [fullReplay.id], label: "replay manifest" } as const];
+  for (const { label, ...target } of publicationOwners) {
+    for (const { column, original, wrong } of [
+      { column: "business_ref_id", original: BUSINESS, wrong: foreignBusiness },
+      { column: "provider_account_ref_id", original: ACCOUNT_REF, wrong: foreignAccountRef },
+    ] as const) {
+      for (const next of [null, wrong]) await refusesPublication(`${label} ${column} ${next === null ? "NULL" : "wrong"}`,
+        { ...target, column, original, next });
+    }
+  }
+  for (const { label, column, original, next } of [
+    { label: "coordinated wrong canonical business", column: "business_ref_id", original: BUSINESS, next: foreignBusiness },
+    { label: "coordinated wrong external account", column: "provider_account_ref_id", original: ACCOUNT_REF, next: foreignAccountRef },
+    { label: "coordinated wrong provider with matching external account", column: "provider_account_ref_id", original: ACCOUNT_REF, next: otherProvider },
+  ] as const) {
+    await refusesPublication(label, ...ownedRows.map(target => ({ ...target, column, original, next })));
+  }
+  for (const [id, original] of [[fullManifest.id, completeRun], [fullReplay.id, replayRun]] as const) {
+    for (const next of [null, foreignRun]) await refusesPublication(`manifest row run ${original === completeRun ? "original" : "replay"} ${next === null ? "NULL" : "wrong"}`,
+      { table: manifests, ids: [id], column: "run_id", original, next });
+  }
+  await refusesPublication("coordinated wrong old pointer, candidate and facts run",
+    { ...rootRows[0], column: "published_by_run_id", original: completeRun, next: foreignRun },
+    { ...rootRows[1], column: "source_run_id", original: completeRun, next: foreignRun },
+    ...factRows.map(target => ({ ...target, column: "source_run_id" as const, original: completeRun, next: foreignRun })));
+  for (const { label, ...target } of publicationOwners) {
+    for (const { column, original, next } of [
+      { column: "business_id", original: BUSINESS, next: foreignBusiness },
+      { column: "provider_account_id", original: ACCOUNT, next: "act_d170_foreign" },
+      { column: "day", original: receiptDay, next: "2026-09-19" },
+    ] as const) {
+      await refusesPublication(`${label} ${column} wrong text scope`, { ...target, column, original, next });
+    }
+  }
+  for (const { column, original, next } of [
+    { column: "business_id", original: BUSINESS, next: foreignBusiness },
+    { column: "provider_account_id", original: ACCOUNT, next: "act_d170_foreign" },
+    { column: "day", original: receiptDay, next: "2026-09-19" },
+  ] as const) {
+    await refusesPublication(`both manifests sharing wrong ${column} text scope`,
+      { ...rootRows[2], column, original, next });
+  }
+  assert(rejectedPublicationFailures.length === 0, `invalid publication lineage was accepted: ${rejectedPublicationFailures.join(", ")}`);
+  assert(await snapshot() === originalPublication, "regression controls changed publication or fact bytes");
+  assert(identifiesOriginal(await readUnchangedMetaCorePublication(fullInput)), "publication controls did not restore reuse");
+  console.log(`[meta-d170-lineage-seam] PASS: four populated surfaces, 32 invalid fact bindings and ${publicationCases} invalid publication chains`);
   delete process.env.META_CORE_UNCHANGED_CAPTURE_REUSE_ENABLED;
   console.log("[meta-d101-retry-seam] PASS: scoped orphan retirement, retry reuse, fresh-request boundary, D110 manifest-bound republish");
   await resetDbClientCache();

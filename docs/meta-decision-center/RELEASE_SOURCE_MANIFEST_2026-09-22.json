@@ -1,5 +1,5 @@
 {
-  "manifestHash": "2c73de5b58245b676e96ac053f241ed26c37335097be8b2608c5430f7bc3af2c",
+  "manifestHash": "0634a6109fd7fff2477a487e0e31f6a07ec16e9585f84d1d41be8b1f7be5737e",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -49,6 +49,10 @@
     {
       "path": ".github/workflows/post-deploy-verify.yml",
       "sha256": "86b6fe49187a76075ccee211e67b6d341c1fa04c3e9f8dc55c0e3ae28ead07ca"
+    },
+    {
+      "path": ".github/workflows/worker-linux-qualification.yml",
+      "sha256": "022bdce7b004654ba0ffb3e3b6dbf7ca6ec596ae036acec62ac1a9aa0ff93837"
     },
     {
       "path": ".gitignore",
@@ -1341,6 +1345,10 @@
     {
       "path": "docs/architecture/sync-cron-call-lifecycle.md",
       "sha256": "4783096823d96d665c4f0f793161d0854237d985e3c753198918f928a14126ef"
+    },
+    {
+      "path": "docs/architecture/worker-linux-qualification.md",
+      "sha256": "0c0d27af2ddc6c818600e43cf974748ac0740070285bac1aeaefab8b92a11720"
     },
     {
       "path": "docs/audits/D075_STATE_HISTORY_CONSUMER_SWEEP_2026-08-30.md",
@@ -4757,6 +4765,14 @@
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",
       "sha256": "f7bd319b3f90822cb2d1b3f88904c9e7db663c2dd2d0bacb67810ee50cb0df60"
+    },
+    {
+      "path": "scripts/ops/test_worker_linux_qualification.py",
+      "sha256": "174a8196817692fd56cfe343a51c5079d867c5d39d2fb457348e0e55bef6190b"
+    },
+    {
+      "path": "scripts/ops/worker_linux_qualification.py",
+      "sha256": "924e384be81cf4c0d22ec9e1e00332cbb739f2d1ebb554c3f0a7256619e8c80c"
     },
     {
       "path": "scripts/raw-payload-reader-guard.test.ts",

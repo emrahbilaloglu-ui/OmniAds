@@ -358,8 +358,8 @@
     },
     {
       "path": "lib/meta/warehouse.ts",
-      "sha256": "48d07f37d564081fda7235e68f925d1c38ff58d3b8c0278fe089048e164bbe25",
-      "bytes": 543015
+      "sha256": "73dc57f41b320945b1420d65e9859b0beb35fe78e75116bfbfe39e571763f1c6",
+      "bytes": 545022
     },
     {
       "path": "lib/migration-verification.ts",
@@ -877,5 +877,5 @@
       "bytes": 4644
     }
   ],
-  "sourceInventorySha256": "6a8065ff8bdaee3bad8ef15d2a6b2cccfc11689cca85ca5747f8a062f420d858"
+  "sourceInventorySha256": "803168953fdc35c151c4848a8aa4091e43fae5a1190289022fb61ab8e5cded51"
 }

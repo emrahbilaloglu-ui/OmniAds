@@ -1,6 +1,6 @@
 {
   "contract": "raw-payload-reader-ledger.v1",
-  "review": "D178: physical owner decoder only. Original identity, query scope, clocks, metric parsing and provider authority remain unchanged. SELECT-star candidates in replay are resolved at their final payload projection; metadata-only queries confer no payload-read authority. New literal readers or changed bytes require review. Dynamic writer/decoder SQL is separately closed in raw-payload-storage and raw-payload-compaction. D180 changes only exact daily fact coverage aggregation in warehouse.ts; all five original raw payload decoders, scope, identity and clocks remain unchanged. D181 uses exact point-day metadata witnesses for breakdown coverage, preserving original unlinked fetched raw identity/account/window conditions and all five payload decoders. D182 changes only the lease-local JIT scope around unchanged daily coverage SQL in warehouse.ts. All five raw payload decoder queries, input bindings, original bytes and writer/admission behavior are unchanged. Shopify archive TOAST reuse changes only the existing entity archive update assignment for exact matching payload hash and deterministic JSONB text bytes; changed payloads and provenance updates follow the unchanged guard and assignments. Original raw payload readers, scope, hashes and clocks are unchanged.",
+  "review": "D178: physical owner decoder only. Original identity, query scope, clocks, metric parsing and provider authority remain unchanged. SELECT-star candidates in replay are resolved at their final payload projection; metadata-only queries confer no payload-read authority. New literal readers or changed bytes require review. Dynamic writer/decoder SQL is separately closed in raw-payload-storage and raw-payload-compaction. D180 changes only exact daily fact coverage aggregation in warehouse.ts; all five original raw payload decoders, scope, identity and clocks remain unchanged. D181 uses exact point-day metadata witnesses for breakdown coverage, preserving original unlinked fetched raw identity/account/window conditions and all five payload decoders. D182 changes only the lease-local JIT scope around unchanged daily coverage SQL in warehouse.ts. All five raw payload decoder queries, input bindings, original bytes and writer/admission behavior are unchanged. Shopify archive TOAST reuse changes only the existing entity archive update assignment for exact matching payload hash and deterministic JSONB text bytes; changed payloads and provenance updates follow the unchanged guard and assignments. Original raw payload readers, scope, hashes and clocks are unchanged. D170 finalized publication reuse now requires positive source lineage and canonical ownership across all four fact grains. The raw payload decoder queries and their count remain unchanged.",
   "entries": [
     {
       "path": "lib/meta/ad-day-provider-zero-receipt.ts",
@@ -19,7 +19,7 @@
     },
     {
       "path": "lib/meta/warehouse.ts",
-      "sha256": "48d07f37d564081fda7235e68f925d1c38ff58d3b8c0278fe089048e164bbe25",
+      "sha256": "73dc57f41b320945b1420d65e9859b0beb35fe78e75116bfbfe39e571763f1c6",
       "readers": 5
     },
     {

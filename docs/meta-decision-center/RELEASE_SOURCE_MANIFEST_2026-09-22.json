@@ -1,5 +1,5 @@
 {
-  "manifestHash": "2c73de5b58245b676e96ac053f241ed26c37335097be8b2608c5430f7bc3af2c",
+  "manifestHash": "143924b93bb6c19b2fa884808d20bd2403681549f3d2e6b30916b8782d8ba43a",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1336,7 +1336,7 @@
     },
     {
       "path": "docs/architecture/raw-payload-reader-ledger.json",
-      "sha256": "b51d69ebef60a7ed19bdb8c736f3afbe41f2b1502d7a870672000ea481525d96"
+      "sha256": "d8bbd5c7bf049fa630c687eca13c3959882ff2140a03df033ea183b5a3378d9b"
     },
     {
       "path": "docs/architecture/sync-cron-call-lifecycle.md",
@@ -3368,7 +3368,7 @@
     },
     {
       "path": "lib/meta/warehouse.ts",
-      "sha256": "48d07f37d564081fda7235e68f925d1c38ff58d3b8c0278fe089048e164bbe25"
+      "sha256": "73dc57f41b320945b1420d65e9859b0beb35fe78e75116bfbfe39e571763f1c6"
     },
     {
       "path": "lib/meta/write-safety-contract.test.ts",
@@ -4164,7 +4164,7 @@
     },
     {
       "path": "scripts/ephemeral-postgres-meta-d101-retry-seam-child.ts",
-      "sha256": "13401ee2bb8405ed7cea78c35ca9eddf879fa73123aba245e34ccd3ba31c2042"
+      "sha256": "e801b6c019a23b8f0b815adc13d30a0e205280e6a63d757cadbd20467c107561"
     },
     {
       "path": "scripts/ephemeral-postgres-meta-historical-slice-repair-seam-child.ts",
@@ -4524,7 +4524,7 @@
     },
     {
       "path": "scripts/native-cold-lifecycle/source-inventory.json",
-      "sha256": "b574ee3b07d3a8c9599dffa4a7cd0385769bfeaab0f3bf0e0018cb7bc0e124b4"
+      "sha256": "487cdf68f9336ee6eb804e6b930e516baa5913e1705a1efb8a71324563c86f43"
     },
     {
       "path": "scripts/native-cold-lifecycle/types.ts",
@@ -4752,7 +4752,7 @@
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.py",
-      "sha256": "da0fbd27c8cd05e511e97db0ca34ab59dab7262d92c483c79744aa0e99f249a4"
+      "sha256": "159d37ee5c8268fc270dc7ff1f2d9c440b8549cfcaf21b9df166d5f9cf507de3"
     },
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",

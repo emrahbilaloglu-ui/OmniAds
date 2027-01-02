@@ -2039,6 +2039,23 @@ async function getEquivalentPublishedMetaAuthoritativeSliceVersion(input: {
       AND candidate.published_at <= pointer.published_at
       AND new_manifest.completed_at >= old_manifest.completed_at
       AND new_manifest.completed_at IS NOT NULL
+      -- A later observation may retain a publication only when the canonical
+      -- owner and physical Meta account agree across every publication root.
+      AND (NOT ${input.preservePublishedSource === true}::boolean OR (
+        pointer.business_ref_id::text = pointer.business_id
+        AND candidate.business_ref_id = pointer.business_ref_id
+        AND old_manifest.business_ref_id = pointer.business_ref_id
+        AND new_manifest.business_ref_id = pointer.business_ref_id
+        AND candidate.provider_account_ref_id = pointer.provider_account_ref_id
+        AND old_manifest.provider_account_ref_id = pointer.provider_account_ref_id
+        AND new_manifest.provider_account_ref_id = pointer.provider_account_ref_id
+        AND EXISTS (
+          SELECT 1 FROM provider_accounts account
+          WHERE account.id = pointer.provider_account_ref_id
+            AND account.provider = 'meta'
+            AND account.external_account_id = pointer.provider_account_id
+        )
+      ))
       AND candidate.staged_row_count = CASE pointer.surface
         WHEN 'account_daily' THEN (SELECT COUNT(*) FROM meta_account_daily account
           WHERE account.business_id = pointer.business_id
@@ -2057,18 +2074,22 @@ async function getEquivalentPublishedMetaAuthoritativeSliceVersion(input: {
             AND ad.provider_account_id = pointer.provider_account_id
             AND ad.date = pointer.day)
         ELSE NULL END
+      -- A missing lineage value is a failed proof, just like a different value.
       AND NOT EXISTS (
         SELECT 1 FROM meta_account_daily account
         WHERE pointer.surface = 'account_daily'
           AND account.business_id = pointer.business_id
           AND account.provider_account_id = pointer.provider_account_id
           AND account.date = pointer.day
-          AND NOT (account.source_run_id = pointer.published_by_run_id
+          AND (account.source_run_id = pointer.published_by_run_id
             AND account.source_snapshot_id::text = old_manifest.raw_snapshot_watermark
+            AND (NOT ${input.preservePublishedSource === true}::boolean OR (
+              account.business_ref_id = pointer.business_ref_id
+              AND account.provider_account_ref_id = pointer.provider_account_ref_id))
             AND account.truth_state = 'finalized'
             AND account.validation_status = 'passed'
             AND account.created_at <= pointer.published_at
-            AND account.updated_at <= pointer.published_at)
+            AND account.updated_at <= pointer.published_at) IS NOT TRUE
       )
       AND NOT EXISTS (
         SELECT 1 FROM meta_campaign_daily campaign
@@ -2076,12 +2097,15 @@ async function getEquivalentPublishedMetaAuthoritativeSliceVersion(input: {
           AND campaign.business_id = pointer.business_id
           AND campaign.provider_account_id = pointer.provider_account_id
           AND campaign.date = pointer.day
-          AND NOT (campaign.source_run_id = pointer.published_by_run_id
+          AND (campaign.source_run_id = pointer.published_by_run_id
             AND campaign.source_snapshot_id::text = old_manifest.raw_snapshot_watermark
+            AND (NOT ${input.preservePublishedSource === true}::boolean OR (
+              campaign.business_ref_id = pointer.business_ref_id
+              AND campaign.provider_account_ref_id = pointer.provider_account_ref_id))
             AND campaign.truth_state = 'finalized'
             AND campaign.validation_status = 'passed'
             AND campaign.created_at <= pointer.published_at
-            AND campaign.updated_at <= pointer.published_at)
+            AND campaign.updated_at <= pointer.published_at) IS NOT TRUE
       )
       AND NOT EXISTS (
         SELECT 1 FROM meta_adset_daily adset
@@ -2089,12 +2113,15 @@ async function getEquivalentPublishedMetaAuthoritativeSliceVersion(input: {
           AND adset.business_id = pointer.business_id
           AND adset.provider_account_id = pointer.provider_account_id
           AND adset.date = pointer.day
-          AND NOT (adset.source_run_id = pointer.published_by_run_id
+          AND (adset.source_run_id = pointer.published_by_run_id
             AND adset.source_snapshot_id::text = old_manifest.raw_snapshot_watermark
+            AND (NOT ${input.preservePublishedSource === true}::boolean OR (
+              adset.business_ref_id = pointer.business_ref_id
+              AND adset.provider_account_ref_id = pointer.provider_account_ref_id))
             AND adset.truth_state = 'finalized'
             AND adset.validation_status = 'passed'
             AND adset.created_at <= pointer.published_at
-            AND adset.updated_at <= pointer.published_at)
+            AND adset.updated_at <= pointer.published_at) IS NOT TRUE
       )
       AND NOT EXISTS (
         SELECT 1 FROM meta_ad_daily ad
@@ -2102,16 +2129,19 @@ async function getEquivalentPublishedMetaAuthoritativeSliceVersion(input: {
           AND ad.business_id = pointer.business_id
           AND ad.provider_account_id = pointer.provider_account_id
           AND ad.date = pointer.day
-          AND NOT (ad.source_run_id = pointer.published_by_run_id
+          AND (ad.source_run_id = pointer.published_by_run_id
             AND EXISTS (
               SELECT 1
               FROM jsonb_array_elements(old_manifest.meta_json->'coreCapture'->'pages') page
               WHERE page->>'snapshotId' = ad.source_snapshot_id::text
             )
+            AND (NOT ${input.preservePublishedSource === true}::boolean OR (
+              ad.business_ref_id = pointer.business_ref_id
+              AND ad.provider_account_ref_id = pointer.provider_account_ref_id))
             AND ad.truth_state = 'finalized' AND ad.validation_status = 'passed'
             AND ad.finalized_at IS NOT NULL
             AND ad.created_at <= pointer.published_at
-            AND ad.updated_at <= pointer.published_at)
+            AND ad.updated_at <= pointer.published_at) IS NOT TRUE
       )
     LIMIT 1
   ` as Array<{

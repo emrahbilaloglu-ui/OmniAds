@@ -99,24 +99,51 @@ def checked_public_key(value):
     return value
 
 
+def check_signature_envelope(signature):
+    """Check the bounded SSHSIG v1 container before calling OpenSSH."""
+    require(type(signature) is bytes and 0 < len(signature) <= 4096, "signature_input_invalid")
+    lines = signature.split(b"\n")
+    body = lines[1:-2]
+    require(lines[0] == b"-----BEGIN SSH SIGNATURE-----" and
+            lines[-2:] == [b"-----END SSH SIGNATURE-----", b""] and
+            body and all(body), "signature_input_invalid")
+    encoded = b"".join(body)
+    try:
+        blob = base64.b64decode(encoded, validate=True)
+    except binascii.Error:
+        raise Hold("signature_input_invalid") from None
+    header = b"SSHSIG\x00\x00\x00\x01"
+    require(base64.b64encode(blob) == encoded and blob.startswith(header), "signature_input_invalid")
+
+    # Five SSH strings follow the version. OpenSSH verifies the opaque fields.
+    offset = len(header)
+    for field in ("public key", "namespace", "reserved", "hash algorithm", "signature"):
+        require(len(blob) - offset >= 4, "signature_input_invalid")
+        length = int.from_bytes(blob[offset:offset + 4], "big")
+        offset += 4
+        require(length <= len(blob) - offset and ((length == 0) == (field == "reserved")),
+                "signature_input_invalid")
+        offset += length
+    require(offset == len(blob), "signature_input_invalid")
+
+
 def verify_signature(raw, signature, public_key):
-    require(type(signature) is bytes and 0 < len(signature) <= 4096 and
-            signature.startswith(b"-----BEGIN SSH SIGNATURE-----\n"), "signature_input_invalid")
-    with tempfile.TemporaryDirectory(prefix="recovery-record-inspection-", dir="/tmp") as directory:
-        folder = Path(directory)
-        allowed = folder / "allowed"
-        envelope = folder / "signature"
-        allowed.write_text(f'{SIGNER} namespaces="{NAMESPACE}" {public_key}\n', encoding="ascii")
-        envelope.write_bytes(signature)
-        try:
+    check_signature_envelope(signature)
+    try:
+        with tempfile.TemporaryDirectory(prefix="recovery-record-inspection-", dir="/tmp") as directory:
+            folder = Path(directory)
+            allowed = folder / "allowed"
+            envelope = folder / "signature"
+            allowed.write_text(f'{SIGNER} namespaces="{NAMESPACE}" {public_key}\n', encoding="ascii")
+            envelope.write_bytes(signature)
             result = subprocess.run(
                 [SSH_KEYGEN, "-Y", "verify", "-f", str(allowed), "-I", SIGNER, "-n", NAMESPACE, "-s", str(envelope)],
                 input=raw, capture_output=True, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
                 timeout=5, check=False,
             )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise Hold("signature_verifier_unavailable") from error
-        require(result.returncode == 0, "signature_refused")
+    except (OSError, subprocess.TimeoutExpired):
+        raise Hold("signature_verifier_unavailable") from None
+    require(result.returncode == 0, "signature_refused")
 
 
 def validate_role(role, value):

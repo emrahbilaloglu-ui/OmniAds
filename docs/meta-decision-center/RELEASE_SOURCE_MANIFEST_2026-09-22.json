@@ -1,5 +1,5 @@
 {
-  "manifestHash": "c5d4ba7d02e6ed8ef87513ece940049c22208be26561b0c956d6ed51ebdf274b",
+  "manifestHash": "2f0935ce51cda73c13addf6da3408f2178ee6a7c5e0ee170989abca6c7d11610",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1340,7 +1340,7 @@
     },
     {
       "path": "docs/architecture/recovery-pair-record-inspection.md",
-      "sha256": "37428f93cda0f6fde86c9db9f430156b437db28394083c21c20662e8b5bdfaa5"
+      "sha256": "e631834f0a92b6ac494acd34ec553f66ffb3efedffd54fdcfe707c955b418417"
     },
     {
       "path": "docs/architecture/sync-cron-call-lifecycle.md",
@@ -4764,11 +4764,11 @@
     },
     {
       "path": "scripts/ops/recovery_pair_record.py",
-      "sha256": "632460a44c52789e4ec2ecb8f8d143fff5563db608dbb3403d1df891c0ccd9a8"
+      "sha256": "de18a920d95ec2139fb68e17fde3b383eda743be3b8514e250d7f5f2b5b78dd4"
     },
     {
       "path": "scripts/ops/test_recovery_pair_record.py",
-      "sha256": "3fb1c374794ae7c320417ae6d62560998914750b1c2124fc1441f984d11d68de"
+      "sha256": "bffcf813bb404312fb0a595c35829ab950938331b8a8df6c5c5a3aa67a036071"
     },
     {
       "path": "scripts/raw-payload-reader-guard.test.ts",

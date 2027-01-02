@@ -1,4 +1,5 @@
 """Exercise the local SSHSIG format with disposable synthetic keys."""
+import base64
 from copy import deepcopy
 from dataclasses import replace
 import hashlib
@@ -100,6 +101,80 @@ class SignedRecordTests(unittest.TestCase):
             with self.subTest(length=len(signature)), self.assertRaisesRegex(record.Hold, "signature_input_invalid"):
                 record.inspect_candidate_record(self.raw, signature, self.pins)
 
+    def test_signature_wrapper_refuses_versions_and_extra_bytes(self):
+        lines = self.signature.split(b"\n")
+        blob = base64.b64decode(b"".join(lines[1:-2]))
+
+        def wrap(data):
+            return lines[0] + b"\n" + base64.b64encode(data) + b"\n" + lines[-2] + b"\n"
+
+        # Line wrapping does not determine the identity of the signed record.
+        self.assertEqual(record.inspect_candidate_record(self.raw, wrap(blob), self.pins).record_digest,
+                         digest(self.raw))
+        cases = {
+            "version zero": wrap(blob[:6] + b"\0\0\0\0" + blob[10:]),
+            "version two": wrap(blob[:6] + b"\0\0\0\2" + blob[10:]),
+            "text after footer": self.signature + b"trailing text\n",
+            "second armor": self.signature + self.signature,
+            "missing footer": b"\n".join(lines[:-2]) + b"\n",
+            "text before header": b"header text\n" + self.signature,
+            "blank base64 row": b"\n".join([lines[0], b"", *lines[1:]]),
+            "invalid base64": b"\n".join([lines[0], b"!not-base64", *lines[-2:]]),
+            "excess base64 padding": b"\n".join([lines[0], b"".join(lines[1:-2]) + b"=", *lines[-2:]]),
+            "bytes after binary packet": wrap(blob + b"trailing"),
+            "truncated binary packet": wrap(blob[:-1]),
+            "invalid binary field length": wrap(blob[:10] + b"\xff" * 4 + blob[14:]),
+        }
+        for name, wrapper in cases.items():
+            with self.subTest(name=name), patch.object(record.tempfile, "TemporaryDirectory") as temp:
+                with self.assertRaisesRegex(record.Hold, "^signature_input_invalid$"):
+                    record.inspect_candidate_record(self.raw, wrapper, self.pins)
+                temp.assert_not_called()
+
+    def test_verification_filesystem_faults_fail_closed(self):
+        def inspect():
+            return record.inspect_candidate_record(self.raw, self.signature, self.pins)
+
+        with patch.object(record.tempfile, "TemporaryDirectory", side_effect=PermissionError("/synthetic/blocked")), \
+                patch.object(record.subprocess, "run") as run:
+            with self.assertRaisesRegex(record.Hold, "^signature_verifier_unavailable$") as failure:
+                inspect()
+            self.assertTrue(failure.exception.__suppress_context__)
+            run.assert_not_called()
+
+        original_temp = record.tempfile.TemporaryDirectory
+        for method in ("write_text", "write_bytes"):
+            with self.subTest(method=method), original_temp() as root:
+                def within_root(**_):
+                    return original_temp(dir=root)
+
+                with patch.object(record.tempfile, "TemporaryDirectory", side_effect=within_root), \
+                        patch.object(record.Path, method, side_effect=PermissionError("/synthetic/blocked")), \
+                        patch.object(record.subprocess, "run") as run:
+                    with self.assertRaisesRegex(record.Hold, "^signature_verifier_unavailable$"):
+                        inspect()
+                    run.assert_not_called()
+                self.assertEqual(list(Path(root).iterdir()), [])
+
+        class CleanupFailure:
+            def __enter__(self):
+                self.temp = original_temp()
+                return self.temp.name
+
+            def __exit__(self, *_):
+                self.temp.cleanup()
+                raise OSError("/synthetic/cleanup")
+
+        with patch.object(record.tempfile, "TemporaryDirectory", return_value=CleanupFailure()):
+            with self.assertRaisesRegex(record.Hold, "^signature_verifier_unavailable$"):
+                inspect()
+
+    def test_verifier_execution_faults_are_explicit_holds(self):
+        for error in (PermissionError("/synthetic/blocked"), subprocess.TimeoutExpired("synthetic", 5)):
+            with self.subTest(error=type(error)), patch.object(record.subprocess, "run", side_effect=error):
+                with self.assertRaisesRegex(record.Hold, "^signature_verifier_unavailable$"):
+                    record.inspect_candidate_record(self.raw, self.signature, self.pins)
+
     def test_strict_json_refuses_noncanonical_and_ambiguous_bytes(self):
         cases = (
             (self.raw + b"\n", "record_not_canonical"),
@@ -118,6 +193,8 @@ class SignedRecordTests(unittest.TestCase):
     def test_signed_but_wrong_build_source_and_role_are_refused(self):
         for section, field, value, error in (
             ("source", "commit", record.PRIOR, "record_source_mismatch"),
+            ("source", "tree", "f" * 40, "record_source_mismatch"),
+            ("source", "parent", "f" * 40, "record_source_mismatch"),
             ("build", "workflow", ".github/workflows/worker-linux-qualification.yml", "record_build_pin_mismatch"),
             ("build", "workflowCommit", "d" * 40, "record_build_pin_mismatch"),
             ("build", "run", "1835", "record_build_pin_mismatch"),
@@ -130,6 +207,31 @@ class SignedRecordTests(unittest.TestCase):
             raw = encode(document)
             with self.subTest(field=field), self.assertRaisesRegex(record.Hold, error):
                 record.inspect_candidate_record(raw, self.sign(raw), replace(self.pins, record_digest=digest(raw)))
+
+    def test_signed_record_rejects_wrong_schema_and_shared_root(self):
+        wrong_schema = {**self.document, "schema": "adsecute.recovery-pair.v2"}
+        shared_root = deepcopy(self.document)
+        shared_root["roles"]["worker"]["root"] = shared_root["roles"]["web"]["root"]
+        shared_root["roles"]["worker"]["manifest"] = shared_root["roles"]["web"]["manifest"]
+        self.assertNotEqual(shared_root["roles"]["worker"]["config"], shared_root["roles"]["web"]["config"])
+        for document, error in ((wrong_schema, "record_kind_invalid"), (shared_root, "record_roles_share_image")):
+            raw = encode(document)
+            with self.subTest(error=error), self.assertRaisesRegex(record.Hold, error):
+                record.inspect_candidate_record(raw, self.sign(raw), replace(self.pins, record_digest=digest(raw)))
+
+    def test_signed_record_with_matching_malformed_pins_is_refused(self):
+        for pin, field, value in (
+            ("workflow_commit", "workflowCommit", "b" * 39),
+            ("run", "run", "001"),
+            ("attempt", "attempt", "0"),
+            ("base", "base", "sha256:not-a-digest"),
+        ):
+            document = deepcopy(self.document)
+            document["build"][field] = value
+            raw = encode(document)
+            pins = replace(self.pins, record_digest=digest(raw), **{pin: value})
+            with self.subTest(pin=pin), self.assertRaisesRegex(record.Hold, "inspection_pins_invalid"):
+                record.inspect_candidate_record(raw, self.sign(raw), pins)
 
     def test_scope_metadata_and_role_shape_refusals(self):
         cases = [

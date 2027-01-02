@@ -1,5 +1,5 @@
 {
-  "manifestHash": "2c73de5b58245b676e96ac053f241ed26c37335097be8b2608c5430f7bc3af2c",
+  "manifestHash": "2f0935ce51cda73c13addf6da3408f2178ee6a7c5e0ee170989abca6c7d11610",
   "hashAlgorithm": "sha256",
   "hashBasis": "sha256 of UTF-8 JSON.stringify(body, null, 2)",
   "contract": "adsecute.meta-decision-release-source.v1",
@@ -1337,6 +1337,10 @@
     {
       "path": "docs/architecture/raw-payload-reader-ledger.json",
       "sha256": "b51d69ebef60a7ed19bdb8c736f3afbe41f2b1502d7a870672000ea481525d96"
+    },
+    {
+      "path": "docs/architecture/recovery-pair-record-inspection.md",
+      "sha256": "e631834f0a92b6ac494acd34ec553f66ffb3efedffd54fdcfe707c955b418417"
     },
     {
       "path": "docs/architecture/sync-cron-call-lifecycle.md",
@@ -4757,6 +4761,14 @@
     {
       "path": "scripts/ops/install-native-cold-runtime.test.ts",
       "sha256": "f7bd319b3f90822cb2d1b3f88904c9e7db663c2dd2d0bacb67810ee50cb0df60"
+    },
+    {
+      "path": "scripts/ops/recovery_pair_record.py",
+      "sha256": "de18a920d95ec2139fb68e17fde3b383eda743be3b8514e250d7f5f2b5b78dd4"
+    },
+    {
+      "path": "scripts/ops/test_recovery_pair_record.py",
+      "sha256": "bffcf813bb404312fb0a595c35829ab950938331b8a8df6c5c5a3aa67a036071"
     },
     {
       "path": "scripts/raw-payload-reader-guard.test.ts",

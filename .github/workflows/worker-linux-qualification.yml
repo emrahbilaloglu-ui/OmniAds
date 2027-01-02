@@ -1,0 +1,38 @@
+{
+  "name": "Recovery worker Linux qualification",
+  "on": {
+    "push": {
+      "branches": ["codex/worker-linux-qualification-run-0d69cdb3"]
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "worker-linux-qualification-0d69cdb3",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "owned-linux-qualification": {
+      "if": "github.event_name == 'push' && github.repository == 'emrahbilaloglu-ui/OmniAds' && github.ref == 'refs/heads/codex/worker-linux-qualification-run-0d69cdb3' && github.event.ref == github.ref && github.sha != '' && github.event.after == github.sha && github.workflow_sha == github.sha && toJSON(github.event.created) == 'true' && toJSON(github.event.deleted) == 'false' && toJSON(github.event.forced) == 'false' && github.event.before == '0000000000000000000000000000000000000000' && github.run_attempt == '1'",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 42,
+      "steps": [
+        {
+          "name": "Checkout the reviewed qualification source",
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "name": "Verify source, then qualify disposable Linux runtime",
+          "shell": "bash",
+          "run": "set -euo pipefail\npython3 -I scripts/ops/worker_linux_qualification.py"
+        }
+      ]
+    }
+  }
+}
